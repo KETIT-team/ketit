@@ -10,6 +10,7 @@ import { draftFromListing, listingPayload, newListingDraft, payoutPreview, seoul
 import type { ListingWorkspace, SellerEligibility } from './listingWorkspace'
 import TicketOcr from './TicketOcr'
 import { applyOcrSuggestion } from './ocrSuggestions'
+import titleWithoutVenue from '../market/performanceTitle'
 
 const inputStyle = 'min-h-12 w-full min-w-0 rounded-md border border-line bg-surface px-3 text-base text-ink disabled:bg-soft'
 const deliveryOptions = [['PIN', '모바일 PIN'], ['ONSITE', '현장 전달'], ['SHIPPING', '배송 (3,000원)'], ['OTHER', '기타']] as const
@@ -168,7 +169,7 @@ export default function ListingEditor({ api, token, eligibility, original, onSav
             <label className="grid gap-2 text-sm font-bold">공연<select className={inputStyle} value={performanceId} onChange={(event) => { setPerformance(null); setPerformanceId(Number(event.target.value)); setGrades(null); setMetadataError(null); setMetadataLoading(false); setSessions([]); setSessionCursor(null) }}>
               <option value={0}>공연을 검색하고 선택해주세요</option>
               {performance && !performances.some((show) => show.id === performance.id) && <option value={performance.id}>{performance.title}</option>}
-              {performances.map((show) => <option key={show.id} value={show.id}>{show.title} · {show.venueName}</option>)}
+              {performances.map((show) => <option key={show.id} value={show.id}>{titleWithoutVenue(show.title, show.venueName)} · {show.venueName}</option>)}
             </select></label>
             {!searching && searchedQuery && !performances.length && <p role="status" className="text-sm">검색 결과가 없습니다.</p>}
             {cursor && <Button variant="secondary" busy={searching} onClick={() => void search(true)}>공연 더 보기</Button>}

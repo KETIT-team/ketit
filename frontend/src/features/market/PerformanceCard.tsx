@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { won } from '../../data/mockData'
 import TicketTear from './TicketTear'
+import titleWithoutVenue from './performanceTitle'
 
 /**
  * 마켓·검색 목록의 한 칸. 단위는 매물이 아니라 공연이다.
@@ -60,7 +61,7 @@ export default function PerformanceCard({ item, to }: { item: PerformanceCardDat
         </div>
         {/* 두 줄에서 자른다. 하트를 피해 오른쪽 여백을 주자 긴 공연명이 네 줄까지 늘어져
             카드 높이가 제목 길이에 끌려다녔다. */}
-        <h3 className="line-clamp-2 text-base font-bold text-ink">{item.title}</h3>
+        <h3 className="line-clamp-2 text-base font-bold text-ink">{titleWithoutVenue(item.title, item.venueName)}</h3>
         <p className="text-xs text-ink-secondary">
           {[item.venueName, item.periodLabel].filter(Boolean).join(' · ') || '공연장 정보 없음'}
         </p>

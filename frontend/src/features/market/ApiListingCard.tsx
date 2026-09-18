@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import type { ListingSearchItem } from '../../api/useListingSearch'
 import { won } from '../../data/mockData'
 import TicketTear from './TicketTear'
+import titleWithoutVenue from './performanceTitle'
 
 const deliveryLabel: Record<string, string> = {
   PIN: '모바일 PIN',
@@ -76,7 +77,7 @@ export default function ApiListingCard({
       <TicketTear className={compact ? '' : 'md:-mx-4 md:my-0 md:h-px md:w-auto md:self-auto'} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap gap-1">{badges}</div>
-        <h3 className="text-base font-bold text-ink">{item.performanceTitle}</h3>
+        <h3 className="text-base font-bold text-ink">{titleWithoutVenue(item.performanceTitle, item.venueName)}</h3>
         <p className="truncate text-xs text-ink-secondary">{date} · {item.venueName}</p>
         <p className="text-xs text-ink-secondary">{seat} · {item.quantity}매</p>
         <div className="mt-auto">

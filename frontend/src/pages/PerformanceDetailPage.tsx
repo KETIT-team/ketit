@@ -8,6 +8,7 @@ import { catalogApi } from '../api/catalog'
 import { useAuth } from '../auth/AuthProvider'
 import PerformanceListings from '../features/market/PerformanceListings'
 import { HeartIcon } from '../AppShell/icons'
+import titleWithoutVenue from '../features/market/performanceTitle'
 
 const dateRange = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
@@ -86,7 +87,7 @@ export default function PerformanceDetailPage() {
         <div className="flex min-w-0 flex-col gap-5">
           <header>
             {performance.genre && <p className="text-xs font-bold text-green-deep">{performance.genre}</p>}
-            <h2 className="mt-1 text-xl font-extrabold tracking-[-0.035em] text-ink">{performance.title}</h2>
+            <h2 className="mt-1 text-xl font-extrabold tracking-[-0.035em] text-ink">{titleWithoutVenue(performance.title, performance.venueName)}</h2>
             <p className="mt-2 text-sm text-ink-secondary">{performance.venueName ?? '공연장 정보 없음'}</p>
             <p className="mt-1 text-xs text-ink-secondary">{formatDate(performance.startsOn)} ~ {formatDate(performance.endsOn)}</p>
             <ul className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-secondary">

@@ -6,6 +6,7 @@ import type { PerformanceSummary } from '../api/types'
 import { useAuth } from '../auth/AuthProvider'
 import Button from '../features/common/Button'
 import { ErrorState, FieldErrors, LoadingState } from '../features/common/AsyncState'
+import titleWithoutVenue from '../features/market/performanceTitle'
 
 const inputClass = 'min-h-[44px] rounded-md border border-line bg-surface px-3 text-base text-ink'
 const futureLocal = (minutes: number) => {
@@ -73,7 +74,7 @@ export default function ApiAgentCreatePage() {
     {error !== null && <><ErrorState error={error} /><FieldErrors error={error} /></>}
     {methods.length === 0 ? <div className="rounded-md bg-surface p-5"><p className="font-bold">사용 가능한 자동결제 카드가 없습니다.</p><Button className="mt-3" onClick={() => navigate('/my/payments')}>결제수단 등록하기</Button></div> :
     <form onSubmit={submit} className="grid gap-4 rounded-md bg-surface p-5 shadow-sm">
-      <label className="grid gap-1.5 text-sm font-semibold">공연<select required className={inputClass} value={performanceId} onChange={(event) => setPerformanceId(event.target.value)}><option value="">공연을 선택하세요</option>{performances.map((performance) => <option key={performance.id} value={performance.id}>{performance.title} · {performance.venueName}</option>)}</select></label>
+      <label className="grid gap-1.5 text-sm font-semibold">공연<select required className={inputClass} value={performanceId} onChange={(event) => setPerformanceId(event.target.value)}><option value="">공연을 선택하세요</option>{performances.map((performance) => <option key={performance.id} value={performance.id}>{titleWithoutVenue(performance.title, performance.venueName)} · {performance.venueName}</option>)}</select></label>
       {selectedPerformance && <p className="text-xs text-ink-secondary">공연 기간 {selectedPerformance.startsOn} ~ {selectedPerformance.endsOn}</p>}
       <div className="grid grid-cols-2 gap-3"><label className="grid gap-1.5 text-sm font-semibold">장당 최대가격<input required min={1000} step={1000} type="number" className={inputClass} value={maxUnitPrice} onChange={(event) => setMaxUnitPrice(event.target.value)} /></label><label className="grid gap-1.5 text-sm font-semibold">매수<input required min={1} type="number" className={inputClass} value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label></div>
       <label className="grid gap-1.5 text-sm font-semibold">자동결제 카드<select required className={inputClass} value={paymentMethodId} onChange={(event) => setPaymentMethodId(event.target.value)}><option value="">카드를 선택하세요</option>{methods.map((method) => <option key={method.id} value={method.id}>{method.alias} · {method.maskedNumber}</option>)}</select></label>
