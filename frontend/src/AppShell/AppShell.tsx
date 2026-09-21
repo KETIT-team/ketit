@@ -91,7 +91,7 @@ const chromeByRoute: { path: string; chrome: Chrome }[] = [
   {
     // 검색과 별개 화면이다. 검색은 조건을 직접 고르고, 챗봇은 문장으로 묻는다.
     path: '/search/chat',
-    chrome: { backBar: { title: '티켓 챗봇' }, bottomNav: true, padBottom: 'pb-36', hideFooter: true },
+    chrome: { backBar: { title: 'AI 챗봇' }, bottomNav: true, padBottom: 'pb-36', hideFooter: true },
   },
   {
     // 원본 agent-chat-new (4308)

@@ -6,7 +6,6 @@ import Button from '../../features/common/Button'
 import { LoadingState } from '../../features/common/AsyncState'
 import { cardClass, MenuGroup, MenuItem } from '../../features/my/ui'
 import { useMyProfile } from '../../features/profile/useProfileResource'
-import ProfileSummary from '../../features/profile/ProfileSummary'
 import { ProfileError } from '../../features/profile/ProfileFeedback'
 
 const entries = [
@@ -36,11 +35,14 @@ export default function MyHomePage() {
     {loading && <LoadingState />}
     {!!error && <ProfileError error={error} retry={() => void reload()} />}
     {profile && <>
-      <ProfileSummary profile={profile} />
+      <section className={`${cardClass} flex flex-wrap items-center gap-3`} aria-label="내 프로필">
+        <svg role="img" aria-label="기본 프로필 이미지" viewBox="0 0 24 24" className="size-14 shrink-0 rounded-full bg-green-soft p-3 text-green-deep" fill="currentColor"><circle cx="12" cy="8" r="4" /><path d="M4 22v-2a8 8 0 0 1 16 0v2Z" /></svg>
+        <h2 className="min-w-0 flex-1 break-all text-xl font-extrabold">{profile.nickname}</h2>
+        <Link className="inline-flex min-h-11 items-center font-bold text-green-deep" to="/my/profile">프로필 관리</Link>
+      </section>
       <section className={`${cardClass} grid gap-3`} aria-label="내 계정 정보">
-        <p className="break-all text-sm">{profile.email}</p>
-        <p className="text-sm">휴대전화: {profile.phoneNumber ?? '등록되지 않음'} · {profile.phoneVerified ? '인증 완료' : '미인증'}</p>
-        <div className="flex flex-wrap gap-4"><Link className="inline-flex min-h-11 items-center font-bold text-green-deep" to="/my/profile">프로필 관리</Link><Link className="inline-flex min-h-11 items-center font-bold" to={`/users/${profile.id}`}>내 공개 프로필 보기</Link></div>
+        <Link className="inline-flex min-h-11 items-center font-bold" to={`/users/${profile.id}`}>내 공개 프로필 보기</Link>
+        {profile.sellerStatus !== 'ACTIVE' && <p className="text-sm">{profile.sellerStatus === 'TEMPORARILY_SUSPENDED' ? '일시 판매 정지' : '영구 판매 정지'}</p>}
         {profile.sellSuspendedUntil && <p className="text-sm">판매 정지 종료 예정: {new Date(profile.sellSuspendedUntil).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</p>}
         {profile.reactivationPendingListingCount > 0 && <p className="text-sm">다시 활성화할 매물이 {profile.reactivationPendingListingCount}개 있습니다. <Link className="underline" to="/my/listings">내 매물 관리</Link>에서 확인해주세요.</p>}
         <p className="font-bold">보유 포인트: {typeof profile.pointBalance === 'number' ? `${profile.pointBalance.toLocaleString('ko-KR')}P` : '확인 필요'}</p>

@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router'
-import { BellIcon, PlusIcon, SearchIcon } from './icons'
+import { BellIcon, SearchIcon } from './icons'
 import Brand from './Brand'
 
 const iconButton =
@@ -14,11 +14,11 @@ export default function MobileHeader() {
       <Brand />
       <div className="flex items-center gap-1">
         <NavLink
-          to="/sell"
-          className="flex items-center gap-1.5 rounded-pill bg-ink px-3 py-2 text-[11px] font-extrabold text-surface shadow-sm"
+          to="/search/chat"
+          className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-pill px-2 text-xs font-extrabold text-green-deep"
         >
-          <PlusIcon className="size-3 stroke-[2.5]" />
-          판매
+          <span aria-hidden="true" className="text-lg font-black">K</span>
+          AI 챗봇
         </NavLink>
         <NavLink to="/search" aria-label="검색" className={iconButton}>
           <SearchIcon />

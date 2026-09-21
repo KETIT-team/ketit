@@ -56,10 +56,16 @@ describe('desktop header', () => {
 })
 
 describe('mobile header', () => {
-  it('exposes the sell pill and the two icon buttons by accessible name', () => {
+  it('supports direct AI chatbot URLs in preview without a missing page', () => {
+    renderAt('/search/chat')
+    expect(screen.getByRole('heading', { level: 1, name: 'AI 챗봇' })).toBeInTheDocument()
+    expect(screen.getByText(/AI 티켓 검색은 실제 서비스 연결 환경/)).toBeInTheDocument()
+  })
+  it('exposes AI search separately from transaction chat', () => {
     renderAt('/')
     const header = screen.getByRole('banner', { name: '모바일 헤더' })
-    expect(within(header).getByRole('link', { name: '판매' })).toHaveAttribute('href', '/sell')
+    expect(within(header).getByRole('link', { name: 'AI 챗봇' })).toHaveAttribute('href', '/search/chat')
+    expect(within(header).queryByRole('link', { name: '판매' })).not.toBeInTheDocument()
     expect(within(header).getByRole('link', { name: '검색' })).toHaveAttribute('href', '/search')
     expect(within(header).getByRole('link', { name: '알림' })).toHaveAttribute(
       'href',

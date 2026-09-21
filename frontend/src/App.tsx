@@ -77,8 +77,8 @@ export default function App() {
         <Route path="/tickets/:ticketId" element={USE_REAL_API ? <ApiTicketDetailPage /> : <TicketDetailPage />} />
         <Route path="/performances/:performanceId" element={<PerformanceDetailRoute />} />
         <Route path="/search" element={USE_REAL_API ? <ApiSearchPage /> : <SearchPage />} />
-        {/* 챗봇은 실제 API에서만 있다. 목업에는 대화 응답을 만들 근거가 없다. */}
-        {USE_REAL_API && <Route path="/search/chat" element={<ChatSearchPage />} />}
+        {/* 목업에서도 상단 진입점은 유효하다. 응답을 꾸미지 않고 사용 환경을 안내한다. */}
+        <Route path="/search/chat" element={USE_REAL_API ? <ChatSearchPage /> : <div className="grid gap-3"><h1 className="sr-only">AI 챗봇</h1><p className="text-sm text-ink-secondary">AI 티켓 검색은 실제 서비스 연결 환경에서 사용할 수 있어요. 거래 상대방과의 대화는 하단 채팅 메뉴를 이용해주세요.</p></div>} />
         <Route element={<RequireAuth />}>
           <Route path="/checkout/:ticketId" element={<CheckoutRoute />} />
           <Route path="/tickets/:ticketId/offers" element={<OffersPage />} />

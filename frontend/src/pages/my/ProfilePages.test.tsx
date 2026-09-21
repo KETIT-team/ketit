@@ -92,6 +92,18 @@ describe('own profile editing', () => {
   })
 })
 describe('profile read and privacy', () => {
+  it.each([true, false])('keeps contact data and verification state out of the home DOM (verified: %s)', async phoneVerified => {
+    const own = await profileWorkspace.me('preview')
+    vi.spyOn(profileWorkspace, 'me').mockResolvedValue({ ...own, email: 'private@example.com', phoneNumber: '01012345678', phoneVerified })
+    const { container } = renderAt('/my')
+    await screen.findByText(own.nickname)
+    expect(container.innerHTML).not.toMatch(/private@example.com|01012345678|휴대전화|인증 완료|미인증/)
+    expect(screen.getByRole('img', { name: '기본 프로필 이미지' })).toBeInTheDocument()
+    expect(screen.getByText('보유 포인트: 70,000P')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: '프로필 관리' }))
+    expect(await screen.findByLabelText('이메일')).toHaveValue('private@example.com')
+    expect(screen.getByLabelText('휴대전화')).toHaveValue('01012345678')
+  })
   it('renders public server scores and status without requesting own profile or sanctions', async () => {
     const me = vi.spyOn(profileWorkspace, 'me'); const violations = vi.spyOn(profileWorkspace, 'violations')
     vi.spyOn(profileWorkspace, 'publicProfile').mockResolvedValue({ id: 734, nickname: '공개판매자', reviewScore: 0, encoreVibeScore: 9, sellerStatus: 'PERMANENTLY_SUSPENDED', sellerCancelledOrderCount: 7, email: 'secret@example.com', phoneNumber: '01012345678', pointBalance: 9999 } as PublicProfile)
@@ -99,7 +111,7 @@ describe('profile read and privacy', () => {
     await screen.findByText('공개판매자')
     expect(screen.getByText('0 / 5')).toBeInTheDocument(); expect(screen.getByText('영구 판매 정지')).toBeInTheDocument()
     expect(screen.getByRole('meter')).toHaveAttribute('value', '9')
-    expect(document.body).not.toHaveTextContent(/secret@example.com|01012345678|9999/)
+    expect(document.body.innerHTML).not.toMatch(/secret@example.com|01012345678|9999/)
     expect(me).not.toHaveBeenCalled(); expect(violations).not.toHaveBeenCalled()
   })
   it('ignores stale responses after navigating to another seller', async () => {

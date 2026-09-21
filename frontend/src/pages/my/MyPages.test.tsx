@@ -28,10 +28,10 @@ describe('MY 홈', () => {
   it('shows the profile contract and account entry points', async () => {
     renderAt('/my')
     expect(await screen.findByText('제이엠')).toBeInTheDocument()
-    expect(screen.getByText('아직 받은 리뷰가 없습니다')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '기본 프로필 이미지' })).toBeInTheDocument()
     expect(screen.queryByText('관람객1')).not.toBeInTheDocument() // 받은 리뷰 목록은 /my/reviews 몫이다
-    expect(screen.getByRole('meter', { name: 'Encore Vibe' })).toHaveAttribute('value', '50')
-    expect(screen.getByText('판매 가능')).toBeInTheDocument()
+    expect(screen.queryByRole('meter', { name: 'Encore Vibe' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '프로필 관리' })).toHaveAttribute('href', '/my/profile')
     for (const to of ['/my/profile', '/my/wishlist', '/my/recent', '/my/reviews', '/my/purchases', '/my/sales', '/my/addresses', '/my/payments', '/my/notifications', '/my/support', '/my/accounts', '/my/points', '/notifications', '/agents']) {
       expect(document.querySelector(`a[href="${to}"]`)).not.toBeNull()
     }
