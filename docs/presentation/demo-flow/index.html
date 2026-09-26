@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>:root{color-scheme:light}body{margin:0;font:14px/1.6 -apple-system,"Apple SD Gothic Neo",sans-serif;background:#F4F3EC}img{max-width:100%}[hidden]{display:none!important}
+  .miss .shot{
+    background:none; box-shadow:none; padding:0;
+    border:2.5px dashed var(--line); border-radius:14px;
+    aspect-ratio:9/19; display:grid; place-content:center; text-align:center; gap:6px;
+  }
+  .miss .shot b{ font-family:var(--mono); font-size:11px; letter-spacing:.14em; color:var(--warn); }
+  .miss .shot span{ font-size:12px; color:var(--ink-3); max-width:20ch; margin-inline:auto; }
+  .chip.todo{ color:var(--warn); border-color:var(--warn); font-weight:600; }
+  .act{ margin:44px 0 0; }
+  .act h2.sect{ margin-top:0; }
+  .act > .why{ margin:0 0 16px; color:var(--ink-2); max-width:72ch; font-size:14.5px; }
+  .act > .why b{ color:var(--ink); }
+</style>
+<title>시연 화면 흐름</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+  :root{
+    color-scheme: light;
+    --paper:#F4F3EC; --ink:#151816; --ink-2:#646c66; --ink-3:#7d857e;
+    --deep:#0b5d3b; --green:#0EA668; --warn:#B0392F;
+    --line:#dcdace; --card:#ffffff; --shell:#0B0B0B;
+    --font:"Noto Sans KR",-apple-system,"Apple SD Gothic Neo",sans-serif;
+    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      color-scheme: dark;
+      --paper:#111309; --ink:#ece9dd; --ink-2:#9aa396; --ink-3:#848b80;
+      --deep:#7fd3a6; --green:#2fbe80; --warn:#e07a6e;
+      --line:#2b2f27; --card:#1a1d17; --shell:#000;
+    }
+  }
+  :root[data-theme="dark"]{
+    color-scheme: dark;
+    --paper:#111309; --ink:#ece9dd; --ink-2:#9aa396; --ink-3:#848b80;
+    --deep:#7fd3a6; --green:#2fbe80; --warn:#e07a6e;
+    --line:#2b2f27; --card:#1a1d17; --shell:#000;
+  }
+
+  body{
+    background:var(--paper); color:var(--ink); font-family:var(--font);
+    font-size:14px; line-height:1.6; padding-inline:20px; padding-block:0;
+  }
+  .wrap{ max-width:1400px; margin-inline:auto; }
+
+  header.top{ padding-block:40px 20px; border-bottom:3px solid var(--deep); }
+  .eyebrow{ font-family:var(--mono); font-size:11px; letter-spacing:.18em; text-transform:uppercase; color:var(--ink-2); margin:0 0 10px; }
+  h1{ font-size:clamp(26px,5vw,40px); line-height:1.15; font-weight:900; letter-spacing:-.03em; margin:0 0 10px; }
+  .lede{ margin:0; color:var(--ink-2); max-width:66ch; font-size:15px; }
+  .meta{ margin-top:16px; display:flex; flex-wrap:wrap; gap:7px; font-family:var(--mono); font-size:11px; }
+  .meta span{ border:1.5px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--ink-2); background:var(--card); }
+
+  h2.sect{
+    display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;
+    margin:44px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line);
+    font-size:19px; font-weight:800; letter-spacing:-.02em;
+  }
+  h2.sect .who{ font-family:var(--mono); font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--deep); font-weight:600; }
+  h2.sect .clock{ margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--ink-3); font-weight:400; }
+
+  .grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(230px,1fr)); gap:22px 18px; }
+  figure{ margin:0; }
+  .shot{
+    background:var(--shell); border-radius:16px; padding:7px;
+    box-shadow:0 6px 18px rgba(0,0,0,.12);
+  }
+  .shot img{ display:block; width:100%; max-width:100%; border-radius:10px; }
+  .wide .shot{ background:none; box-shadow:none; padding:0; }
+  .wide .shot img{ border:2px solid var(--line); border-radius:8px; }
+  figcaption{ margin-top:8px; }
+  .no{
+    font-family:var(--mono); font-size:11px; font-weight:600; color:var(--green);
+    letter-spacing:.06em; display:inline-block; margin-right:6px;
+  }
+  .cap{ font-weight:700; font-size:14px; letter-spacing:-.01em; }
+  .sub{ display:block; color:var(--ink-2); font-size:12.5px; margin-top:2px; }
+  .chip{
+    display:inline-block; font-family:var(--mono); font-size:10px; letter-spacing:.06em;
+    border:1.5px solid var(--line); border-radius:999px; padding:1px 7px; margin-top:6px;
+    color:var(--ink-3); background:var(--card);
+  }
+  .chip.key{ color:var(--deep); border-color:var(--deep); font-weight:600; }
+  .chip.hit{ color:var(--warn); border-color:var(--warn); font-weight:600; }
+
+  .notes{ display:grid; gap:12px; margin-top:16px; }
+  .n{
+    background:var(--card); border:1px solid var(--line); border-left:5px solid var(--warn);
+    border-radius:0 10px 10px 0; padding:14px 16px;
+  }
+  .n.ok{ border-left-color:var(--green); }
+  .n b{ display:block; font-size:15px; margin-bottom:3px; }
+  .n p{ margin:0; color:var(--ink-2); max-width:78ch; }
+  code{ font-family:var(--mono); font-size:.9em; background:var(--paper); border:1px solid var(--line); border-radius:4px; padding:0 4px; }
+
+  footer{ margin-top:44px; padding-block:22px 56px; border-top:3px solid var(--deep); color:var(--ink-2); font-size:13px; }
+  footer p{ margin:0 0 6px; max-width:78ch; }
+</style>
+</head><body>
+
+<div class="wrap">
+<header class="top">
+  <p class="eyebrow">KETIT · 최종발표 시연</p>
+  <h1>시연 화면 흐름</h1>
+  <p class="lede">2026-09-28 발표 14장. <code>2026-09-28-final-content.md</code> §14의 4막 순서 그대로다 —
+    <b>구매자가 먼저 조건을 걸고, 그다음 판매자가 매물을 올린다.</b>
+    아직 못 찍은 화면은 점선 자리로 비워 두었다.</p>
+  <div class="meta"><span id="m-shot"></span><span id="m-miss"></span><span>4막 · 7분 15초</span><span>최저가 141,000 = 정가의 80%</span><span>2026-09-26</span></div>
+</header>
+<section class="act">
+<h2 class="sect"><span class="who">구매자</span>보고 싶은데, 못 산다<span class="clock">0:00 – 2:20</span></h2>
+<p class="why"><b>네 번 막힌 끝에 조건을 건다.</b> 없다 → 비싸다 → 깎아 달라니 답이 없다 → 그래서 걸어두고 손을 뗀다. 네 화면을 따로 소개하지 않는다. 하나의 문장이다.</p>
+<div class="grid">
+  <figure class=""><div class="shot"><img src="shots/30-home.png" alt="앱을 켠다"></div>
+    <figcaption><span class="no">01</span><span class="cap">앱을 켠다</span><span class="sub">임박 공연이 카운트다운으로 돈다</span><span class="chip">홈·임박</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/31-dutch-list.png" alt="자동인하 탭"></div>
+    <figcaption><span class="no">02</span><span class="cap">자동인하 탭</span><span class="sub">98% 인하 · 최저가 도달 배지</span><span class="chip">더치 목록</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/13-chat-empty.png" alt="챗봇을 연다"></div>
+    <figcaption><span class="no">03</span><span class="cap">챗봇을 연다</span><span class="sub">필터를 누르는 대신 말로</span><span class="chip">검색</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/14-chat-typed.png" alt="말로 찾는다"></div>
+    <figcaption><span class="no">04</span><span class="cap">말로 찾는다</span><span class="sub">“다음 주 주말 저녁 라이온킹 콘서트, 싼 순서로.”</span><span class="chip">챗봇</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/15-chat-result.png" alt="없는 공연이다"></div>
+    <figcaption><span class="no">05</span><span class="cap">없는 공연이다</span><span class="sub">0건 + 대안 셋. 아무거나 보여주지 않는다</span><span class="chip key">핵심</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/40-perf-detail.png" alt="권한 공연으로 들어간다"></div>
+    <figcaption><span class="no">06</span><span class="cap">권한 공연으로 들어간다</span><span class="sub">매물이 전부 예산 위다</span><span class="sub" style="color:var(--warn)">⚠ 검색 결과에서 바로 들어가는 링크는 배포 대기</span><span class="chip">공연 상세</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/41-wished.png" alt="지금은 못 산다 → 찜"></div>
+    <figcaption><span class="no">07</span><span class="cap">지금은 못 산다 → 찜</span><span class="sub">계속 볼 것이라는 표시</span><span class="chip">찜</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/43-ticket-detail.png" alt="매물 하나를 연다"></div>
+    <figcaption><span class="no">08</span><span class="cap">매물 하나를 연다</span><span class="sub">값이 예산보다 높다</span><span class="chip">티켓 상세</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/44-negotiable.png" alt="제안이 가능한 매물이다"></div>
+    <figcaption><span class="no">09</span><span class="cap">제안이 가능한 매물이다</span><span class="sub">더치에는 못 건다 · OFFER-OFFER-003</span><span class="chip">채팅·제안</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/45-offer-sheet.png" alt="깎아 달라고 보낸다"></div>
+    <figcaption><span class="no">10</span><span class="cap">깎아 달라고 보낸다</span><span class="sub">금액을 적어 제안</span><span class="chip">제안</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/46-offer-sent.png" alt="보냈다"></div>
+    <figcaption><span class="no">11</span><span class="cap">보냈다</span><span class="sub">여기서 멈춘다</span><span class="chip">제안</span></figcaption></figure>
+  <figure class="miss"><div class="shot"><b>아직 없음</b><span>무음으로 넘기면 건너뛴 것처럼 보인다. 몇 초 두고 말로 받는다</span></div>
+    <figcaption><span class="no">12</span><span class="cap">답이 없다</span><span class="sub">판매자가 볼 때까지 아무 일도 일어나지 않는다 — 이게 조건을 거는 이유다</span><span class="chip todo">아직 없음</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/48-chat-room.png" alt="채팅방"></div>
+    <figcaption><span class="no">13</span><span class="cap">채팅방</span><span class="sub">답이 비어 있는 상태</span><span class="chip">채팅</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/16-agent-from-chat.png" alt="그래서 조건을 걸어둔다"></div>
+    <figcaption><span class="no">14</span><span class="cap">그래서 조건을 걸어둔다</span><span class="sub">자동구매로 넘어간다</span><span class="chip key">핵심</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/17-agent-search.png" alt="공연을 고른다"></div>
+    <figcaption><span class="no">15</span><span class="cap">공연을 고른다</span><span class="sub">조건의 첫 칸</span><span class="chip">자동구매</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/18-agent-filled.png" alt="상한 146,000"></div>
+    <figcaption><span class="no">16</span><span class="cap">상한 146,000</span><span class="sub">구매자의 예산</span><span class="sub" style="color:var(--warn)">⚠ 값이 옛것이다 — 재촬영 대상</span><span class="chip key">핵심</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/19-agent-card.png" alt="등록된 카드가 뜬다"></div>
+    <figcaption><span class="no">17</span><span class="cap">등록된 카드가 뜬다</span><span class="sub">“이 카드로 결제까지 나갑니다”</span><span class="chip">결제수단</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/49-agents.png" alt="걸어두고 손을 뗀다"></div>
+    <figcaption><span class="no">18</span><span class="cap">걸어두고 손을 뗀다</span><span class="sub">조건 목록에 한 줄이 남는다</span><span class="chip key">핵심</span></figcaption></figure>
+</div>
+</section>
+<section class="act">
+<h2 class="sect"><span class="who">판매자</span>갑자기 못 가게 됐다<span class="clock">2:30 – 3:20</span></h2>
+<p class="why"><b>값을 정하지 못하는 것이 더치옥션의 존재 이유다.</b> 사진 한 장으로 올리고, 정가를 넘기려다 막히고, 얼마에 내놔야 할지 몰라 자동인하를 고른다.</p>
+<div class="grid">
+  <figure class="wide"><div class="shot"><img src="shots/ticket.png" alt="올리는 티켓"></div>
+    <figcaption><span class="no">19</span><span class="cap">올리는 티켓</span><span class="sub">이하이 · 10/3(토) 19:00 · VIP 1층 A구역 3열 12번 · 정가 176,000</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/01-sell.png" alt="판매 등록 1/4"></div>
+    <figcaption><span class="no">20</span><span class="cap">판매 등록 1/4</span><span class="sub">티켓 사진으로 채우기</span><span class="chip">매물 등록</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/02-ocr-upload.png" alt="사진 올리기"></div>
+    <figcaption><span class="no">21</span><span class="cap">사진 올리기</span><span class="sub">최대 1개 · 5MB</span><span class="chip">파일 첨부</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/03-ocr-result.png" alt="여덟 칸이 한 번에 찬다"></div>
+    <figcaption><span class="no">22</span><span class="cap">여덟 칸이 한 번에 찬다</span><span class="sub">“티켓 사진 한 장이면 됩니다”</span><span class="chip key">핵심</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/04-step1-filled.png" alt="공연·회차 채워짐"></div>
+    <figcaption><span class="no">23</span><span class="cap">공연·회차 채워짐</span><span class="sub">10/3(토) 19:00 자동 선택</span><span class="chip">OCR</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/05-step2-seat.png" alt="좌석 2/4"></div>
+    <figcaption><span class="no">24</span><span class="cap">좌석 2/4</span><span class="sub">등급이 공연 등급표와 대조된다</span><span class="chip">OCR</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/08-over-face-typed.png" alt="정가를 넘기려다 막힌다"></div>
+    <figcaption><span class="no">25</span><span class="cap">정가를 넘기려다 막힌다</span><span class="sub">서버에 묻기도 전에 화면이 막는다 · LIST-PRICE-003</span><span class="chip hit">막힌다</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/06-step3-price.png" alt="가격 3/4"></div>
+    <figcaption><span class="no">26</span><span class="cap">가격 3/4</span><span class="sub">시작가 176,000 · 최저가 141,000 · 10,000원 · 1분</span><span class="sub" style="color:var(--warn)">⚠ 값이 옛것이다(최저가 136,000) — 재촬영 대상</span><span class="chip key">핵심</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/10-dutch-ok.png" alt="자동인하로 고른다"></div>
+    <figcaption><span class="no">27</span><span class="cap">자동인하로 고른다</span><span class="sub">“취소하면 80%를 돌려받습니다. 그 아래로 팔 이유가 없습니다”</span><span class="sub" style="color:var(--warn)">⚠ 1분 간격 선택지가 화면에 없다 · ListingEditor.tsx:32</span><span class="chip key">핵심</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/11-step4-confirm.png" alt="확인 4/4"></div>
+    <figcaption><span class="no">28</span><span class="cap">확인 4/4</span><span class="sub">미리보기 막대로 내려가는 모양을 보여준다</span><span class="chip">더치</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/12-registered.png" alt="등록 완료 — 시계 출발"></div>
+    <figcaption><span class="no">29</span><span class="cap">등록 완료 — 시계 출발</span><span class="sub">176,000에서 시작한다</span><span class="chip">더치</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/52-my-listings.png" alt="판매 관리"></div>
+    <figcaption><span class="no">30</span><span class="cap">판매 관리</span><span class="sub">「다음 166,000원」이 뜬다</span><span class="chip">내 매물</span></figcaption></figure>
+</div>
+</section>
+<section class="act">
+<h2 class="sect"><span class="who">기다린다</span>세 번 내려가고, 세 번째에 팔린다<span class="clock">4:15 – 6:15</span></h2>
+<p class="why"><b>이 3분이 시연의 절반이다.</b> 한 번만 보이면 우연으로 보이고, 세 번 세면 규칙으로 보인다. 두 번째에 <b>156,000인데도 안 사는 것</b>이 자동구매가 아무거나 집지 않는다는 증거다. 속도는 올리지 않는다 — 3분이 3분으로 보여야 “기다리지 않아도 된다”가 성립한다.</p>
+<div class="grid">
+  <figure class="miss"><div class="shot"><b>아직 없음</b><span>매물 화면에서 값이 바뀌는 장면</span></div>
+    <figcaption><span class="no">31</span><span class="cap">166,000 — 안 산다</span><span class="sub">첫 하락. 상한 위다</span><span class="chip todo">아직 없음</span></figcaption></figure>
+  <figure class="miss"><div class="shot"><b>아직 없음</b><span>매물 화면에서 값이 바뀌는 장면</span></div>
+    <figcaption><span class="no">32</span><span class="cap">156,000 — 여전히 안 산다</span><span class="sub">여기가 증거 구간이다</span><span class="chip todo">아직 없음</span></figcaption></figure>
+  <figure class="miss"><div class="shot"><b>아직 없음</b><span>MatchRules는 &gt; maxUnitPrice만 뺀다</span></div>
+    <figcaption><span class="no">33</span><span class="cap">146,000 — 산다</span><span class="sub">상한 이하 → 매칭 · 자동결제</span><span class="chip todo">아직 없음</span></figcaption></figure>
+  <figure class="miss"><div class="shot"><b>아직 없음</b><span>자동구매 목록 화면</span></div>
+    <figcaption><span class="no">34</span><span class="cap">조건이 결제 완료로 바뀐다</span><span class="sub">걸어둔 줄이 결과가 된다</span><span class="chip todo">아직 없음</span></figcaption></figure>
+</div>
+</section>
+<section class="act">
+<h2 class="sect"><span class="who">끝났다</span>안 보는 사이에 끝나 있다<span class="clock">6:25 – 7:15</span></h2>
+<p class="why"><b>결제 뒤에는 화면이 다음 할 일로 데려다 준다.</b> 찾아 들어가는 장면이 없다 — 구매확정을 누르면 그 자리에 「리뷰 작성」이 뜬다(2026-09-25 실측).</p>
+<div class="grid">
+  <figure class="miss"><div class="shot"><b>아직 없음</b><span>실물 휴대폰으로 촬영</span></div>
+    <figcaption><span class="no">35</span><span class="cap">잠금화면에 웹 푸시</span><span class="sub">화면을 잠근 채로 뜨는 게 핵심</span><span class="chip todo">아직 없음</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/32-notifications.png" alt="알림함"></div>
+    <figcaption><span class="no">36</span><span class="cap">알림함</span><span class="sub">「결제 완료」</span><span class="chip">알림함</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/33-purchases.png" alt="구매 관리"></div>
+    <figcaption><span class="no">37</span><span class="cap">구매 관리</span><span class="sub">산 것이 목록에 있다</span><span class="chip">구매내역</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/34-order-detail.png" alt="주문 상세"></div>
+    <figcaption><span class="no">38</span><span class="cap">주문 상세</span><span class="sub">에스크로 단계가 보인다</span><span class="chip">에스크로</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/35-confirm.png" alt="수령 확인"></div>
+    <figcaption><span class="no">39</span><span class="cap">수령 확인</span><span class="sub">전달을 받았다</span><span class="chip">에스크로</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/36-received.png" alt="받음 처리"></div>
+    <figcaption><span class="no">40</span><span class="cap">받음 처리</span><span class="sub">다음 단계가 열린다</span><span class="chip">에스크로</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/37-confirm-sheet.png" alt="구매확정"></div>
+    <figcaption><span class="no">41</span><span class="cap">구매확정</span><span class="sub">“눌러도 바로 나가지 않습니다 — 공연 끝나고 24시간 뒤입니다”</span><span class="chip key">핵심</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/38-confirmed.png" alt="확정됨"></div>
+    <figcaption><span class="no">42</span><span class="cap">확정됨</span><span class="sub">그 자리에 「리뷰 작성」이 뜬다</span><span class="chip">에스크로</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/53-review-filled.png" alt="리뷰 작성"></div>
+    <figcaption><span class="no">43</span><span class="cap">리뷰 작성</span><span class="sub">별점과 한 줄</span><span class="chip">리뷰</span></figcaption></figure>
+  <figure class=""><div class="shot"><img src="shots/54-review-done.png" alt="끝"></div>
+    <figcaption><span class="no">44</span><span class="cap">끝</span><span class="sub">판매자 평점에 반영된다</span><span class="chip">리뷰</span></figcaption></figure>
+</div>
+</section>
+
+<footer>
+  <p><b>이 문서는 §14를 따른다.</b> 순서·값이 어긋나면 <code>2026-09-28-final-content.md</code> §14가 정본이다.</p>
+  <p><b>점선 자리 6칸이 아직 안 찍혔다.</b> 하락 세 번과 매칭, 잠금화면 푸시, 가격제안 무응답 장면이다.</p>
+  <p><b>재촬영 대상이 셋 더 있다</b> — 상한·최저가가 옛 값(136,000)인 컷과, 1분 간격 선택지가 없는 컷.</p>
+  <p>캡처를 다시 찍기 전에 둘이 먼저다 — 검색에서 공연 상세로 가는 링크 배포, <code>fix/S15P21B105-242-dutch-tick-10s</code> 병합·배포.</p>
+</footer>
+</div>
+<script>
+  document.getElementById('m-shot').textContent = '화면 38장';
+  document.getElementById('m-miss').textContent = '빈 자리 6칸';
+</script>
+</body></html>
