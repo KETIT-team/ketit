@@ -273,21 +273,33 @@ if (GIF) {
 // ===================== 08 버리거나, 팔거나 =====================
 {
   const s = page('01 · 기획 배경','버리거나, 팔거나',8);
-  const base = 780, AX = 330;
-  BAR(s,{x:AX,y:base,w:1430,h:4,c:'C6CBC4'});
+  const base = 780, AX = 330, RX = 1760, DX = 1240;
+  BAR(s,{x:AX,y:base,w:RX-AX,h:4,c:'C6CBC4'});
   BAR(s,{x:AX,y:300,w:4,h:base-300,c:'C6CBC4'});
   T(s,'가치',{x:AX+18,y:268,w:200,h:40,size:28,bold:false,color:MUTE,margin:0});
   T(s,'시간',{x:1560,y:800,w:200,h:40,size:28,bold:false,color:MUTE,align:'right',margin:0});
-  // 라벨을 축 왼쪽에 세우고 각 선의 출발 높이에 맞춘다.
-  POLY(s,[[AX,340],[1740,506,[700,384,1200,450]]],'A8B0A8',6,'a1-phone');
-  T(s,'중고품',{x:150,y:318,w:160,h:44,size:34,color:MUTE,align:'right'});
-  POLY(s,[[AX,470],[1240,482,[620,473,920,478]]],DEEP,8,'b1-ticket');
-  T(s,'티켓',{x:150,y:444,w:160,h:52,size:40,color:DEEP,align:'right'});
-  BAR(s,{x:1236,y:482,w:8,h:298,c:WARN});
-  s.addShape(pres.ShapeType.ellipse,{x:P(1224),y:P(768),w:P(28),h:P(28),
+
+  // 공연일 표시는 주석이다 - 데이터 선보다 뒤에, 점선으로.
+  // 기준선을 두지 않는다 - 초록 절벽이 이미 공연일을 표시하고, 기준선은
+  // 중고품 곡선을 가로지르며 이 장의 주인공(티켓 모양)에서 눈을 뺏는다.
+
+  // 중고품: 초반에 급하고 뒤로 갈수록 완만하다. 제어점을 직선 위에 얹으면
+  // 자로 그은 것처럼 보인다 - 앞쪽 제어점을 아래로 당긴다.
+  POLY(s,[[AX,330],[RX,462,[640,416,1180,453]]],'A8B0A8',6);
+  T(s,'중고품',{x:150,y:308,w:160,h:44,size:34,color:MUTE,align:'right'});
+
+  // 티켓: 한 줄로 이어진다 - 수평 → 절벽 → 0원에서 계속 0. 색을 중간에 바꾸지 않는다.
+  POLY(s,[[AX,530],[DX,530],[DX,base],[RX,base]],DEEP,9);
+  T(s,'티켓',{x:150,y:504,w:160,h:52,size:40,color:DEEP,align:'right'});
+  s.addShape(pres.ShapeType.ellipse,{x:P(DX-15),y:P(base-15),w:P(30),h:P(30),
     fill:{color:WARN},line:{color:WARN,width:0.5}});
-  T(s,'공연일',{x:1270,y:440,w:340,h:44,size:34,color:WARN});
-  T(s,'0원',{x:1270,y:690,w:340,h:70,size:56,color:WARN});
+  T(s,'공연일',{x:DX+28,y:490,w:340,h:44,size:34,color:WARN});
+  T(s,'0원',{x:DX+28,y:base-78,w:340,h:70,size:56,color:WARN});
+
+  // 구간 - 0원이 된 뒤엔 팔 수조차 없다는 것이 여기서 보인다.
+  T(s,'판매 가능 기간',{x:AX,y:826,w:DX-AX,h:40,size:26,bold:false,color:MUTE,align:'center'});
+  T(s,'공연 이후',{x:DX,y:826,w:RX-DX,h:40,size:26,bold:false,color:MUTE,align:'center'});
+
   kick(s,[{t:'그래서 '},{t:'중고로 나온다',g:1}]);
 }
 
