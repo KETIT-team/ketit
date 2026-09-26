@@ -35,7 +35,7 @@ function T(s, text, o){
     fontFace:F, fontSize:S(o.size||32), bold:o.bold!==false,
     color:o.color||INK, align:o.align||'left', valign:o.valign||'top',
     margin:0, isTextBox:true, lineSpacingMultiple:o.lh||1.2
-  }, o.extra||{}));
+  }, o.name?{objectName:o.name}:{}, o.extra||{}));
 }
 function R(s, o){
   const opt = { x:P(o.x), y:P(o.y), w:P(o.w), h:P(o.h),
@@ -46,7 +46,9 @@ function R(s, o){
   s.addShape(type, opt);
 }
 function BAR(s, o){ // filled rect, no border
-  s.addShape(pres.ShapeType.rect, { x:P(o.x), y:P(o.y), w:P(o.w), h:P(o.h), fill:{color:o.c}, line:{color:o.c,width:0.1} });
+  const op = { x:P(o.x), y:P(o.y), w:P(o.w), h:P(o.h), fill:{color:o.c}, line:{color:o.c,width:0.1} };
+  if(o.name) op.objectName = o.name;
+  s.addShape(pres.ShapeType.rect, op);
 }
 function LN(s, x1,y1,x2,y2,c,w,dash){
   const o = { x:P(Math.min(x1,x2)), y:P(Math.min(y1,y2)), w:P(Math.abs(x2-x1)), h:P(Math.abs(y2-y1)),
@@ -77,7 +79,7 @@ function TRI(s, pts, c){ // pts: [[x,y],[x,y],[x,y]]
     points: pts.map(p=>({x:P(p[0]-x0), y:P(p[1]-y0)})).concat([{close:true}])
   });
 }
-function POLY(s, pts, c, w){
+function POLY(s, pts, c, w, name){
   const xs=pts.map(q=>q[0]), ys=pts.map(q=>q[1]);
   const x0=Math.min(...xs), y0=Math.min(...ys);
   const bw=Math.max(...xs)-x0, bh=Math.max(...ys)-y0;
@@ -87,8 +89,13 @@ function POLY(s, pts, c, w){
       x1:P(q[2][0]-x0), y1:P(q[2][1]-y0), x2:P(q[2][2]-x0), y2:P(q[2][3]-y0) };
     return o;
   });
-  s.addShape(pres.ShapeType.custGeom, { x:P(x0), y:P(y0), w:P(bw), h:P(bh),
-    fill:{type:'none'}, line:{ color:c, width:S(w) }, points:pp });
+  const op = { x:P(x0), y:P(y0), w:P(bw), h:P(bh),
+    fill:{type:'none'}, line:{ color:c, width:S(w) }, points:pp };
+  if(name) op.objectName = name;
+  s.addShape(pres.ShapeType.custGeom, op);
+}
+function ICON(s, name, x, y, size){
+  s.addImage({ path: path.join(DIR,'icons',name+'.png'), x:P(x), y:P(y), w:P(size), h:P(size) });
 }
 function barcode(s, x, y, w, h, c){
   const widths=[4,8,4,12,4,6,10,4,8,4,12,6,4,10,4,8,12,4,6,4];
@@ -266,17 +273,20 @@ if (GIF) {
 // ===================== 08 버리거나, 팔거나 =====================
 {
   const s = page('01 · 기획 배경','버리거나, 팔거나',8);
-  const base = 780;
-  BAR(s,{x:160,y:base,w:1600,h:4,c:'C6CBC4'});
-  // 중고폰: 완만
-  CURVE(s,[190,400],[560,450],[1100,520],[1740,570],'A8B0A8',6);
-  T(s,'중고폰',{x:1360,y:530,w:400,h:44,size:34,color:MUTE,align:'right'});
-  // 티켓: 공연일까지 완만 → 수직 급락
-  CURVE(s,[190,400],[500,412],[900,424],[1240,440],DEEP,8);
-  BAR(s,{x:1236,y:440,w:8,h:340,c:WARN});
-  s.addShape(pres.ShapeType.ellipse,{x:P(1224),y:P(768),w:P(28),h:P(28),fill:{color:WARN},line:{color:WARN,width:0.5}});
-  T(s,'티켓',{x:320,y:340,w:300,h:52,size:40,color:DEEP});
-  T(s,'공연일',{x:1270,y:396,w:340,h:44,size:34,color:WARN});
+  const base = 780, AX = 330;
+  BAR(s,{x:AX,y:base,w:1430,h:4,c:'C6CBC4'});
+  BAR(s,{x:AX,y:300,w:4,h:base-300,c:'C6CBC4'});
+  T(s,'가치',{x:AX+18,y:268,w:200,h:40,size:28,bold:false,color:MUTE,margin:0});
+  T(s,'시간',{x:1560,y:800,w:200,h:40,size:28,bold:false,color:MUTE,align:'right',margin:0});
+  // 라벨을 축 왼쪽에 세우고 각 선의 출발 높이에 맞춘다.
+  POLY(s,[[AX,340],[1740,506,[700,384,1200,450]]],'A8B0A8',6,'a1-phone');
+  T(s,'중고품',{x:150,y:318,w:160,h:44,size:34,color:MUTE,align:'right'});
+  POLY(s,[[AX,470],[1240,482,[620,473,920,478]]],DEEP,8,'b1-ticket');
+  T(s,'티켓',{x:150,y:444,w:160,h:52,size:40,color:DEEP,align:'right'});
+  BAR(s,{x:1236,y:482,w:8,h:298,c:WARN});
+  s.addShape(pres.ShapeType.ellipse,{x:P(1224),y:P(768),w:P(28),h:P(28),
+    fill:{color:WARN},line:{color:WARN,width:0.5}});
+  T(s,'공연일',{x:1270,y:440,w:340,h:44,size:34,color:WARN});
   T(s,'0원',{x:1270,y:690,w:340,h:70,size:56,color:WARN});
   kick(s,[{t:'그래서 '},{t:'중고로 나온다',g:1}]);
 }
@@ -289,14 +299,18 @@ if (GIF) {
   T(s,'티켓베이에서',{x:892,y:320,w:300,h:44,size:34,color:MUTE,margin:0});
   s.addImage({ path: path.join(DIR,'char1.png'), x:P(288), y:P(386), w:P(143), h:P(440) });
   s.addImage({ path: path.join(DIR,'char2.png'), x:P(1490), y:P(386), w:P(139), h:P(440) });
-  R(s,{x:560,y:500,w:420,h:230,r:44,fill:'FFFFFF',line:INK,lw:4});
-  T(s,'하루 종일',{x:560,y:548,w:420,h:44,size:30,bold:false,color:MUTE,align:'center'});
-  T(s,'새로고침',{x:560,y:600,w:420,h:80,size:56,align:'center'});
-  R(s,{x:990,y:500,w:420,h:230,r:44,fill:'FFFFFF',line:INK,lw:4});
-  T(s,'하루 종일',{x:990,y:548,w:420,h:44,size:30,bold:false,color:MUTE,align:'center'});
-  T(s,'가격 인하',{x:990,y:600,w:420,h:80,size:56,align:'center'});
-  T(s,'구매자',{x:215,y:846,w:300,h:60,size:44,color:DEEP,align:'center'});
-  T(s,'판매자',{x:1411,y:846,w:300,h:60,size:44,color:DEEP,align:'center'});
+  // 카드 안은 축이 하나여야 한다 - 아이콘·작은 글자·큰 글자를 전부 가운데로.
+  R(s,{x:560,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
+  ICON(s,'refresh',742,512,56);
+  T(s,'하루 종일',{x:560,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
+  T(s,'새로고침',{x:560,y:630,w:420,h:80,size:56,align:'center'});
+  R(s,{x:990,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
+  ICON(s,'arrowdn',1172,512,56);
+  T(s,'하루 종일',{x:990,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
+  T(s,'가격 인하',{x:990,y:630,w:420,h:80,size:56,align:'center'});
+  // 라벨은 검정 굵게·크게 — 중간발표 피드백(부록 B)이 그렇게 하라고 했는데 반영이 안 돼 있었다.
+  T(s,'구매자',{x:190,y:846,w:350,h:64,size:52,color:INK,align:'center'});
+  T(s,'판매자',{x:1386,y:846,w:350,h:64,size:52,color:INK,align:'center'});
 }
 
 // ===================== 10 공연 티켓이 알아서 거래된다 =====================
@@ -322,26 +336,28 @@ if (GIF) {
 // ===================== 11 자동구매 파이프라인 =====================
 {
   const s = page('02 · 자동구매','조건을 걸어두면 결제까지 끝난다',11);
-  R(s,{x:160,y:370,w:1600,h:260,r:22,fill:'FFFFFF',line:DEEP,lw:5});
+  R(s,{x:160,y:344,w:1600,h:320,r:22,fill:'FFFFFF',line:DEEP,lw:5});
   const cw = 1600/5;
-  const steps=[['1','카드 · 계좌를\n등록한다',false],['2','조건을 건다',false],
-               ['3','KETIT이 지켜본다',true],['4','조건 맞으면 결제',true],['5','확정 뒤 정산',true]];
+  const steps=[['1','카드 · 계좌를\n등록한다',false,'card'],['2','조건을 건다',false,'sliders'],
+               ['3','KETIT이 지켜본다',true,'target'],['4','조건 맞으면 결제',true,'zap'],
+               ['5','확정 뒤 정산',true,'receipt']];
   steps.forEach((st,i)=>{
     const x = 160 + cw*i;
-    if(i>0) BAR(s,{x:x,y:370,w:i===2?5:3,h:260,c:i===2?GREEN:LINE});
+    if(i>0) BAR(s,{x:x,y:344,w:i===2?5:3,h:320,c:i===2?GREEN:LINE});
     const cx = x + cw/2;
-    s.addShape(pres.ShapeType.ellipse,{x:P(cx-25),y:P(410),w:P(50),h:P(50),
+    s.addShape(pres.ShapeType.ellipse,{x:P(cx-22),y:P(372),w:P(44),h:P(44),
       fill:{color: st[2]?GREEN:'E8EAE6'}, line:{color: st[2]?GREEN:'E8EAE6', width:0.5}});
-    T(s,st[0],{x:cx-25,y:421,w:50,h:34,size:24,color: st[2]?'FFFFFF':'5D685F',align:'center'});
-    T(s,st[1],{x:x+20,y:486,w:cw-40,h:100,size:33,color: st[2]?DEEP:INK,align:'center',lh:1.25});
+    T(s,st[0],{x:cx-22,y:381,w:44,h:30,size:22,color: st[2]?'FFFFFF':'5D685F',align:'center'});
+    ICON(s,st[3],cx-34,436,68);
+    T(s,st[1],{x:x+20,y:528,w:cw-40,h:100,size:33,color: st[2]?DEEP:INK,align:'center',lh:1.25});
   });
   // 경계(사용자|KETIT) 위에 배지를 걸친다. 선 색만으로는 무엇이 갈리는지 안 읽힌다.
-  R(s,{x:800-150,y:344,w:300,h:52,r:26,fill:GREEN,line:GREEN,lw:1});
-  T(s,'여기서부터 자동',{x:800-150,y:356,w:300,h:34,size:26,color:'FFFFFF',align:'center'});
-  BAR(s,{x:160,y:656,w:640,h:6,c:'C6CBC4'});
-  BAR(s,{x:800,y:656,w:960,h:6,c:GREEN});
-  T(s,'사용자',{x:160,y:682,w:640,h:46,size:32,color:MUTE,align:'center'});
-  T(s,'KETIT',{x:800,y:682,w:960,h:46,size:32,color:DEEP,align:'center'});
+  R(s,{x:800-150,y:318,w:300,h:52,r:26,fill:GREEN,line:GREEN,lw:1});
+  T(s,'여기서부터 자동',{x:800-150,y:330,w:300,h:34,size:26,color:'FFFFFF',align:'center'});
+  BAR(s,{x:160,y:690,w:640,h:6,c:'C6CBC4'});
+  BAR(s,{x:800,y:690,w:960,h:6,c:GREEN});
+  T(s,'사용자',{x:160,y:716,w:640,h:46,size:32,color:MUTE,align:'center'});
+  T(s,'KETIT',{x:800,y:716,w:960,h:46,size:32,color:DEEP,align:'center'});
   kick(s,[{t:'사용자가 하는 건 '},{t:'①과 ②뿐',g:1}]);
 }
 
@@ -551,6 +567,5 @@ if (GIF) {
   });
 }
 
-require('fs').writeFileSync(path.join(DIR,'anim.json'), JSON.stringify(SLIDES.map(s=>({chrome:s.__chrome||0,total:s.__n,marks:s.__marks||{}}))));
 pres.writeFile({ fileName: path.join(DIR, process.env.KETIT_OUT || 'KETIT-최종발표.pptx') })
   .then(f=>console.log('WROTE', f));
