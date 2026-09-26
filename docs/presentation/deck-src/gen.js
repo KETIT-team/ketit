@@ -518,16 +518,18 @@ if (GIF) {
 // ===================== 19 팀 구성 =====================
 {
   const s = page('','팀 구성',19);
-  const team=[['배','배용호','INFRA · AI · 팀장'],['최','최민서','BACKEND'],['오','오승주','BACKEND'],
-              ['장','장우창','FRONTEND'],['하','하수연','FRONTEND'],['전','전주현','FRONTEND']];
-  const cw = 1600/6, d = 200;
+  // 사진은 team/*.jpg (icons.js 처럼 미리 3:4로 잘라 둔 것). 글자 동그라미보다 낫다.
+  const team=[['baeyongho','배용호','INFRA · AI · 팀장'],['choiminseo','최민서','BACKEND'],
+              ['ohseungju','오승주','BACKEND'],['jangwoochang','장우창','FRONTEND'],
+              ['hasuyeon','하수연','FRONTEND'],['jeonjuhyun','전주현','FRONTEND']];
+  const cw = 1600/6, pw = 216, ph = 288;   // 3:4
   team.forEach((t,i)=>{
     const cx = 160 + cw*i + cw/2;
-    s.addShape(pres.ShapeType.ellipse,{x:P(cx-d/2),y:P(380),w:P(d),h:P(d),
-      fill:{color:'FFFFFF'}, line:{color:GREEN, width:S(5)}});
-    T(s,t[0],{x:cx-d/2,y:432,w:d,h:110,size:84,color:DEEP,align:'center'});
-    T(s,t[1],{x:cx-cw/2,y:614,w:cw,h:46,size:32,align:'center'});
-    T(s,t[2],{x:cx-cw/2,y:664,w:cw,h:36,size:22,bold:false,color:MUTE,align:'center'});
+    R(s,{x:cx-pw/2-7,y:353,w:pw+14,h:ph+14,r:20,fill:'FFFFFF',line:INK,lw:4});
+    s.addImage({ path: path.join(DIR,'team',t[0]+'.jpg'),
+                 x:P(cx-pw/2), y:P(360), w:P(pw), h:P(ph), rounding:false });
+    T(s,t[1],{x:cx-cw/2,y:690,w:cw,h:50,size:36,align:'center'});
+    T(s,t[2],{x:cx-cw/2,y:744,w:cw,h:36,size:22,bold:false,color:MUTE,align:'center'});
   });
 }
 
