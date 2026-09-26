@@ -338,9 +338,12 @@ if (GIF) {
   const s = page('02 · 자동구매','조건을 걸어두면 결제까지 끝난다',11);
   R(s,{x:160,y:344,w:1600,h:320,r:22,fill:'FFFFFF',line:DEEP,lw:5});
   const cw = 1600/5;
-  const steps=[['1','카드 · 계좌를\n등록한다',false,'card'],['2','조건을 건다',false,'sliders'],
-               ['3','KETIT이 지켜본다',true,'target'],['4','조건 맞으면 결제',true,'zap'],
-               ['5','확정 뒤 정산',true,'receipt']];
+  // 다섯 칸을 체언으로 끊는다. 「~한다」는 다섯 번 반복되면 읽는 리듬이 죽고,
+  // 첫 줄이 수식 / 둘째 줄이 동작인 꼴이 다섯 칸 모두 같아진다.
+  // ①은 「카드 · 계좌」가 아니라 「결제 카드」다 - 이 장은 구매자 쪽이고 계좌는 판매자 정산용이다.
+  const steps=[['1','결제 카드\n등록',false,'card'],['2','원하는 조건\n설정',false,'sliders'],
+               ['3','조건에 맞는\n매물 탐색',true,'target'],['4','조건 일치 시\n자동 결제',true,'zap'],
+               ['5','거래 확정 후\n판매자 정산',true,'receipt']];
   steps.forEach((st,i)=>{
     const x = 160 + cw*i;
     if(i>0) BAR(s,{x:x,y:344,w:i===2?5:3,h:320,c:i===2?GREEN:LINE});
@@ -364,19 +367,21 @@ if (GIF) {
 // ===================== 12 가격은 시간이 내린다 =====================
 {
   const s = page('02 · 더치옥션','가격은 시간이 내린다',12);
-  const xs=[160,560,960,1360,1760], ys=[420,520,620,720];
+  // 하락 네 번. 14장 시연과 같은 그림이다 - 176 → 166 → 156 → 146 이고
+  // 네 번째는 136이 아니라 최저가 141에서 잘린다(LIST-DUTCH-001). 마지막 단만 낮은 이유다.
+  const xs=[160,480,800,1120,1440,1760], ys=[400,490,580,670,710];
   const w=8;
-  BAR(s,{x:xs[0],y:ys[0],w:xs[1]-xs[0],h:w,c:DEEP});
-  BAR(s,{x:xs[1]-w,y:ys[0],w:w,h:ys[1]-ys[0]+w,c:DEEP});
-  BAR(s,{x:xs[1],y:ys[1],w:xs[2]-xs[1],h:w,c:DEEP});
-  BAR(s,{x:xs[2]-w,y:ys[1],w:w,h:ys[2]-ys[1]+w,c:DEEP});
-  BAR(s,{x:xs[2],y:ys[2],w:xs[3]-xs[2],h:w,c:DEEP});
-  BAR(s,{x:xs[3]-w,y:ys[2],w:w,h:ys[3]-ys[2]+w,c:DEEP});
-  BAR(s,{x:xs[3],y:ys[3],w:xs[4]-xs[3],h:w,c:DEEP});
-  s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(408),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
-  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(708),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
-  T(s,'시작가 176,000원',{x:180,y:352,w:500,h:50,size:36});
-  T(s,'최저가 141,000원',{x:1260,y:752,w:500,h:50,size:36,color:DEEP,align:'right'});
+  for(let i=0;i<ys.length;i++){
+    BAR(s,{x:xs[i],y:ys[i],w:xs[i+1]-xs[i],h:w,c:DEEP});
+    if(i<ys.length-1){
+      BAR(s,{x:xs[i+1]-w,y:ys[i],w:w,h:ys[i+1]-ys[i]+w,c:DEEP});
+      if(i < ys.length-2) ICON(s,'clock',xs[i+1]+14,ys[i]+14,44);
+    }
+  }
+  s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(388),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
+  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(698),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
+  T(s,'시작가 176,000원',{x:180,y:332,w:500,h:50,size:36});
+  T(s,'최저가 141,000원',{x:1260,y:742,w:500,h:50,size:36,color:DEEP,align:'right'});
   kick(s,[{t:'판매자는 '},{t:'시작가와 최저가만',g:1},{t:' 정한다'}]);
 }
 
@@ -386,12 +391,19 @@ if (GIF) {
   R(s,{x:160,y:360,w:1600,h:130,r:22,fill:'FFFFFF',line:DEEP,lw:5});
   T(s,'“다음 주 주말 저녁 콘서트, 싼 순서로”',{x:200,y:392,w:1520,h:70,size:44});
   T(s,'↓',{x:160,y:520,w:1600,h:80,size:56,color:GREEN,align:'center'});
-  const chips=['2026.10.03 – 10.04','18:00 이후','뮤지컬','VIP 제외','가격 낮은 순'];
-  let cx=160;
+  // 칩은 예문과 하나씩 대응해야 한다 - 이 장의 주장이 「말하면 그대로 조건이 된다」다.
+  // 「뮤지컬」은 예문이 「콘서트」라 대중음악이 맞고, 「VIP 제외」는 예문에 없던 조건이다
+  // (§14도 "13장 예문에도 남아 있으므로 장표를 함께 고쳐야 한다"고 적어 두었다).
+  const chips=[['2026.10.03 – 10.04','calendar'],['18:00 이후','clock2'],
+               ['대중음악','ticket'],['가격 낮은 순','sort']];
+  const CH=76;
+  let tot=0; chips.forEach(c=>{ tot += 130 + c[0].length*26 + 20; });
+  let cx = 160 + (1600 - (tot-20))/2;
   chips.forEach(c=>{
-    const w = 90 + c.length*26;
-    R(s,{x:cx,y:630,w:w,h:76,r:38,fill:'FFFFFF',line:GREEN,lw:3});
-    T(s,c,{x:cx,y:650,w:w,h:44,size:30,color:DEEP,align:'center'});
+    const w = 130 + c[0].length*26;
+    R(s,{x:cx,y:630,w:w,h:CH,r:38,fill:'FFFFFF',line:GREEN,lw:3});
+    ICON(s,c[1],cx+26,630+(CH-38)/2,38);
+    T(s,c[0],{x:cx+76,y:650,w:w-100,h:44,size:30,color:DEEP,margin:0});
     cx += w + 20;
   });
   kick(s,[{t:'문장이 '},{t:'그대로 조건이 된다',g:1}]);
