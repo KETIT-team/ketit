@@ -239,24 +239,27 @@ if (GIF) {
 { const s=dark(5); bigNum(s,'90','FF8A80'); }
 { const s=dark(6); bigNum(s,'90%','FF8A80','공연 당일에 취소하면 떼는 수수료','못 가게 된 사람',480); }
 
-// ===================== 07 취소표는 나오지 않는다 =====================
+// ===================== 07 취소표는 잘 나오지 않는다 =====================
 {
-  const s = page('01 · 기획 배경','취소표는 나오지 않는다',7);
+  const s = page('01 · 기획 배경','취소표는 잘 나오지 않는다',7);
   const base = 740, bw = 240;
+  // 높이는 값에서 계산한다 — 손으로 박으면 30%가 90%의 절반처럼 보인다(실측 42.7%).
+  // 0%는 막대가 없는 것이 맞다. 축 위에 라벨만 선다.
+  const MAXH = 308;
   const cols = [
-    {x:200, h:22,  pct:'0%',  lab:'10일 전까지', c:'C6CBC4', tc:MUTE},
-    {x:520, h:52,  pct:'10%', lab:'9–7일 전',    c:DEEP,     tc:DEEP},
-    {x:840, h:104, pct:'20%', lab:'6–3일 전',    c:DEEP,     tc:DEEP},
-    {x:1160,h:156, pct:'30%', lab:'2–1일 전',    c:DEEP,     tc:DEEP},
-    {x:1480,h:308, pct:'90%', lab:'공연 당일',   c:WARN,     tc:WARN}
-  ];
+    {x:200, v:0,  lab:'10일 전까지', c:'C6CBC4', tc:MUTE},
+    {x:520, v:10, lab:'9–7일 전',    c:DEEP,     tc:DEEP},
+    {x:840, v:20, lab:'6–3일 전',    c:DEEP,     tc:DEEP},
+    {x:1160,v:30, lab:'2–1일 전',    c:DEEP,     tc:DEEP},
+    {x:1480,v:90, lab:'공연 당일',   c:WARN,     tc:WARN}
+  ].map(c=>({...c, h:Math.round(c.v/90*MAXH), pct:c.v+'%'}));
   BAR(s,{x:160,y:base,w:1600,h:4,c:'C6CBC4'});
   cols.forEach(c=>{
-    BAR(s,{x:c.x,y:base-c.h,w:bw,h:c.h,c:c.c});
+    if (c.h > 0) BAR(s,{x:c.x,y:base-c.h,w:bw,h:c.h,c:c.c});
     T(s,c.pct,{x:c.x,y:base-c.h-52,w:bw,h:44,size:c.pct==='90%'?40:34,color:c.tc,align:'center'});
     T(s,c.lab,{x:c.x,y:base+22,w:bw,h:38,size:27,bold:c.pct==='90%',color:c.tc,align:'center'});
   });
-  T(s,'당일 취소 수수료 90% · 인터파크 취소 규정',{x:160,y:812,w:1600,h:34,size:24,bold:false,color:FAINT,align:'center'});
+  T(s,'공정거래위원회 소비자분쟁해결기준(공연업) · 2024-12-27 개정',{x:160,y:812,w:1600,h:34,size:24,bold:false,color:FAINT,align:'center'});
   kick(s,[{t:'손해라서 '},{t:'아무도 취소하지 않는다',g:1}]);
 }
 
@@ -281,7 +284,9 @@ if (GIF) {
 // ===================== 09 손을 뗄 수가 없다 =====================
 {
   const s = page('01 · 기획 배경','손을 뗄 수가 없다',9);
-  T(s,'티켓베이에서',{x:160,y:320,w:1600,h:44,size:34,color:MUTE,align:'center'});
+  // 로고 52 + 간격 16 + 글자 ~204 = 272를 화면 가운데(960)에 둔다.
+  s.addImage({ path: path.join(DIR,'ticketbay.png'), x:P(824), y:P(314), w:P(52), h:P(52) });
+  T(s,'티켓베이에서',{x:892,y:320,w:300,h:44,size:34,color:MUTE,margin:0});
   s.addImage({ path: path.join(DIR,'char1.png'), x:P(288), y:P(386), w:P(143), h:P(440) });
   s.addImage({ path: path.join(DIR,'char2.png'), x:P(1490), y:P(386), w:P(139), h:P(440) });
   R(s,{x:560,y:500,w:420,h:230,r:44,fill:'FFFFFF',line:INK,lw:4});
@@ -301,10 +306,10 @@ if (GIF) {
   T(s,'판매자',{x:1360,y:330,w:400,h:44,size:32,color:MUTE,align:'right'});
   R(s,{x:160,y:390,w:620,h:190,r:22,fill:'FFFFFF',line:GREEN,lw:6});
   T(s,'자동구매',{x:160,y:424,w:620,h:70,size:52,align:'center'});
-  T(s,'최대 170,000',{x:160,y:498,w:620,h:50,size:38,color:MUTE,align:'center'});
+  T(s,'최대 146,000',{x:160,y:498,w:620,h:50,size:38,color:MUTE,align:'center'});
   R(s,{x:1140,y:390,w:620,h:190,r:22,fill:'FFFFFF',line:GREEN,lw:6});
   T(s,'더치옥션',{x:1140,y:424,w:620,h:70,size:52,align:'center'});
-  T(s,'190,000 → 내려간다',{x:1140,y:498,w:620,h:50,size:38,color:MUTE,align:'center'});
+  T(s,'176,000 → 내려간다',{x:1140,y:498,w:620,h:50,size:38,color:MUTE,align:'center'});
   R(s,{x:820,y:700,w:280,h:110,r:55,fill:'FFFFFF',line:DEEP,lw:6});
   T(s,'체결',{x:820,y:726,w:280,h:62,size:48,color:DEEP,align:'center'});
   CURVE(s,[470,592],[470,700],[660,726],[786,752],DEEP,6);
@@ -323,13 +328,16 @@ if (GIF) {
                ['3','KETIT이 지켜본다',true],['4','조건 맞으면 결제',true],['5','확정 뒤 정산',true]];
   steps.forEach((st,i)=>{
     const x = 160 + cw*i;
-    if(i>0) BAR(s,{x:x,y:370,w:3,h:260,c:LINE});
+    if(i>0) BAR(s,{x:x,y:370,w:i===2?5:3,h:260,c:i===2?GREEN:LINE});
     const cx = x + cw/2;
     s.addShape(pres.ShapeType.ellipse,{x:P(cx-25),y:P(410),w:P(50),h:P(50),
       fill:{color: st[2]?GREEN:'E8EAE6'}, line:{color: st[2]?GREEN:'E8EAE6', width:0.5}});
     T(s,st[0],{x:cx-25,y:421,w:50,h:34,size:24,color: st[2]?'FFFFFF':'5D685F',align:'center'});
     T(s,st[1],{x:x+20,y:486,w:cw-40,h:100,size:33,color: st[2]?DEEP:INK,align:'center',lh:1.25});
   });
+  // 경계(사용자|KETIT) 위에 배지를 걸친다. 선 색만으로는 무엇이 갈리는지 안 읽힌다.
+  R(s,{x:800-150,y:344,w:300,h:52,r:26,fill:GREEN,line:GREEN,lw:1});
+  T(s,'여기서부터 자동',{x:800-150,y:356,w:300,h:34,size:26,color:'FFFFFF',align:'center'});
   BAR(s,{x:160,y:656,w:640,h:6,c:'C6CBC4'});
   BAR(s,{x:800,y:656,w:960,h:6,c:GREEN});
   T(s,'사용자',{x:160,y:682,w:640,h:46,size:32,color:MUTE,align:'center'});
@@ -351,8 +359,8 @@ if (GIF) {
   BAR(s,{x:xs[3],y:ys[3],w:xs[4]-xs[3],h:w,c:DEEP});
   s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(408),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
   s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(708),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
-  T(s,'시작가 190,000원',{x:180,y:352,w:500,h:50,size:36});
-  T(s,'최저가 160,000원',{x:1260,y:752,w:500,h:50,size:36,color:DEEP,align:'right'});
+  T(s,'시작가 176,000원',{x:180,y:352,w:500,h:50,size:36});
+  T(s,'최저가 141,000원',{x:1260,y:752,w:500,h:50,size:36,color:DEEP,align:'right'});
   kick(s,[{t:'판매자는 '},{t:'시작가와 최저가만',g:1},{t:' 정한다'}]);
 }
 
