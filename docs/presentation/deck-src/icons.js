@@ -26,6 +26,9 @@ const WANT = {
   'ticket':   ['LuTicket',         DEEP],  // 13 장르
   'seat':     ['LuArmchair',       DEEP],  // 13 좌석
   'sort':     ['LuArrowDownWideNarrow', DEEP], // 13 정렬
+  'phone':    ['LuSmartphone',     MUTE],  // 08 중고품
+  'ticket2':  ['LuTicket',         DEEP],  // 08 티켓
+  'scale':    ['LuScale',          INK],   // 백업 암표방지법
 };
 
 const OUT = path.join(__dirname, 'icons');

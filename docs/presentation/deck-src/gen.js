@@ -286,11 +286,13 @@ if (GIF) {
   // 중고품: 초반에 급하고 뒤로 갈수록 완만하다. 제어점을 직선 위에 얹으면
   // 자로 그은 것처럼 보인다 - 앞쪽 제어점을 아래로 당긴다.
   POLY(s,[[AX,330],[RX,462,[640,416,1180,453]]],'A8B0A8',6);
-  T(s,'중고품',{x:150,y:308,w:160,h:44,size:34,color:MUTE,align:'right'});
+  ICON(s,'phone',150,306,44);
+  T(s,'중고품',{x:204,y:308,w:140,h:44,size:34,color:MUTE,margin:0});
 
   // 티켓: 한 줄로 이어진다 - 수평 → 절벽 → 0원에서 계속 0. 색을 중간에 바꾸지 않는다.
   POLY(s,[[AX,530],[DX,530],[DX,base],[RX,base]],DEEP,9);
-  T(s,'티켓',{x:150,y:504,w:160,h:52,size:40,color:DEEP,align:'right'});
+  ICON(s,'ticket2',150,506,46);
+  T(s,'티켓',{x:206,y:504,w:140,h:52,size:40,color:DEEP,margin:0});
   s.addShape(pres.ShapeType.ellipse,{x:P(DX-15),y:P(base-15),w:P(30),h:P(30),
     fill:{color:WARN},line:{color:WARN,width:0.5}});
   // 「공연일」은 절벽 꼭대기에 얹는다. 옆에 띄워 두면 어디를 가리키는지 안 붙잡힌다.
@@ -593,6 +595,32 @@ if (GIF) {
       fill:{color:GREEN},line:{color:GREEN,width:0.5}});
     if(i===2) BAR(s,{x:160,y:y+62,w:1600,h:3,c:INK});
   });
+}
+
+// ===================== 백업 암표방지법 =====================
+{
+  const s = page('백업 · 질문이 나오면','2026.08.28 암표방지법','백업');
+  ICON(s,'scale',160,340,64);
+  T(s,'공연법 제4조의2 ① 2호',{x:246,y:346,w:900,h:52,size:38});
+  T(s,'구입가를 넘겨 되파는 행위를 금지한다',{x:246,y:404,w:1200,h:46,size:32,bold:false,color:MUTE});
+
+  BAR(s,{x:160,y:492,w:1600,h:3,c:LINE});
+
+  const rows=[
+    ['시행일','2026-08-28','법률 제21397호 · 공포 2026-02-27\n시행령도 같은 날(공포 2026-08-25)'],
+    ['과징금','판매금액의 50배 이하','제4조의4 ① · 배수는 시행령 [별표 1]이\n금액 구간과 매수로 2~50배를 매긴다'],
+    ['대상','공연 · 스포츠','국민체육진흥법 제6조의2도 같은 날 같은 문구\n영화는 빠져 있다']
+  ];
+  rows.forEach((r,i)=>{
+    const y = 528 + i*118;
+    T(s,r[0],{x:160,y:y,w:220,h:46,size:30,color:MUTE});
+    T(s,r[1],{x:400,y:y-4,w:560,h:54,size:38,color:DEEP});
+    T(s,r[2],{x:1000,y:y-2,w:760,h:80,size:24,bold:false,color:MUTE,lh:1.35});
+    if(i<2) BAR(s,{x:160,y:y+86,w:1600,h:2,c:'EDEFEC'});
+  });
+
+  T(s,'더치옥션은 시작가에서 내려가기만 한다 — 시작가 하나만 정가 아래로 막으면\n그 뒤 어느 시점의 가격도 정가를 넘을 수 없다 (LIST-PRICE-002)',
+    {x:160,y:886,w:1600,h:80,size:26,bold:false,color:INK,lh:1.4});
 }
 
 pres.writeFile({ fileName: path.join(DIR, process.env.KETIT_OUT || 'KETIT-최종발표.pptx') })
