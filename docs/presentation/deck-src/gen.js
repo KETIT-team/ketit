@@ -428,34 +428,31 @@ if (GIF) {
 // ===================== 14 시연 =====================
 {
   const s = page('03 · 시연','시연 시나리오',14);
-  const LX=160, RX=1020, CW=740, AX=920, AW=80;
-  T(s,'판매자',{x:LX,y:322,w:CW,h:46,size:32,color:DEEP});
-  BAR(s,{x:LX,y:372,w:CW,h:3,c:'D1F0DF'});
-  T(s,'구매자',{x:RX,y:322,w:CW,h:46,size:32,color:DEEP});
-  BAR(s,{x:RX,y:372,w:CW,h:3,c:'D1F0DF'});
-  const rows=[
-    ['티켓 사진 → 자동 채움 → 더치옥션 등록','기본',null,'',''],
-    [null,null,null,'챗봇 검색 · 공연 상세 · 찜','기본'],
-    [null,null,'←','가격제안 · 채팅','기본'],
-    [null,null,null,'자동구매 조건 등록 · 등록된 카드로','KEY'],
-    ['가격이 세 번 내려간다','',  '→','매칭 · 자동결제','KEY'],
-    [null,null,null,'웹 푸시 · 알림함','기본'],
-    ['정산 · 공연 +24시간','','←','구매확정 → 리뷰','기본']
+  // §14의 4막 그대로다. 예전에는 판매자|구매자 2열 표였는데 두 가지가 어긋나 있었다 -
+  // 순서가 옛 대본(판매자 먼저)이었고, 09·10장은 구매자가 왼쪽인데 여기만 반대였다.
+  const acts=[
+    ['1막','사고 싶은데 못 산다','구매자',
+     '검색 → 찜 → 제안 → 답이 없다 → 그래서 조건을 걸고 손을 뗀다',
+     '챗봇 · 공연 상세 · 찜 · 채팅 · 가격제안 · 자동구매 · 결제수단', true],
+    ['2막','갑자기 못 가게 됐다','판매자',
+     '티켓 사진 한 장 → 정가를 넘기려다 막힌다 → 자동인하로 내놓는다',
+     'OCR · 매물 등록 · 더치옥션 · 내 매물', false],
+    ['3막','세 번 내려가고, 세 번째에 팔린다','',
+     '166,000 → 156,000 → 146,000 · 매칭 · 자동결제',
+     '더치옥션 · 자동구매', true],
+    ['4막','안 보는 사이에 끝나 있다','구매자',
+     '잠금화면 푸시 → 알림함 → 구매확정 → 리뷰',
+     '알림 · 알림함 · 구매내역 · 에스크로 · 리뷰', false]
   ];
-  rows.forEach((r,i)=>{
-    const y = 400 + i*78;
-    if(r[0]){
-      R(s,{x:LX,y:y,w:CW,h:66,r:16,fill:'FFFFFF',line:LINE,lw:2});
-      T(s,r[0],{x:LX+24,y:y+16,w:CW-140,h:40,size:28});
-      if(r[1]) T(s,r[1],{x:LX+CW-110,y:y+22,w:86,h:30,size:19,color:MUTE,align:'right'});
-    }
-    if(r[2]) T(s,r[2],{x:AX,y:y+12,w:AW,h:44,size:36,color:GREEN,align:'center'});
-    if(r[3]){
-      const key = r[4]==='KEY';
-      R(s,{x:RX,y:y,w:CW,h:66,r:16,fill:'FFFFFF',line:key?GREEN:LINE,lw:key?4:2});
-      T(s,r[3],{x:RX+24,y:y+16,w:CW-140,h:40,size:28,color:key?DEEP:INK});
-      if(!key) T(s,r[4],{x:RX+CW-110,y:y+22,w:86,h:30,size:19,color:MUTE,align:'right'});
-    }
+  acts.forEach((a,i)=>{
+    const y = 322 + i*150;
+    R(s,{x:160,y:y,w:1600,h:132,r:20,fill:'FFFFFF',line: a[5]?GREEN:LINE,lw: a[5]?5:3});
+    R(s,{x:196,y:y+40,w:104,h:52,r:26,fill: a[5]?GREEN:'E8EAE6',line: a[5]?GREEN:'E8EAE6',lw:1});
+    T(s,a[0],{x:196,y:y+52,w:104,h:36,size:28,color: a[5]?'FFFFFF':'5D685F',align:'center'});
+    T(s,a[1],{x:336,y:y+22,w:1000,h:52,size:38,color: a[5]?DEEP:INK});
+    if(a[2]) T(s,a[2],{x:1440,y:y+26,w:280,h:44,size:28,color:MUTE,align:'right'});
+    T(s,a[3],{x:336,y:y+76,w:1100,h:40,size:28,bold:false,color:INK});
+    T(s,a[4],{x:1000,y:y+80,w:720,h:34,size:22,bold:false,color:FAINT,align:'right'});
   });
 }
 
