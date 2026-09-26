@@ -293,7 +293,9 @@ if (GIF) {
   T(s,'티켓',{x:150,y:504,w:160,h:52,size:40,color:DEEP,align:'right'});
   s.addShape(pres.ShapeType.ellipse,{x:P(DX-15),y:P(base-15),w:P(30),h:P(30),
     fill:{color:WARN},line:{color:WARN,width:0.5}});
-  T(s,'공연일',{x:DX+28,y:490,w:340,h:44,size:34,color:WARN});
+  // 「공연일」은 절벽 꼭대기에 얹는다. 옆에 띄워 두면 어디를 가리키는지 안 붙잡힌다.
+  R(s,{x:DX-88,y:462,w:176,h:54,r:27,fill:WARN,line:WARN,lw:1});
+  T(s,'공연일',{x:DX-88,y:475,w:176,h:36,size:30,color:'FFFFFF',align:'center'});
   T(s,'0원',{x:DX+28,y:base-78,w:340,h:70,size:56,color:WARN});
 
   // 구간 - 0원이 된 뒤엔 팔 수조차 없다는 것이 여기서 보인다.
