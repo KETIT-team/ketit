@@ -32,16 +32,18 @@ STEPS = {
 #   right   왼쪽에서 오른쪽으로 닦으며 나타난다 (계단의 가로 칸)
 #   fade    서서히 나타난다                   (챗봇 칩)
 # 효과를 확인할 PowerPoint가 이 환경에 없다 - 고치면 PowerPoint 슬라이드 쇼로 한 번 본다.
+# 장마다 (시작, [효과...]). 시작은 'auto'(장이 뜨자마자) 또는 'click'(다음을 한 번 눌러야 시작).
+# click이어도 한 번 누르면 그 장의 효과가 전부 시간표대로 돈다 - 칩마다 누르지 않는다.
 AUTO = [
-    # 10 손을 뗄 수가 없다
-    [('spin', ['tb-refresh'], 0, 1600), ('bob', ['tb-arrow'], 0, 700)],
+    # 10 손을 뗄 수가 없다 - 눌러야 돌기 시작한다(2026-09-27)
+    ('click', [('spin', ['tb-refresh'], 0, 1600), ('bob', ['tb-arrow'], 0, 700)]),
     # 13 가격은 시간이 내린다 - 계단이 위에서부터 차례로 빠르게 내려온다(세로 → 가로, 칸마다 0.42초)
-    [(k, [f'dz-{k[0]}{i}'] + ([f'dz-c{i}', f'dz-l{i}'] if k == 'down' and i < 3 else []),
+    ('auto', [(k, [f'dz-{k[0]}{i}'] + ([f'dz-c{i}', f'dz-l{i}'] if k == 'down' and i < 3 else []),
       300 + i * 420 + (0 if k == 'down' else 180), 200)
      for i in range(4) for k in ('down', 'right')]
-    + [('fade', ['dz-floor', 'dz-dot'], 300 + 4 * 420, 250)],
-    # 14 말로 찾는다 - 칩이 하나씩 뜬다
-    [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], 500 + i * 450, 350) for i in range(3)],
+    + [('fade', ['dz-floor', 'dz-dot'], 300 + 4 * 420, 250)]),
+    # 14 말로 찾는다 - 한 번 누르면 칩이 하나씩 뜬다(2026-09-27)
+    ('click', [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], i * 450, 350) for i in range(3)]),
 ]
 
 # presetID 22 = Wipe. subtype 4 = 아래로, 8 = 왼쪽에서.
@@ -101,18 +103,18 @@ def build_timing(xml, steps):
     return re.sub(r'<p:cTn id="0"', nxt, timing)
 
 
-def auto_node(kind, sid, delay, dur):
+def auto_node(kind, sid, delay, dur, ntype='withEffect'):
     tgt = f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
     if kind == 'spin':
         return (f'<p:par><p:cTn id="0" presetID="8" presetClass="emph" presetSubtype="0" '
-                f'repeatCount="indefinite" fill="hold" nodeType="withEffect"><p:stCondLst>'
+                f'repeatCount="indefinite" fill="hold" nodeType="{ntype}"><p:stCondLst>'
                 f'<p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:animRot by="21600000">'
                 f'<p:cBhvr><p:cTn id="0" dur="{dur}" fill="hold"/>{tgt}<p:attrNameLst>'
                 f'<p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>'
                 f'</p:childTnLst></p:cTn></p:par>')
     if kind == 'bob':
         return (f'<p:par><p:cTn id="0" presetID="0" presetClass="path" presetSubtype="0" '
-                f'repeatCount="indefinite" fill="hold" nodeType="withEffect"><p:stCondLst>'
+                f'repeatCount="indefinite" fill="hold" nodeType="{ntype}"><p:stCondLst>'
                 f'<p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>'
                 f'<p:animMotion origin="layout" path="M 0 0 L 0 0.025 E" pathEditMode="relative" '
                 f'ptsTypes="AA"><p:cBhvr><p:cTn id="0" dur="{dur}" autoRev="1" fill="hold"/>{tgt}'
@@ -122,7 +124,7 @@ def auto_node(kind, sid, delay, dur):
     pid, sub, flt = {'down': ('22', '1', 'wipe(down)'), 'right': ('22', '8', 'wipe(right)'),
                      'fade': ('10', '0', 'fade')}[kind]
     return (f'<p:par><p:cTn id="0" presetID="{pid}" presetClass="entr" presetSubtype="{sub}" '
-            f'fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/>'
+            f'fill="hold" grpId="0" nodeType="{ntype}"><p:stCondLst><p:cond delay="{delay}"/>'
             f'</p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="0" dur="1" fill="hold">'
             f'<p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{tgt}<p:attrNameLst>'
             f'<p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to>'
@@ -131,7 +133,7 @@ def auto_node(kind, sid, delay, dur):
             f'</p:childTnLst></p:cTn></p:par>')
 
 
-def build_auto(xml, effects):
+def build_auto(xml, start, effects):
     names = ids_by_name(xml)
     sp_ids = set(re.findall(r'<p:nvSpPr><p:cNvPr id="(\d+)"', xml))
     nodes, bld = [], []
@@ -140,7 +142,7 @@ def build_auto(xml, effects):
             if nm not in names:
                 raise SystemExit(f'도형 이름을 못 찾았다: {nm}')
             sid = names[nm]
-            nodes.append(auto_node(kind, sid, delay, dur))
+            nodes.append(auto_node(kind, sid, delay, dur, 'clickEffect' if start == 'click' and not nodes else 'withEffect'))
             if kind in ('down', 'right', 'fade') and sid in sp_ids:
                 bld.append(f'<p:bldP spid="{sid}" grpId="0" animBg="1"/>')
     # 장이 뜨는 순간(mainSeq 시작) 저절로 시작한다 - onBegin 조건이 그 뜻이다.
@@ -148,7 +150,8 @@ def build_auto(xml, effects):
         '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
         '<p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" '
         'nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="0" fill="hold"><p:stCondLst>'
-        '<p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>'
+        '<p:cond delay="indefinite"/>'
+        + ('<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>' if start == 'auto' else '') +
         '</p:stCondLst><p:childTnLst><p:par><p:cTn id="0" fill="hold"><p:stCondLst>'
         '<p:cond delay="0"/></p:stCondLst><p:childTnLst>' + ''.join(nodes) +
         '</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
@@ -178,7 +181,7 @@ def main(src, dst):
         items[key] = xml.encode('utf-8')
         print(f'slide{num}: 클릭 {len(steps)}단계')
     slides = [k for k in items if re.fullmatch(r'ppt/slides/slide\d+\.xml', k)]
-    for effects in AUTO:
+    for start, effects in AUTO:
         first = effects[0][1][0]
         hit = [k for k in slides if f'name="{first}"' in items[k].decode('utf-8')]
         if len(hit) != 1:
@@ -186,8 +189,8 @@ def main(src, dst):
         xml = items[hit[0]].decode('utf-8')
         if '<p:timing>' in xml:
             raise SystemExit(f'{hit[0]}에 이미 애니메이션이 있다 - STEPS와 AUTO를 한 장에 같이 쓰지 않는다')
-        items[hit[0]] = xml.replace('</p:sld>', build_auto(xml, effects) + '</p:sld>').encode('utf-8')
-        print(f'{hit[0]}: 자동 효과 {len(effects)}개')
+        items[hit[0]] = xml.replace('</p:sld>', build_auto(xml, start, effects) + '</p:sld>').encode('utf-8')
+        print(f'{hit[0]}: {start} 효과 {len(effects)}개')
     with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
         for name, data in items.items():
             z.writestr(name, data)
