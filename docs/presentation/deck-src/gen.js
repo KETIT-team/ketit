@@ -559,23 +559,21 @@ if (GIF) {
   arrow(402);
   // ① 조건으로 거른다
   R(s,{x:160,y:452,w:1600,h:116,r:22,fill:'FFFFFF',line:LINE,lw:3});
-  ICON(s,'filter',200,484,52);
-  T(s,'조건으로 거른다',{x:270,y:482,w:420,h:52,size:36});
+  // 아이콘은 뺐다 - 「거른다 · 고른다」 글자가 이미 뜻을 말한다(2026-09-28).
+  T(s,'조건으로 거른다',{x:200,y:482,w:420,h:52,size:36});
   let cx=760; ['장르 뮤지컬','장당 100,000원 이하','매물 있음'].forEach(t=>{ cx=chip(cx,479,t,GREEN); });
   // ---- 클릭
   arrow(574,'rg-a1');
   // ② 줄거리로 고른다
   R(s,{x:160,y:624,w:1600,h:116,r:22,fill:'FFFFFF',line:GREEN,lw:6,name:'rg-b'});
-  ICON(s,'target',200,656,52,'rg-i');
-  T(s,'줄거리로 고른다',{x:270,y:654,w:420,h:52,size:36,color:DEEP,name:'rg-t'});
+  T(s,'줄거리로 고른다',{x:200,y:654,w:420,h:52,size:36,color:DEEP,name:'rg-t'});
   cx=chip(760,651,'주제 · 처절하면서 슬픈',GREEN,'rg-c');
   T(s,'RAG · 근거 문장과 함께',{x:cx+8,y:665,w:520,h:36,size:26,bold:false,color:MUTE,name:'rg-s'});
   arrow(746,'rg-a2');
   // 결과 + 줄거리를 어디서 모았나
   R(s,{x:220,y:798,w:400,h:78,r:39,fill:'FFFFFF',line:GREEN,lw:4,name:'rg-rb'});
   T(s,'뮤지컬 이끼숲',{x:220,y:815,w:400,h:44,size:32,color:DEEP,align:'center',name:'rg-rt'});
-  ICON(s,'image',760,812,44,'rg-ni');
-  T(s,'줄거리는 API에 거의 없어, 소개 이미지를 읽어 모았다',{x:818,y:816,w:940,h:40,size:28,bold:false,color:MUTE,name:'rg-nt'});
+  T(s,'줄거리는 API에 거의 없어, 소개 이미지를 읽어 모았다',{x:760,y:816,w:940,h:40,size:28,bold:false,color:MUTE,name:'rg-nt'});
 }
 
 // ===================== 19 팀 구성 =====================

@@ -33,10 +33,8 @@ const WANT = {
   'hourglass':['LuHourglass',      WARN],  // 15 24시간 만료
   'person':   ['LuUserRound',      WARN],  // 16 한 공연에 하나만
   'scaleW':   ['LuScale',          WARN],  // 16 분쟁
-  'image':    ['LuImage',          MUTE],  // 17 소개 이미지
   'won':      ['LuBanknote',       DEEP],  // 14 가격 칩
   'drama':    ['LuDrama',          DEEP],  // 14 주제 칩
-  'filter':   ['LuFilter',         DEEP],  // 18 ② 조건으로 거르기
 };
 
 const OUT = path.join(__dirname, 'icons');

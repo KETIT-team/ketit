@@ -63,9 +63,9 @@ AUTO = [
                ('fade', ['mo-r0i', 'mo-r0t', 'mo-r1i', 'mo-r1t'], 1000, 300)]),
     ('click', [('fade', ['es-b', 'es-i', 'es-t', 'es-s'], 0, 350),
                ('fade', ['es-db', 'es-di', 'es-dt'], 600, 300)]),
-    ('click', [('fade', ['rg-a1', 'rg-b', 'rg-i', 'rg-t', 'rg-cb', 'rg-ct', 'rg-s'], 0, 350),
+    ('click', [('fade', ['rg-a1', 'rg-b', 'rg-t', 'rg-cb', 'rg-ct', 'rg-s'], 0, 350),
                ('fade', ['rg-a2', 'rg-rb', 'rg-rt'], 600, 300),
-               ('fade', ['rg-ni', 'rg-nt'], 1000, 300)]),
+               ('fade', ['rg-nt'], 1000, 300)]),
     # 14 말로 찾는다 - 한 번 누르면 칩이 하나씩 뜬다(2026-09-27)
     ('click', [('fade', ['ch-arrow'], 0, 250)]
               + [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], 200 + i * 450, 350) for i in range(3)]),
