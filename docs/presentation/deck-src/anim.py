@@ -23,6 +23,20 @@ STEPS = {
     # 장 번호는 「장표 아래 번호 + 1」이다 - 표지가 두 장이라서.
 }
 
+# 장이 뜨자마자 저절로 도는 효과. 장 번호가 아니라 도형 이름으로 장을 찾는다 -
+# 장을 넣고 빼도 번호를 따라 고칠 일이 없다. 이름은 gen.js가 objectName으로 붙인다.
+#   (종류, [도형 이름...], 시작 ms, 길이 ms)
+#   spin    계속 한 바퀴씩 돈다              (새로고침)
+#   bob     제자리에서 아래로 갔다 돌아온다   (가격 인하 화살표)
+#   down    위에서 아래로 닦으며 나타난다     (계단의 세로 칸)
+#   right   왼쪽에서 오른쪽으로 닦으며 나타난다 (계단의 가로 칸)
+#   fade    서서히 나타난다                   (챗봇 칩)
+# 효과를 확인할 PowerPoint가 이 환경에 없다 - 고치면 PowerPoint 슬라이드 쇼로 한 번 본다.
+AUTO = [
+    # 10 손을 뗄 수가 없다
+    [('spin', ['tb-refresh'], 0, 1600), ('bob', ['tb-arrow'], 0, 700)],
+]
+
 # presetID 22 = Wipe. subtype 4 = 아래로, 8 = 왼쪽에서.
 FX = {'wipeL': ('22', '8', '600'), 'wipeD': ('22', '4', '500')}
 
@@ -80,6 +94,70 @@ def build_timing(xml, steps):
     return re.sub(r'<p:cTn id="0"', nxt, timing)
 
 
+def auto_node(kind, sid, delay, dur):
+    tgt = f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
+    if kind == 'spin':
+        return (f'<p:par><p:cTn id="0" presetID="8" presetClass="emph" presetSubtype="0" '
+                f'repeatCount="indefinite" fill="hold" nodeType="withEffect"><p:stCondLst>'
+                f'<p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:animRot by="21600000">'
+                f'<p:cBhvr><p:cTn id="0" dur="{dur}" fill="hold"/>{tgt}<p:attrNameLst>'
+                f'<p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>'
+                f'</p:childTnLst></p:cTn></p:par>')
+    if kind == 'bob':
+        return (f'<p:par><p:cTn id="0" presetID="0" presetClass="path" presetSubtype="0" '
+                f'repeatCount="indefinite" fill="hold" nodeType="withEffect"><p:stCondLst>'
+                f'<p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>'
+                f'<p:animMotion origin="layout" path="M 0 0 L 0 0.025 E" pathEditMode="relative" '
+                f'ptsTypes="AA"><p:cBhvr><p:cTn id="0" dur="{dur}" autoRev="1" fill="hold"/>{tgt}'
+                f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName>'
+                f'</p:attrNameLst></p:cBhvr><p:rCtr x="0" y="0"/></p:animMotion>'
+                f'</p:childTnLst></p:cTn></p:par>')
+    pid, sub, flt = {'down': ('22', '1', 'wipe(down)'), 'right': ('22', '8', 'wipe(right)'),
+                     'fade': ('10', '0', 'fade')}[kind]
+    return (f'<p:par><p:cTn id="0" presetID="{pid}" presetClass="entr" presetSubtype="{sub}" '
+            f'fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/>'
+            f'</p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="0" dur="1" fill="hold">'
+            f'<p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{tgt}<p:attrNameLst>'
+            f'<p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to>'
+            f'<p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="{flt}">'
+            f'<p:cBhvr><p:cTn id="0" dur="{dur}"/>{tgt}</p:cBhvr></p:animEffect>'
+            f'</p:childTnLst></p:cTn></p:par>')
+
+
+def build_auto(xml, effects):
+    names = ids_by_name(xml)
+    sp_ids = set(re.findall(r'<p:nvSpPr><p:cNvPr id="(\d+)"', xml))
+    nodes, bld = [], []
+    for kind, group, delay, dur in effects:
+        for nm in group:
+            if nm not in names:
+                raise SystemExit(f'도형 이름을 못 찾았다: {nm}')
+            sid = names[nm]
+            nodes.append(auto_node(kind, sid, delay, dur))
+            if kind in ('down', 'right', 'fade') and sid in sp_ids:
+                bld.append(f'<p:bldP spid="{sid}" grpId="0" animBg="1"/>')
+    # 장이 뜨는 순간(mainSeq 시작) 저절로 시작한다 - onBegin 조건이 그 뜻이다.
+    timing = (
+        '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
+        '<p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" '
+        'nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="0" fill="hold"><p:stCondLst>'
+        '<p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>'
+        '</p:stCondLst><p:childTnLst><p:par><p:cTn id="0" fill="hold"><p:stCondLst>'
+        '<p:cond delay="0"/></p:stCondLst><p:childTnLst>' + ''.join(nodes) +
+        '</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
+        '</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0">'
+        '<p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        '<p:nextCondLst><p:cond evt="onNext" delay="0">'
+        '<p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>'
+        '</p:childTnLst></p:cTn></p:par></p:tnLst>'
+        + (f'<p:bldLst>{"".join(bld)}</p:bldLst>' if bld else '') + '</p:timing>')
+    n = [2]
+    def nxt(_):
+        n[0] += 1
+        return f'<p:cTn id="{n[0]}"'
+    return re.sub(r'<p:cTn id="0"', nxt, timing)
+
+
 def main(src, dst):
     zin = zipfile.ZipFile(src)
     items = {i.filename: zin.read(i.filename) for i in zin.infolist()}
@@ -92,6 +170,17 @@ def main(src, dst):
         xml = xml.replace('</p:sld>', build_timing(xml, steps) + '</p:sld>')
         items[key] = xml.encode('utf-8')
         print(f'slide{num}: 클릭 {len(steps)}단계')
+    slides = [k for k in items if re.fullmatch(r'ppt/slides/slide\d+\.xml', k)]
+    for effects in AUTO:
+        first = effects[0][1][0]
+        hit = [k for k in slides if f'name="{first}"' in items[k].decode('utf-8')]
+        if len(hit) != 1:
+            raise SystemExit(f'{first}가 든 장이 {len(hit)}개다')
+        xml = items[hit[0]].decode('utf-8')
+        if '<p:timing>' in xml:
+            raise SystemExit(f'{hit[0]}에 이미 애니메이션이 있다 - STEPS와 AUTO를 한 장에 같이 쓰지 않는다')
+        items[hit[0]] = xml.replace('</p:sld>', build_auto(xml, effects) + '</p:sld>').encode('utf-8')
+        print(f'{hit[0]}: 자동 효과 {len(effects)}개')
     with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
         for name, data in items.items():
             z.writestr(name, data)

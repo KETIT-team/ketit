@@ -74,8 +74,8 @@ function POLY(s, pts, c, w, name, ln){
   if(name) op.objectName = name;
   s.addShape(pres.ShapeType.custGeom, op);
 }
-function ICON(s, name, x, y, size){
-  s.addImage({ path: path.join(DIR,'icons',name+'.png'), x:P(x), y:P(y), w:P(size), h:P(size) });
+function ICON(s, name, x, y, size, id){ // id가 있으면 objectName - anim.py가 이 이름으로 효과를 붙인다
+  s.addImage(Object.assign({ path: path.join(DIR,'icons',name+'.png'), x:P(x), y:P(y), w:P(size), h:P(size) }, id?{objectName:id}:{}));
 }
 function barcode(s, x, y, w, h, c){
   const widths=[4,8,4,12,4,6,10,4,8,4,12,6,4,10,4,8,12,4,6,4];
@@ -322,18 +322,18 @@ if (GIF) {
 // ===================== 10 손을 뗄 수가 없다 =====================
 {
   const s = page('01 · 기획 배경','손을 뗄 수가 없다',10);
-  // 로고 52 + 간격 16 + 글자 ~204 = 272를 화면 가운데(960)에 둔다.
-  s.addImage({ path: path.join(DIR,'ticketbay.png'), x:P(824), y:P(314), w:P(52), h:P(52) });
-  T(s,'티켓베이에서',{x:892,y:320,w:300,h:44,size:34,color:MUTE,margin:0});
+  // 로고 80 + 간격 20 + 글자 ~310 = 410을 화면 가운데(960)에 둔다. 52/34px은 너무 작았다(2026-09-27).
+  s.addImage({ path: path.join(DIR,'ticketbay.png'), x:P(755), y:P(300), w:P(80), h:P(80) });
+  T(s,'티켓베이에서',{x:855,y:310,w:420,h:64,size:52,color:INK,margin:0});
   s.addImage({ path: path.join(DIR,'char1.png'), x:P(288), y:P(386), w:P(143), h:P(440) });
   s.addImage({ path: path.join(DIR,'char2.png'), x:P(1490), y:P(386), w:P(139), h:P(440) });
   // 카드 안은 축이 하나여야 한다 - 아이콘·작은 글자·큰 글자를 전부 가운데로.
   R(s,{x:560,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
-  ICON(s,'refresh',742,512,56);
+  ICON(s,'refresh',742,512,56,'tb-refresh');   // anim.py: 계속 돈다
   T(s,'하루 종일',{x:560,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
   T(s,'새로고침',{x:560,y:630,w:420,h:80,size:56,align:'center'});
   R(s,{x:990,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
-  ICON(s,'arrowdn',1172,512,56);
+  ICON(s,'arrowdn',1172,512,56,'tb-arrow');    // anim.py: 제자리에서 아래로
   T(s,'하루 종일',{x:990,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
   T(s,'가격 인하',{x:990,y:630,w:420,h:80,size:56,align:'center'});
   // 라벨은 검정 굵게·크게 — 중간발표 피드백(부록 B)이 그렇게 하라고 했는데 반영이 안 돼 있었다.
