@@ -37,11 +37,18 @@ STEPS = {
 AUTO = [
     # 10 손을 뗄 수가 없다 - 눌러야 돌기 시작한다(2026-09-27)
     ('click', [('spin', ['tb-refresh'], 0, 1600), ('bob', ['tb-arrow'], 0, 700)]),
-    # 13 가격은 시간이 내린다 - 계단이 세 번째 하락까지 차례로 내려오고, 상한에 닿는 곳에 자동결제가 뜬다
-    ('auto', [(k, [f'dz-{k[0]}{i}'] + ([f'dz-c{i}', f'dz-l{i}'] if k == 'down' else []),
+    # 09 버리거나, 팔거나 - 누르면 공연일에 절벽이 떨어지고 0원이 뜬다
+    ('click', [('fade', ['cl-pill', 'cl-pill-t'], 0, 250), ('down', ['cl-line'], 150, 400),
+               ('fade', ['cl-dot', 'cl-zero'], 550, 250)]),
+    # 13 가격은 시간이 내린다 - 장이 뜨면 계단이 최저가까지 빠르게 내려온다(세로 → 가로, 칸마다 0.42초)
+    ('auto', [(k, [f'dz-{k[0]}{i}'] + ([f'dz-c{i}', f'dz-l{i}'] if k == 'down' and i < 3 else []),
       300 + i * 420 + (0 if k == 'down' else 180), 200)
-     for i in range(3) for k in ('down', 'right') if (i, k) != (2, 'right')]
-    + [('fade', ['dz-meet', 'dz-meet-t'], 300 + 3 * 420, 300)]),
+     for i in range(4) for k in ('down', 'right')]
+    + [('fade', ['dz-floor', 'dz-dot'], 300 + 4 * 420, 250)]),
+    # 13 - 이어서 한 번 누르면 구매자 상한이 들어와 세 번째 하락에서 자동결제된다. 팔린 뒤 칸은 흐려진다
+    ('click', [('fade', ['ap-line', 'ap-label'], 0, 300),
+               ('fade', ['ap-f0', 'ap-f1', 'ap-f2', 'ap-f3', 'ap-meet', 'ap-meet-t'], 450, 300),
+               ('fade', ['ap-kick'], 900, 300)]),
     # 14 말로 찾는다 - 한 번 누르면 칩이 하나씩 뜬다(2026-09-27)
     ('click', [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], i * 450, 350) for i in range(3)]),
 ]
@@ -135,28 +142,36 @@ def auto_node(kind, sid, delay, dur, ntype='withEffect'):
             f'</p:childTnLst></p:cTn></p:par>')
 
 
-def build_auto(xml, start, effects):
+def build_auto(xml, groups):
+    """groups = [(start, effects), ...]. 묶음마다 mainSeq의 한 단계가 된다 - 'auto'는 장이 뜨자마자
+    (첫 묶음일 때) 또는 앞 묶음이 끝난 뒤, 'click'은 다음을 한 번 눌렀을 때 시작한다."""
     names = ids_by_name(xml)
     sp_ids = set(re.findall(r'<p:nvSpPr><p:cNvPr id="(\d+)"', xml))
-    nodes, bld = [], []
-    for kind, group, delay, dur in effects:
-        for nm in group:
-            if nm not in names:
-                raise SystemExit(f'도형 이름을 못 찾았다: {nm}')
-            sid = names[nm]
-            nodes.append(auto_node(kind, sid, delay, dur, 'clickEffect' if start == 'click' and not nodes else 'withEffect'))
-            if kind in ('down', 'right', 'fade') and sid in sp_ids:
-                bld.append(f'<p:bldP spid="{sid}" grpId="0" animBg="1"/>')
-    # 장이 뜨는 순간(mainSeq 시작) 저절로 시작한다 - onBegin 조건이 그 뜻이다.
+    steps, bld = [], []
+    for gi, (start, effects) in enumerate(groups):
+        nodes = []
+        for kind, group, delay, dur in effects:
+            for nm in group:
+                if nm not in names:
+                    raise SystemExit(f'도형 이름을 못 찾았다: {nm}')
+                sid = names[nm]
+                ntype = 'clickEffect' if start == 'click' and not nodes else 'withEffect'
+                nodes.append(auto_node(kind, sid, delay, dur, ntype))
+                if kind in ('down', 'right', 'fade') and sid in sp_ids:
+                    b = f'<p:bldP spid="{sid}" grpId="0" animBg="1"/>'
+                    if b not in bld:
+                        bld.append(b)
+        cond = '<p:cond delay="indefinite"/>'
+        if start == 'auto' and gi == 0:
+            cond += '<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>'
+        steps.append('<p:par><p:cTn id="0" fill="hold"><p:stCondLst>' + cond +
+                     '</p:stCondLst><p:childTnLst><p:par><p:cTn id="0" fill="hold"><p:stCondLst>'
+                     '<p:cond delay="0"/></p:stCondLst><p:childTnLst>' + ''.join(nodes) +
+                     '</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>')
     timing = (
         '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
         '<p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" '
-        'nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="0" fill="hold"><p:stCondLst>'
-        '<p:cond delay="indefinite"/>'
-        + ('<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>' if start == 'auto' else '') +
-        '</p:stCondLst><p:childTnLst><p:par><p:cTn id="0" fill="hold"><p:stCondLst>'
-        '<p:cond delay="0"/></p:stCondLst><p:childTnLst>' + ''.join(nodes) +
-        '</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
+        'nodeType="mainSeq"><p:childTnLst>' + ''.join(steps) +
         '</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0">'
         '<p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
         '<p:nextCondLst><p:cond evt="onNext" delay="0">'
@@ -168,7 +183,6 @@ def build_auto(xml, start, effects):
         n[0] += 1
         return f'<p:cTn id="{n[0]}"'
     return re.sub(r'<p:cTn id="0"', nxt, timing)
-
 
 def main(src, dst):
     zin = zipfile.ZipFile(src)
@@ -183,16 +197,19 @@ def main(src, dst):
         items[key] = xml.encode('utf-8')
         print(f'slide{num}: 클릭 {len(steps)}단계')
     slides = [k for k in items if re.fullmatch(r'ppt/slides/slide\d+\.xml', k)]
+    per = {}
     for start, effects in AUTO:
         first = effects[0][1][0]
         hit = [k for k in slides if f'name="{first}"' in items[k].decode('utf-8')]
         if len(hit) != 1:
             raise SystemExit(f'{first}가 든 장이 {len(hit)}개다')
-        xml = items[hit[0]].decode('utf-8')
+        per.setdefault(hit[0], []).append((start, effects))
+    for key, groups in per.items():
+        xml = items[key].decode('utf-8')
         if '<p:timing>' in xml:
-            raise SystemExit(f'{hit[0]}에 이미 애니메이션이 있다 - STEPS와 AUTO를 한 장에 같이 쓰지 않는다')
-        items[hit[0]] = xml.replace('</p:sld>', build_auto(xml, start, effects) + '</p:sld>').encode('utf-8')
-        print(f'{hit[0]}: {start} 효과 {len(effects)}개')
+            raise SystemExit(f'{key}에 이미 애니메이션이 있다 - STEPS와 AUTO를 한 장에 같이 쓰지 않는다')
+        items[key] = xml.replace('</p:sld>', build_auto(xml, groups) + '</p:sld>').encode('utf-8')
+        print(f'{key}: ' + ' → '.join(f'{st} {len(ef)}' for st, ef in groups))
     with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
         for name, data in items.items():
             z.writestr(name, data)
