@@ -393,9 +393,7 @@ if (GIF) {
     ICON(s,st[3],cx-34,506,68);
     T(s,st[1],{x:x+20,y:598,w:cw-40,h:100,size:33,color: st[2]?DEEP:INK,align:'center',lh:1.25});
   });
-  // 경계(사용자|KETIT) 위에 배지를 걸친다. 선 색만으로는 무엇이 갈리는지 안 읽힌다.
-  R(s,{x:800-150,y:388,w:300,h:52,r:26,fill:GREEN,line:GREEN,lw:1});
-  T(s,'여기서부터 자동',{x:800-150,y:400,w:300,h:34,size:26,color:'FFFFFF',align:'center'});
+  // 「여기서부터 자동」 배지는 뺐다 - 아래 사용자 | KETIT 막대가 같은 경계를 누가 하는지까지 보인다(2026-09-28).
   BAR(s,{x:160,y:760,w:640,h:6,c:'C6CBC4'});
   BAR(s,{x:800,y:760,w:960,h:6,c:GREEN});
   T(s,'사용자',{x:160,y:786,w:640,h:46,size:32,color:MUTE,align:'center'});
@@ -431,7 +429,7 @@ if (GIF) {
   T(s,'최저가 141,000원',{x:1260,y:ys[4]+32,w:500,h:50,size:32,color:MUTE,align:'right',name:'dz-floor'});
   // 시간축 - 눈금은 하락 시점(xs[1..4])에 맞춘다
   BAR(s,{x:160,y:760,w:1600,h:3,c:LINE});
-  ['판매 시작','3시간','6시간','9시간','12시간 · 최저가'].forEach((t,i)=>{
+  ['판매 시작','3시간','6시간','9시간','12시간'].forEach((t,i)=>{
     BAR(s,{x:xs[i]-1,y:752,w:3,h:19,c:FAINT});
     T(s,t,{x:i?xs[i]-150:xs[i],y:782,w:300,h:36,size:24,color:MUTE,align:i?'center':'left'});
   });
@@ -501,7 +499,6 @@ if (GIF) {
   T(s,'고치면 → 맨 뒤',{x:660,y:396,w:600,h:50,size:36,color:DEEP,align:'center',name:'mo-arct'});
   R(s,{x:1400,y:590,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6,name:'mo-end'});
   T(s,'2',{x:1400,y:635,w:240,h:70,size:48,color:DEEP,align:'center',name:'mo-endt'});
-  T(s,'맨 뒤',{x:1400,y:760,w:240,h:46,size:32,color:DEEP,align:'center',name:'mo-endl'});
   [['hourglass','길어야 24시간'],['person','한 공연에 하나만']].forEach(([ic,t],i)=>{
     const x = 160+(1110-800)/2 + i*420;
     ICON(s,ic,x,762,40,'mo-r'+i+'i');

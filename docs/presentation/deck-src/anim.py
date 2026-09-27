@@ -59,7 +59,7 @@ AUTO = [
                ('fade', ['ap-kick'], 900, 300)]),
     # 16 · 17 · 18 문제 해결 - 제목과 처음 화면이 문제, 한 번 누르면 해결이 뜬다
     ('click', [('fade', ['mo-2g', 'mo-2gt'], 0, 250), ('fade', ['mo-arc', 'mo-arct'], 250, 350),
-               ('fade', ['mo-end', 'mo-endt', 'mo-endl'], 600, 300),
+               ('fade', ['mo-end', 'mo-endt'], 600, 300),
                ('fade', ['mo-r0i', 'mo-r0t', 'mo-r1i', 'mo-r1t'], 1000, 300)]),
     ('click', [('fade', ['es-b', 'es-i', 'es-t', 'es-s'], 0, 350),
                ('fade', ['es-db', 'es-di', 'es-dt'], 600, 300)]),
