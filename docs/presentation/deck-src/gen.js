@@ -451,7 +451,9 @@ if (GIF) {
   // 빠지는 건 2번이다 - 2번 칸 위에서 떠나 맨 뒤 칸 위에 꽂힌다.
   // 선분을 이어 붙이면 PowerPoint에서 이음매가 깨져 보여서 베지어 한 줄 + 선 끝 화살표로 그린다.
   POLY(s,[[590,510],[1520,510,[760,380,1350,380]]],GREEN,5,null,{endArrowType:'triangle'});
-  T(s,'고치거나 연장하면',{x:660,y:326,w:600,h:50,size:36,color:DEEP,align:'center'});
+  // 규칙 둘(AP-REG-003 만료 · AP-REG-004 수정 시 맨 뒤)을 그림 안 라벨로 같은 무게로 둔다.
+  // 예전엔 24시간이 결론 줄 위의 붉은 문장이라 결론이 두 줄처럼 읽혔다.
+  T(s,'고치면 → 맨 뒤',{x:660,y:326,w:600,h:50,size:36,color:DEEP,align:'center'});
   const boxes=[['1',false],['2','dash'],['3',false],['4',false]];
   boxes.forEach((b,i)=>{
     const x = 160 + i*290;
@@ -462,28 +464,37 @@ if (GIF) {
   R(s,{x:1400,y:520,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6});
   T(s,'2',{x:1400,y:565,w:240,h:70,size:48,color:DEEP,align:'center'});
   T(s,'맨 뒤',{x:1400,y:690,w:240,h:46,size:32,color:DEEP,align:'center'});
-  T(s,'그리고 24시간이 지나면 사라진다',{x:160,y:780,w:900,h:50,size:36,color:WARN});
+  ICON(s,'hourglass',170,692,40);
+  T(s,'24시간 → 사라짐',{x:222,y:692,w:420,h:46,size:32,color:WARN});
   kick(s,[{t:'한 자리를 '},{t:'오래 쥘 수 없게',g:1},{t:' 만들었다'}]);
 }
 
-// ===================== 16 모델은 우리 목록을 모른다 =====================
+// ===================== 16 자동구매 에스크로 =====================
 {
-  const s = page('04 · 겪은 것 · 검색 챗봇','모델은 우리 목록을 모른다',16);
-  R(s,{x:160,y:350,w:1600,h:120,r:22,fill:'FFFFFF',line:DEEP,lw:5});
-  T(s,'“다음 주 주말 저녁 라이온킹 콘서트”',{x:200,y:382,w:1520,h:60,size:36});
-  const chips=[['10월 3일 – 4일',0],['저녁',0],['대중음악',0],['라이온킹',1]];
-  let cx=160;
-  chips.forEach(c=>{
-    const w = 90 + c[0].length*26;
-    R(s,{x:cx,y:520,w:w,h:76,r:38,fill:'FFFFFF',line: c[1]?WARN:GREEN,lw:3});
-    T(s,c[0],{x:cx,y:540,w:w,h:44,size:30,color: c[1]?WARN:DEEP,align:'center',
-      extra:{strike: c[1]?'sngStrike':undefined}});
-    cx += w + 20;
+  const s = page('04 · 겪은 것 · 자동구매','결제는 에스크로로 처리한다',16);
+  // 누가 대금을 쥐는지(PG · 플랫폼)는 장표에 쓰지 않는다 - 구현은 플랫폼 정산계좌에서 정산을 미루는
+  // 논리적 에스크로라 「보관」이라 쓰면 결제대금예치 질문을 부른다. 정본 16절 참고.
+  // 일반거래도 같은 에스크로다. 자동구매에서 더 중요한 이유 - 구매자가 판매자도 매물도 보지 않고 결제된다.
+  // 정산은 공연 시작 +24시간 전에는 나가지 않고(ESCROW-STATE-009), 그 전의 분쟁은 정산을 멈춘다(ESCROW-STATE-006).
+  T(s,'자동구매는 판매자도 매물도 보지 않은 채 결제된다',{x:160,y:300,w:1600,h:46,size:30,color:MUTE});
+  const st=[['zap','자동결제','조건이 맞는 순간',false],
+            ['shield','에스크로','판매자에게 아직 안 간다',true],
+            ['receipt','구매확정','누르거나 자동으로',false],
+            ['ticket2','판매자 정산','공연 시작 +24시간 뒤',false]];
+  st.forEach((c,i)=>{
+    const x = 160 + i*420;
+    R(s,{x:x,y:380,w:340,h:220,r:22,fill:'FFFFFF',line: c[3]?GREEN:LINE,lw: c[3]?6:3});
+    ICON(s,c[0],x+140,408,60);
+    T(s,c[1],{x:x,y:486,w:340,h:50,size:36,color: c[3]?DEEP:INK,align:'center'});
+    T(s,c[2],{x:x,y:544,w:340,h:36,size:24,bold:false,color:MUTE,align:'center'});
+    if(i<3) T(s,'→',{x:x+340,y:462,w:80,h:56,size:40,color:GREEN,align:'center'});
   });
-  T(s,'라이온킹은 우리 목록에 없다',{x:160,y:680,w:900,h:50,size:34,color:WARN});
-  R(s,{x:1330,y:650,w:430,h:110,r:18,fill:'FFFFFF',line:WARN,lw:5});
-  T(s,'검색 결과 0건',{x:1330,y:678,w:430,h:64,size:48,color:WARN,align:'center'});
-  kick(s,[{t:'사용자는 '},{t:'왜 안 나오는지 모른다',g:1}]);
+  R(s,{x:160,y:650,w:1600,h:110,r:22,fill:'FFFFFF',line:WARN,lw:3});
+  ICON(s,'scaleW',200,677,56);
+  T(s,[{text:'그 사이 문제가 생기면  ',options:{color:INK}},
+       {text:'분쟁 → 정산이 멈춘다 → 인정되면 카드 결제 취소',options:{color:WARN}}],
+    {x:280,y:684,w:1440,h:46,size:32});
+  kick(s,[{t:'안 보고 결제해도 '},{t:'돈이 먼저 넘어가지 않는다',g:1}]);
 }
 
 // ===================== 17 모델에게 DB를 줄 것인가 =====================

@@ -29,6 +29,9 @@ const WANT = {
   'phone':    ['LuSmartphone',     MUTE],  // 08 중고품
   'ticket2':  ['LuTicket',         DEEP],  // 08 티켓
   'scale':    ['LuScale',          INK],   // 백업 암표방지법
+  'shield':   ['LuShieldCheck',    DEEP],  // 16 KETIT 보관
+  'hourglass':['LuHourglass',      WARN],  // 15 24시간 만료
+  'scaleW':   ['LuScale',          WARN],  // 16 분쟁
 };
 
 const OUT = path.join(__dirname, 'icons');
