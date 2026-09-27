@@ -317,7 +317,6 @@ if (GIF) {
   T(s,'판매 가능 기간',{x:AX,y:826,w:DX-AX,h:40,size:26,bold:false,color:MUTE,align:'center'});
   T(s,'공연 이후',{x:DX,y:826,w:RX-DX,h:40,size:26,bold:false,color:MUTE,align:'center'});
 
-  kick(s,[{t:'그래서 '},{t:'중고로 나온다',g:1}]);
 }
 
 // ===================== 10 손을 뗄 수가 없다 =====================
@@ -364,7 +363,7 @@ if (GIF) {
 // ===================== 12 자동구매 파이프라인 =====================
 {
   const s = page('02 · 자동구매','조건을 걸어두면 결제까지 끝난다',12);
-  R(s,{x:160,y:344,w:1600,h:320,r:22,fill:'FFFFFF',line:DEEP,lw:5});
+  R(s,{x:160,y:414,w:1600,h:320,r:22,fill:'FFFFFF',line:DEEP,lw:5});
   const cw = 1600/5;
   // 다섯 칸을 체언으로 끊는다. 「~한다」는 다섯 번 반복되면 읽는 리듬이 죽고,
   // 첫 줄이 수식 / 둘째 줄이 동작인 꼴이 다섯 칸 모두 같아진다.
@@ -374,22 +373,21 @@ if (GIF) {
                ['5','거래 확정 후\n판매자 정산',true,'receipt']];
   steps.forEach((st,i)=>{
     const x = 160 + cw*i;
-    if(i>0) BAR(s,{x:x,y:344,w:i===2?5:3,h:320,c:i===2?GREEN:LINE});
+    if(i>0) BAR(s,{x:x,y:414,w:i===2?5:3,h:320,c:i===2?GREEN:LINE});
     const cx = x + cw/2;
-    s.addShape(pres.ShapeType.ellipse,{x:P(cx-22),y:P(372),w:P(44),h:P(44),
+    s.addShape(pres.ShapeType.ellipse,{x:P(cx-22),y:P(442),w:P(44),h:P(44),
       fill:{color: st[2]?GREEN:'E8EAE6'}, line:{color: st[2]?GREEN:'E8EAE6', width:0.5}});
-    T(s,st[0],{x:cx-22,y:381,w:44,h:30,size:22,color: st[2]?'FFFFFF':'5D685F',align:'center'});
-    ICON(s,st[3],cx-34,436,68);
-    T(s,st[1],{x:x+20,y:528,w:cw-40,h:100,size:33,color: st[2]?DEEP:INK,align:'center',lh:1.25});
+    T(s,st[0],{x:cx-22,y:451,w:44,h:30,size:22,color: st[2]?'FFFFFF':'5D685F',align:'center'});
+    ICON(s,st[3],cx-34,506,68);
+    T(s,st[1],{x:x+20,y:598,w:cw-40,h:100,size:33,color: st[2]?DEEP:INK,align:'center',lh:1.25});
   });
   // 경계(사용자|KETIT) 위에 배지를 걸친다. 선 색만으로는 무엇이 갈리는지 안 읽힌다.
-  R(s,{x:800-150,y:318,w:300,h:52,r:26,fill:GREEN,line:GREEN,lw:1});
-  T(s,'여기서부터 자동',{x:800-150,y:330,w:300,h:34,size:26,color:'FFFFFF',align:'center'});
-  BAR(s,{x:160,y:690,w:640,h:6,c:'C6CBC4'});
-  BAR(s,{x:800,y:690,w:960,h:6,c:GREEN});
-  T(s,'사용자',{x:160,y:716,w:640,h:46,size:32,color:MUTE,align:'center'});
-  T(s,'KETIT',{x:800,y:716,w:960,h:46,size:32,color:DEEP,align:'center'});
-  kick(s,[{t:'사용자가 하는 건 '},{t:'①과 ②뿐',g:1}]);
+  R(s,{x:800-150,y:388,w:300,h:52,r:26,fill:GREEN,line:GREEN,lw:1});
+  T(s,'여기서부터 자동',{x:800-150,y:400,w:300,h:34,size:26,color:'FFFFFF',align:'center'});
+  BAR(s,{x:160,y:760,w:640,h:6,c:'C6CBC4'});
+  BAR(s,{x:800,y:760,w:960,h:6,c:GREEN});
+  T(s,'사용자',{x:160,y:786,w:640,h:46,size:32,color:MUTE,align:'center'});
+  T(s,'KETIT',{x:800,y:786,w:960,h:46,size:32,color:DEEP,align:'center'});
 }
 
 // ===================== 13 가격은 시간이 내린다 =====================
@@ -427,9 +425,9 @@ if (GIF) {
 // ===================== 14 챗봇 =====================
 {
   const s = page('02 · 검색 챗봇','말로 찾는다',14);
-  R(s,{x:160,y:360,w:1600,h:130,r:22,fill:'FFFFFF',line:DEEP,lw:5});
-  T(s,'“처절하면서 슬픈 뮤지컬, 10만 원 이하로”',{x:200,y:392,w:1520,h:70,size:44});
-  T(s,'↓',{x:160,y:520,w:1600,h:80,size:56,color:GREEN,align:'center'});
+  R(s,{x:160,y:420,w:1600,h:130,r:22,fill:'FFFFFF',line:DEEP,lw:5});
+  T(s,'“처절하면서 슬픈 뮤지컬, 10만 원 이하로”',{x:200,y:452,w:1520,h:70,size:44});
+  T(s,'↓',{x:160,y:580,w:1600,h:80,size:56,color:GREEN,align:'center'});
   // 칩은 예문과 하나씩 대응하고, 글자는 앱 칩 표기 그대로다(features/search/chat.ts chipsOf).
   // 분위기·줄거리는 주제 칩으로 받는다(SRCH-BOT-022·023). 어떻게 찾는지는 18장이 말한다.
   // 칩 이름(ch-i-*)은 anim.py가 쓴다 - 하나씩 뜬다.
@@ -439,12 +437,11 @@ if (GIF) {
   let cx = 160 + (1600 - (tot-20))/2;
   chips.forEach((c,i)=>{
     const w = cw(c[0]);
-    R(s,{x:cx,y:630,w:w,h:CH,r:38,fill:'FFFFFF',line:GREEN,lw:3,name:`ch-${i}-b`});
-    ICON(s,c[1],cx+26,630+(CH-38)/2,38,`ch-${i}-i`);
-    T(s,c[0],{x:cx+76,y:650,w:w-96,h:44,size:30,color:DEEP,margin:0,name:`ch-${i}-t`});
+    R(s,{x:cx,y:690,w:w,h:CH,r:38,fill:'FFFFFF',line:GREEN,lw:3,name:`ch-${i}-b`});
+    ICON(s,c[1],cx+26,690+(CH-38)/2,38,`ch-${i}-i`);
+    T(s,c[0],{x:cx+76,y:710,w:w-96,h:44,size:30,color:DEEP,margin:0,name:`ch-${i}-t`});
     cx += w + 20;
   });
-  kick(s,[{t:'문장이 '},{t:'그대로 조건이 된다',g:1}]);
 }
 
 // ===================== 15 시연 =====================
@@ -461,26 +458,25 @@ if (GIF) {
 // ===================== 16 선착순의 구멍 =====================
 {
   const s = page('04 · 문제 해결 · 자동구매','먼저 건 사람이 계속 1등이다',16);
-  T(s,'먼저 건 순서',{x:160,y:350,w:400,h:44,size:30,color:MUTE});
+  T(s,'먼저 건 순서',{x:160,y:420,w:400,h:44,size:30,color:MUTE});
   // 빠지는 건 2번이다 - 2번 칸 위에서 떠나 맨 뒤 칸 위에 꽂힌다.
   // 선분을 이어 붙이면 PowerPoint에서 이음매가 깨져 보여서 베지어 한 줄 + 선 끝 화살표로 그린다.
-  POLY(s,[[590,510],[1520,510,[760,380,1350,380]]],GREEN,5,null,{endArrowType:'triangle'});
+  POLY(s,[[590,580],[1520,580,[760,450,1350,450]]],GREEN,5,null,{endArrowType:'triangle'});
   // 규칙 둘(AP-REG-003 만료 · AP-REG-004 수정 시 맨 뒤)을 그림 안 라벨로 같은 무게로 둔다.
   // 예전엔 24시간이 결론 줄 위의 붉은 문장이라 결론이 두 줄처럼 읽혔다.
-  T(s,'고치면 → 맨 뒤',{x:660,y:326,w:600,h:50,size:36,color:DEEP,align:'center'});
+  T(s,'고치면 → 맨 뒤',{x:660,y:396,w:600,h:50,size:36,color:DEEP,align:'center'});
   const boxes=[['1',false],['2','dash'],['3',false],['4',false]];
   boxes.forEach((b,i)=>{
     const x = 160 + i*290;
-    R(s,{x:x,y:520,w:240,h:150,r:18,fill:'FFFFFF',line: b[1]?'A8B0A8':DEEP,lw:5});
-    T(s,b[0],{x:x,y:565,w:240,h:70,size:48,color: b[1]?'767E77':INK,align:'center'});
+    R(s,{x:x,y:590,w:240,h:150,r:18,fill:'FFFFFF',line: b[1]?'A8B0A8':DEEP,lw:5});
+    T(s,b[0],{x:x,y:635,w:240,h:70,size:48,color: b[1]?'767E77':INK,align:'center'});
   });
-  T(s,'···',{x:1275,y:560,w:120,h:70,size:48,color:'767E77',align:'center'});
-  R(s,{x:1400,y:520,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6});
-  T(s,'2',{x:1400,y:565,w:240,h:70,size:48,color:DEEP,align:'center'});
-  T(s,'맨 뒤',{x:1400,y:690,w:240,h:46,size:32,color:DEEP,align:'center'});
-  ICON(s,'hourglass',170,692,40);
-  T(s,'24시간 → 사라짐',{x:222,y:692,w:420,h:46,size:32,color:WARN});
-  kick(s,[{t:'한 자리를 '},{t:'오래 쥘 수 없게',g:1},{t:' 만들었다'}]);
+  T(s,'···',{x:1275,y:630,w:120,h:70,size:48,color:'767E77',align:'center'});
+  R(s,{x:1400,y:590,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6});
+  T(s,'2',{x:1400,y:635,w:240,h:70,size:48,color:DEEP,align:'center'});
+  T(s,'맨 뒤',{x:1400,y:760,w:240,h:46,size:32,color:DEEP,align:'center'});
+  ICON(s,'hourglass',170,762,40);
+  T(s,'24시간 → 사라짐',{x:222,y:762,w:420,h:46,size:32,color:WARN});
 }
 
 // ===================== 17 자동구매 에스크로 =====================
@@ -490,25 +486,24 @@ if (GIF) {
   // 논리적 에스크로라 「보관」이라 쓰면 결제대금예치 질문을 부른다. 정본 16절 참고.
   // 일반거래도 같은 에스크로다. 자동구매에서 더 중요한 이유 - 구매자가 판매자도 매물도 보지 않고 결제된다.
   // 정산은 공연 시작 +24시간 전에는 나가지 않고(ESCROW-STATE-009), 그 전의 분쟁은 정산을 멈춘다(ESCROW-STATE-006).
-  T(s,'자동구매는 판매자도 매물도 보지 않은 채 결제된다',{x:160,y:300,w:1600,h:46,size:30,color:MUTE});
+  T(s,'자동구매는 판매자도 매물도 보지 않은 채 결제된다',{x:160,y:360,w:1600,h:46,size:30,color:MUTE});
   const st=[['zap','자동결제','조건이 맞는 순간',false],
             ['shield','에스크로','판매자에게 아직 안 간다',true],
             ['receipt','구매확정','누르거나 자동으로',false],
             ['ticket2','판매자 정산','공연 시작 +24시간 뒤',false]];
   st.forEach((c,i)=>{
     const x = 160 + i*420;
-    R(s,{x:x,y:380,w:340,h:220,r:22,fill:'FFFFFF',line: c[3]?GREEN:LINE,lw: c[3]?6:3});
-    ICON(s,c[0],x+140,408,60);
-    T(s,c[1],{x:x,y:486,w:340,h:50,size:36,color: c[3]?DEEP:INK,align:'center'});
-    T(s,c[2],{x:x,y:544,w:340,h:36,size:24,bold:false,color:MUTE,align:'center'});
-    if(i<3) T(s,'→',{x:x+340,y:462,w:80,h:56,size:40,color:GREEN,align:'center'});
+    R(s,{x:x,y:440,w:340,h:220,r:22,fill:'FFFFFF',line: c[3]?GREEN:LINE,lw: c[3]?6:3});
+    ICON(s,c[0],x+140,468,60);
+    T(s,c[1],{x:x,y:546,w:340,h:50,size:36,color: c[3]?DEEP:INK,align:'center'});
+    T(s,c[2],{x:x,y:604,w:340,h:36,size:24,bold:false,color:MUTE,align:'center'});
+    if(i<3) T(s,'→',{x:x+340,y:522,w:80,h:56,size:40,color:GREEN,align:'center'});
   });
-  R(s,{x:160,y:650,w:1600,h:110,r:22,fill:'FFFFFF',line:WARN,lw:3});
-  ICON(s,'scaleW',200,677,56);
+  R(s,{x:160,y:710,w:1600,h:110,r:22,fill:'FFFFFF',line:WARN,lw:3});
+  ICON(s,'scaleW',200,737,56);
   T(s,[{text:'그 사이 문제가 생기면  ',options:{color:INK}},
        {text:'분쟁 → 정산이 멈춘다 → 인정되면 카드 결제 취소',options:{color:WARN}}],
-    {x:280,y:684,w:1440,h:46,size:32});
-  kick(s,[{t:'안 보고 결제해도 '},{t:'돈이 먼저 넘어가지 않는다',g:1}]);
+    {x:280,y:744,w:1440,h:46,size:32});
 }
 
 // ===================== 18 이야기로 물어도 찾는다 =====================
