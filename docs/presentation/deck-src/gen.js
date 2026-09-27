@@ -334,12 +334,17 @@ if (GIF) {
   s.addImage({ path: path.join(DIR,'char2.png'), x:P(1490), y:P(386), w:P(139), h:P(440) });
   // 카드 안은 축이 하나여야 한다 - 아이콘·작은 글자·큰 글자를 전부 가운데로.
   R(s,{x:560,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
-  ICON(s,'refresh',742,512,56,'tb-refresh');   // anim.py: 계속 돈다
+  ICON(s,'refresh',742,512,56,'tb-refresh');   // anim.py: 한 바퀴씩 끊어서 세 번 - 다시 누르는 동작
   T(s,'하루 종일',{x:560,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
   T(s,'새로고침',{x:560,y:630,w:420,h:80,size:56,align:'center'});
   R(s,{x:990,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
-  ICON(s,'arrowdn',1172,512,56,'tb-arrow');    // anim.py: 제자리에서 아래로
-  T(s,'하루 종일',{x:990,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
+  ICON(s,'arrowdn',1172,512,56,'tb-arrow');    // anim.py: 값이 하나 내려갈 때마다 한 번 툭 내려간다
+  // 판매자가 한 번씩 깎는 값. 다 뜬 모습이 한 줄이라 PDF로 뽑아도 겹치지 않는다.
+  // 마지막 110,000은 다음 장 MATCH 그림의 가격과 같다.
+  [['120,000',0],['115,000',1],['110,000',2]].forEach(([t,i])=>{
+    T(s,t,{x:1000+i*133,y:586,w:133,h:36,size:24,bold:i===2,color:i===2?INK:MUTE,align:'center',name:'tb-p'+i});
+    if(i) T(s,'→',{x:1000+i*133-12,y:586,w:24,h:36,size:20,bold:false,color:FAINT,align:'center',name:'tb-a'+i});
+  });
   T(s,'가격 인하',{x:990,y:630,w:420,h:80,size:56,align:'center'});
   // 라벨은 검정 굵게·크게 — 중간발표 피드백(부록 B)이 그렇게 하라고 했는데 반영이 안 돼 있었다.
   T(s,'구매자',{x:190,y:846,w:350,h:64,size:52,color:INK,align:'center'});
