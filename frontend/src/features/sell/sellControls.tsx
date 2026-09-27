@@ -271,12 +271,17 @@ export function SaleTypeTiles({ value, onPick, disabled }: { value: 'NORMAL' | '
  * 몇 시쯤인지 가늠이 안 되고, 이틀을 넘으면 시간 수(`1440시간`)가 오히려 읽히지 않는다.
  */
 const aboutDuration = (minutes: number) => {
+  if (minutes < 1) return `${Math.round(minutes * 60)}초`
+  if (minutes < 60 && !Number.isInteger(minutes)) {
+    const seconds = Math.round(minutes * 60)
+    return `${Math.floor(seconds / 60)}분 ${seconds % 60}초`
+  }
   if (minutes < 60) return `${minutes}분`
   const hours = `${Math.round(minutes / 6) / 10}시간`
   const days = `${Math.round(minutes / 144) / 10}일`
   return minutes >= 2880 ? days : minutes >= 1440 ? `${hours}(${days})` : hours
 }
-const intervalLabel = (every: number) => every === 1440 ? '하루' : every % 1440 === 0 ? `${every / 1440}일` : every % 60 === 0 ? `${every / 60}시간` : `${every}분`
+const intervalLabel = (every: number) => every < 1 ? `${Math.round(every * 60)}초` : every === 1440 ? '하루' : every % 1440 === 0 ? `${every / 1440}일` : every % 60 === 0 ? `${every / 60}시간` : `${every}분`
 
 /**
  * 자동인하 결과를 문장과 막대로. 숫자 네 개를 조합해 머릿속으로 그리게 하지 않는다. 판매자가 알고 싶은

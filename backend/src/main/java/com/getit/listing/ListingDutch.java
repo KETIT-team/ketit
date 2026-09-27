@@ -37,6 +37,9 @@ public class ListingDutch {
     @Column(name = "step_interval_min", nullable = false)
     private int stepIntervalMin;
 
+    @Column(name = "step_interval_sec")
+    private Integer stepIntervalSec;
+
     /** 하락 기산 시각. 판매자가 지정하며 미래일 수 있다. */
     @Column(name = "started_at", nullable = false)
     private Instant startedAt;
@@ -48,7 +51,13 @@ public class ListingDutch {
             Long listingId, int startPrice, int floorPrice, int stepAmount, int stepIntervalMin,
             Instant startedAt) {
 
+        return of(listingId, startPrice, floorPrice, stepAmount, stepIntervalMin, startedAt, null);
+    }
+
+    public static ListingDutch of(Long listingId, int startPrice, int floorPrice, int stepAmount,
+            int stepIntervalMin, Instant startedAt, Integer stepIntervalSec) {
         ListingDutch dutch = new ListingDutch();
+        dutch.stepIntervalSec = stepIntervalSec;
         dutch.listingId = listingId;
         dutch.startPrice = startPrice;
         dutch.floorPrice = floorPrice;
@@ -81,6 +90,15 @@ public class ListingDutch {
 
     public int getStepIntervalMin() {
         return stepIntervalMin;
+    }
+
+    public Integer getStepIntervalSec() {
+        return stepIntervalSec;
+    }
+
+    /** 초 간격이 없는 기존 매물은 저장된 분 간격을 사용한다. */
+    public long getIntervalSeconds() {
+        return stepIntervalSec != null ? stepIntervalSec : stepIntervalMin * 60L;
     }
 
     public Instant getStartedAt() {

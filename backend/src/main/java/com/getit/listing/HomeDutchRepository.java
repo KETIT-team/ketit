@@ -23,11 +23,11 @@ public class HomeDutchRepository {
 
     /** 적격 조건이 {@code started_at <= :now}를 보장하므로 시작 전 분기는 필요 없다. */
     private static final String CURRENT_UNIT_PRICE = """
-            CASE WHEN d.step_interval_min <= 0 OR d.step_amount <= 0
+            CASE WHEN COALESCE(d.step_interval_sec, d.step_interval_min * 60) <= 0 OR d.step_amount <= 0
               THEN GREATEST(d.start_price, d.floor_price)
               ELSE GREATEST(d.floor_price, d.start_price - d.step_amount *
                 FLOOR(TIMESTAMPDIFF(MICROSECOND, d.started_at, :now)
-                  / (CAST(d.step_interval_min AS DECIMAL(20,0)) * 60000000))) END
+                  / (CAST(COALESCE(d.step_interval_sec, d.step_interval_min * 60) AS DECIMAL(20,0)) * 1000000))) END
             """;
 
     private final JdbcClient jdbc;
@@ -66,7 +66,7 @@ public class HomeDutchRepository {
                 SELECT result.* FROM (
                 SELECT l.id, p.id AS performance_id, p.title, p.poster_url, s.id AS session_id, s.starts_at,
                        l.seat_type, l.seat_grade, l.floor, l.zone, l.row_no, l.quantity, l.face_value, l.status,
-                       d.start_price, d.floor_price, d.step_amount, d.step_interval_min, d.started_at,
+                       d.start_price, d.floor_price, d.step_amount, d.step_interval_min, d.step_interval_sec, d.started_at,
                        u.review_score,
                 """ + CURRENT_UNIT_PRICE + """
                   AS unit_price, (
@@ -111,7 +111,7 @@ public class HomeDutchRepository {
     private Row map(ResultSet rs, int rowNum) throws SQLException {
         long listingId = rs.getLong("id");
         ListingDutch dutch = ListingDutch.of(listingId, rs.getInt("start_price"), rs.getInt("floor_price"),
-                rs.getInt("step_amount"), rs.getInt("step_interval_min"), Utc.fromDb(rs, "started_at"));
+                rs.getInt("step_amount"), rs.getInt("step_interval_min"), Utc.fromDb(rs, "started_at"), rs.getObject("step_interval_sec", Integer.class));
         return new Row(listingId, rs.getLong("performance_id"), rs.getString("title"), rs.getString("poster_url"),
                 rs.getLong("session_id"), Utc.fromDb(rs, "starts_at"), rs.getString("seat_type"),
                 rs.getString("seat_grade"), rs.getObject("floor", Integer.class), rs.getString("zone"), rs.getString("row_no"),

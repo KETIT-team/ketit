@@ -227,7 +227,7 @@ public class ListingValidator {
         }
         DutchCandidate dutch = c.dutch();
         if (dutch == null || dutch.startPrice() == null || dutch.floorPrice() == null
-                || dutch.stepAmount() == null || dutch.stepIntervalMin() == null
+                || dutch.stepAmount() == null || (dutch.stepIntervalMin() == null && dutch.stepIntervalSec() == null)
                 || dutch.startedAt() == null) {
             throw ApiException.validation(List.of(new FieldErrorItem(
                     "dutch", "REQUIRED", "더치옥션 조건을 모두 입력해 주세요.")));
@@ -242,7 +242,7 @@ public class ListingValidator {
             throw priceExceedsFaceValue();
         }
         if (dutch.floorPrice() <= 0 || dutch.floorPrice() > dutch.startPrice()
-                || dutch.stepAmount() < 1 || dutch.stepIntervalMin() < 1) {
+                || dutch.stepAmount() < 1 || (dutch.stepIntervalSec() != null ? dutch.stepIntervalSec() < 1 : dutch.stepIntervalMin() < 1)) {
             throw ApiException.of(HttpStatus.UNPROCESSABLE_CONTENT, "DUTCH_PARAMS_INVALID",
                     "더치옥션 조건을 다시 확인해 주세요.");
         }
@@ -357,6 +357,9 @@ public class ListingValidator {
             Integer floorPrice,
             Integer stepAmount,
             Integer stepIntervalMin,
-            Instant startedAt) {
+            Instant startedAt, Integer stepIntervalSec) {
+        public DutchCandidate(Integer startPrice, Integer floorPrice, Integer stepAmount, Integer stepIntervalMin, Instant startedAt) {
+            this(startPrice, floorPrice, stepAmount, stepIntervalMin, startedAt, null);
+        }
     }
 }

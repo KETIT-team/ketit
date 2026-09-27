@@ -484,7 +484,7 @@ public class ListingService {
                 dutch.getStepIntervalMin(),
                 Kst.at(dutch.getStartedAt()),
                 Kst.at(ListingPricing.nextDropAt(dutch, now)),
-                ListingPricing.nextUnitPrice(dutch, now));
+                ListingPricing.nextUnitPrice(dutch, now), dutch.getStepIntervalSec());
     }
 
     private static ListingDutch newDutch(Long listingId, ListingValidator.DutchCandidate dutch) {
@@ -493,8 +493,8 @@ public class ListingService {
                 dutch.startPrice(),
                 dutch.floorPrice(),
                 dutch.stepAmount(),
-                dutch.stepIntervalMin(),
-                dutch.startedAt());
+                dutch.stepIntervalMin() == null ? 1 : dutch.stepIntervalMin(),
+                dutch.startedAt(), dutch.stepIntervalSec());
     }
 
     private static ListingValidator.DutchCandidate toDutchCandidate(DutchPayload payload) {
@@ -506,7 +506,7 @@ public class ListingService {
                 payload.floorPrice(),
                 payload.stepAmount(),
                 payload.stepIntervalMin(),
-                toInstant(payload.startedAt()));
+                toInstant(payload.startedAt()), payload.stepIntervalSec());
     }
 
     /** 전환이 아닌 수정에서는 기존 행의 값을 그대로 후보로 삼는다. */
@@ -524,7 +524,7 @@ public class ListingService {
                 current.getFloorPrice(),
                 current.getStepAmount(),
                 current.getStepIntervalMin(),
-                current.getStartedAt());
+                current.getStartedAt(), current.getStepIntervalSec());
     }
 
     /** 등록에서 "실린 필드"는 곧 non-null 필드다. 생략과 명시적 null을 구분하지 않는다. */

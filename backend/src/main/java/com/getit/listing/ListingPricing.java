@@ -8,7 +8,7 @@ import java.time.Instant;
  *
  * <pre>
  * currentUnitPrice = max(floor_price,
- *                        start_price - step_amount × ⌊(now - started_at) / step_interval_min⌋)
+ *                        start_price - step_amount × ⌊elapsed_seconds / interval_seconds⌋)
  * discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
  * </pre>
  *
@@ -34,14 +34,14 @@ public final class ListingPricing {
     }
 
     public static int unitPriceAt(ListingDutch dutch, Instant now) {
-        if (dutch.getStepIntervalMin() <= 0 || dutch.getStepAmount() <= 0) {
+        if (dutch.getIntervalSeconds() <= 0 || dutch.getStepAmount() <= 0) {
             return Math.max(dutch.getStartPrice(), dutch.getFloorPrice());
         }
-        long elapsedMinutes = Duration.between(dutch.getStartedAt(), now).toMinutes();
-        if (elapsedMinutes <= 0) {
+        long elapsedSeconds = Duration.between(dutch.getStartedAt(), now).toSeconds();
+        if (elapsedSeconds <= 0) {
             return dutch.getStartPrice();
         }
-        long ticks = elapsedMinutes / dutch.getStepIntervalMin();
+        long ticks = elapsedSeconds / dutch.getIntervalSeconds();
         long price = dutch.getStartPrice() - ticks * dutch.getStepAmount();
         return (int) Math.max(price, dutch.getFloorPrice());
     }
@@ -70,9 +70,9 @@ public final class ListingPricing {
         if (dutch == null || atFloor(dutch, now)) {
             return null;
         }
-        long elapsedMinutes = Duration.between(dutch.getStartedAt(), now).toMinutes();
-        long ticks = elapsedMinutes <= 0 ? 0 : elapsedMinutes / dutch.getStepIntervalMin();
-        return dutch.getStartedAt().plus(Duration.ofMinutes((ticks + 1) * dutch.getStepIntervalMin()));
+        long elapsedSeconds = Duration.between(dutch.getStartedAt(), now).toSeconds();
+        long ticks = elapsedSeconds <= 0 ? 0 : elapsedSeconds / dutch.getIntervalSeconds();
+        return dutch.getStartedAt().plus(Duration.ofSeconds((ticks + 1) * dutch.getIntervalSeconds()));
     }
 
     /** 다음 하락 이후의 단가. 현재가가 이미 하한이면 {@code null}이다. */

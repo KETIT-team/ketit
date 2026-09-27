@@ -61,8 +61,16 @@ public record ListingRow(
      * @param stepAmount      한 틱당 하락폭
      * @param stepIntervalMin 틱 간격(분)
      * @param startedAt       하락 기산 시각
+     * @param stepIntervalSec 초 간격. null이면 기존 분 간격 사용
      */
     public record DutchParams(
-            int startPrice, int floorPrice, int stepAmount, int stepIntervalMin, Instant startedAt) {
+            int startPrice, int floorPrice, int stepAmount, int stepIntervalMin, Instant startedAt, Integer stepIntervalSec) {
+        public DutchParams(int startPrice, int floorPrice, int stepAmount, int stepIntervalMin, Instant startedAt) {
+            this(startPrice, floorPrice, stepAmount, stepIntervalMin, startedAt, null);
+        }
+
+        public long intervalSeconds() {
+            return stepIntervalSec != null ? stepIntervalSec : stepIntervalMin * 60L;
+        }
     }
 }

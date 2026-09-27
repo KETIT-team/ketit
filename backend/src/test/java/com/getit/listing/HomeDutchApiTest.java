@@ -44,6 +44,16 @@ class HomeDutchApiTest {
 
     Instant now;
 
+    @Test
+    void secondIntervalIsUsedBySqlAndResponsePricing() throws Exception {
+        dutch(10111, SELLER_48, FUTURE_SESSION, "AVAILABLE", Duration.ofSeconds(10), null);
+        jdbc.sql("UPDATE listing_dutch SET step_interval_sec = 1 WHERE listing_id = 10111").update();
+        mvc.perform(get("/api/home/dutch-listings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].currentUnitPrice").value(60000))
+                .andExpect(jsonPath("$.items[0].dutch.nextDropAt").doesNotExist());
+    }
+
     @BeforeEach
     void fixtures() {
         now = Instant.now();

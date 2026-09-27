@@ -23,15 +23,15 @@ public final class DutchPricer {
      * @return 하한가 아래로는 내려가지 않는 현재 단가
      */
     public static int unitPriceAt(ListingRow.DutchParams dutch, Instant now) {
-        if (dutch.stepIntervalMin() <= 0 || dutch.stepAmount() <= 0) {
+        if (dutch.intervalSeconds() <= 0 || dutch.stepAmount() <= 0) {
             // 하락하지 않는 더치는 시작가 그대로다. 0으로 나누는 대신 여기서 끊는다.
             return Math.max(dutch.startPrice(), dutch.floorPrice());
         }
-        long elapsedMinutes = Duration.between(dutch.startedAt(), now).toMinutes();
-        if (elapsedMinutes <= 0) {
+        long elapsedSeconds = Duration.between(dutch.startedAt(), now).toSeconds();
+        if (elapsedSeconds <= 0) {
             return dutch.startPrice();
         }
-        long ticks = elapsedMinutes / dutch.stepIntervalMin();
+        long ticks = elapsedSeconds / dutch.intervalSeconds();
         long price = dutch.startPrice() - ticks * dutch.stepAmount();
         return (int) Math.max(price, dutch.floorPrice());
     }

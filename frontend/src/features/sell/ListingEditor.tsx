@@ -32,7 +32,7 @@ const deliveryOptions = [['PIN', '모바일 PIN'], ['ONSITE', '현장 전달'], 
 const seatTypeOptions = [['RESERVED', '지정석'], ['STANDING', '스탠딩']] as const
 /** 한 매물의 매수 상한. 서버 계약은 1 이상만 정하지만, 좌석 번호 칸이 매수만큼 생기는 화면에서 무제한은 화면을 깨뜨린다. */
 const MAX_QUANTITY = 20
-const stepIntervalOptions = [['10', '10분'], ['30', '30분'], ['60', '1시간'], ['180', '3시간'], ['1440', '하루']] as const
+const stepIntervalOptions = [['1s', '1초'], ['10', '10분'], ['30', '30분'], ['60', '1시간'], ['180', '3시간'], ['1440', '하루']] as const
 /**
  * 등록 시점의 판매 조건 409(`LIST-REG-007`). 버전 충돌과 달리 매물 쪽에는 고칠 것이 없고
  * 판매자가 설정 화면에서 조건을 채우면 같은 입력 그대로 다시 보낼 수 있다. 그래서 제출을
@@ -105,7 +105,7 @@ const fieldOrder = Object.values(stepFields).flat()
 const fieldNames: Record<string, string> = {
   performance: '공연', session: '공연 회차 일시', seatGrade: '좌석 등급', faceValue: '정가', quantity: '매수',
   floor: '층', zone: '구역', rowNo: '열', price: '판매가', startPrice: '시작가', floorPrice: '최저가',
-  stepAmount: '얼마씩', stepIntervalMin: '몇분마다', delivery: '전달 방법', description: '설명',
+  stepAmount: '얼마씩', stepIntervalMin: '하락 간격', delivery: '전달 방법', description: '설명',
 }
 /** 을/를. 받침이 있으면 `을`이다(`층을`·`좌석 등급을`, `구역을`… `매수를`). */
 const objectParticle = (word: string) => {
@@ -626,8 +626,8 @@ export default function ListingEditor({ api, token, eligibility, original, onSav
             <div className="grid gap-2"><Label>얼마씩</Label>
               <ChoiceChips label="얼마씩" options={stepChoices.map((value) => [value, Number.isFinite(Number(value)) ? won(Number(value)) : value] as const)}
                 value={draft.stepAmount} onToggle={(value) => { stepPicked.current = true; change('stepAmount', value) }} /></div>
-            <div className="grid gap-2"><Label>몇분마다</Label>
-              <ChoiceChips label="몇분마다" options={stepIntervalOptions.some(([value]) => value === draft.stepIntervalMin) ? stepIntervalOptions : [...stepIntervalOptions, [draft.stepIntervalMin, `${draft.stepIntervalMin}분`] as const]}
+            <div className="grid gap-2"><Label>하락 간격</Label>
+              <ChoiceChips label="하락 간격" options={stepIntervalOptions.some(([value]) => value === draft.stepIntervalMin) ? stepIntervalOptions : [...stepIntervalOptions, [draft.stepIntervalMin, draft.stepIntervalMin.endsWith('s') ? `${draft.stepIntervalMin.slice(0, -1)}초` : `${draft.stepIntervalMin}분`] as const]}
                 value={draft.stepIntervalMin} onToggle={(value) => change('stepIntervalMin', value)} /></div>
             {(shown.stepAmount || shown.stepIntervalMin) && <p role="alert" className="text-sm text-red-800">{shown.stepAmount ?? shown.stepIntervalMin}</p>}
           </fieldset>

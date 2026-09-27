@@ -243,6 +243,11 @@ class ListingValidationTest {
     /** AC-LIST-PRICE-003·006, AC-LIST-REG-006: 더치 파라미터 규칙. */
     @Test
     void dutchParameterRules() throws Exception {
+        String seconds = dutch(100000, 60000, 10000, 10)
+                .replace("\"stepIntervalMin\":10", "\"stepIntervalSec\":1");
+        mvc.perform(request(seconds)).andExpect(status().isCreated());
+        expectRejected(seconds.replace("\"stepIntervalSec\":1", "\"stepIntervalSec\":0"),
+                422, "DUTCH_PARAMS_INVALID");
         // 시작가가 정가를 넘는다.
         expectRejected(dutch(140000, 60000, 10000, 10), 422, "PRICE_EXCEEDS_FACE_VALUE");
         // 최저가가 시작가보다 크다.

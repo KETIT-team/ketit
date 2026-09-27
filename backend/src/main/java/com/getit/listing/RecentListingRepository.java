@@ -46,7 +46,7 @@ public class RecentListingRepository {
                         SELECT l.id, p.id AS performance_id, p.title, p.poster_url, s.id AS session_id, s.starts_at,
                                l.type, l.seat_type, l.seat_grade, l.floor, l.zone, l.row_no, l.quantity, l.face_value,
                                l.price, l.status, l.created_at,
-                               d.start_price, d.floor_price, d.step_amount, d.step_interval_min, d.started_at
+                               d.start_price, d.floor_price, d.step_amount, d.step_interval_min, d.step_interval_sec, d.started_at
                         FROM listing l
                         LEFT JOIN listing_dutch d ON d.listing_id = l.id
                         JOIN performance_session s ON s.id = l.session_id
@@ -83,7 +83,7 @@ public class RecentListingRepository {
         String type = rs.getString("type");
         ListingDutch dutch = Listing.TYPE_DUTCH.equals(type)
                 ? ListingDutch.of(listingId, rs.getInt("start_price"), rs.getInt("floor_price"),
-                        rs.getInt("step_amount"), rs.getInt("step_interval_min"), Utc.fromDb(rs, "started_at"))
+                        rs.getInt("step_amount"), rs.getInt("step_interval_min"), Utc.fromDb(rs, "started_at"), rs.getObject("step_interval_sec", Integer.class))
                 : null;
         return new Row(listingId, rs.getLong("performance_id"), rs.getString("title"), rs.getString("poster_url"),
                 rs.getLong("session_id"), Utc.fromDb(rs, "starts_at"), type, rs.getString("seat_type"),

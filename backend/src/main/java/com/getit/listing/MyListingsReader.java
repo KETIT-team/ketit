@@ -43,8 +43,8 @@ public class MyListingsReader {
         Instant now=Instant.now();
         String sql="""
                 SELECT l.*,p.id performance_id,p.title performance_title,p.poster_url,s.starts_at,
-                 d.start_price,d.floor_price,d.step_amount,d.step_interval_min,d.started_at dutch_started_at,
-                 CASE WHEN l.type='NORMAL' THEN l.price ELSE GREATEST(d.floor_price,d.start_price-d.step_amount*FLOOR(GREATEST(0,TIMESTAMPDIFF(SECOND,d.started_at,:now))/(d.step_interval_min*60))) END unit_price
+                 d.start_price,d.floor_price,d.step_amount,d.step_interval_min, d.step_interval_sec,d.started_at dutch_started_at,
+                 CASE WHEN l.type='NORMAL' THEN l.price ELSE GREATEST(d.floor_price,d.start_price-d.step_amount*FLOOR(GREATEST(0,TIMESTAMPDIFF(SECOND,d.started_at,:now))/COALESCE(d.step_interval_sec,d.step_interval_min*60))) END unit_price
                 FROM listing l JOIN performance_session s ON s.id=l.session_id JOIN performance p ON p.id=s.performance_id
                 LEFT JOIN listing_dutch d ON d.listing_id=l.id
                 WHERE l.seller_id=:user AND l.permanently_deleted_at IS NULL
@@ -83,9 +83,9 @@ public class MyListingsReader {
         Instant startedAt=Utc.fromDb(rs,"dutch_started_at");
         if(startedAt==null) return null;
         ListingDutch d=ListingDutch.of(rs.getLong("id"),rs.getInt("start_price"),rs.getInt("floor_price"),
-                rs.getInt("step_amount"),rs.getInt("step_interval_min"),startedAt);
+                rs.getInt("step_amount"),rs.getInt("step_interval_min"),startedAt,rs.getObject("step_interval_sec",Integer.class));
         return new DutchResponse(d.getStartPrice(),d.getFloorPrice(),d.getStepAmount(),d.getStepIntervalMin(),
-                Kst.at(startedAt),Kst.at(ListingPricing.nextDropAt(d,now)),ListingPricing.nextUnitPrice(d,now));
+                Kst.at(startedAt),Kst.at(ListingPricing.nextDropAt(d,now)),ListingPricing.nextUnitPrice(d,now),d.getStepIntervalSec());
     }
 
     private static ApiException invalid(String field) { return ApiException.validation(List.of(new FieldErrorItem(field,"INVALID_VALUE","허용된 값을 입력해 주세요."))); }

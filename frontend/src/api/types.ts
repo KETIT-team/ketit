@@ -69,7 +69,7 @@ export type Listing = {
   status: ListingStatus
   version: number
   createdAt: string
-  dutch?: { startPrice: number; floorPrice: number; stepAmount: number; stepIntervalMin: number; startedAt: string; nextDropAt?: string | null; nextUnitPrice?: number | null } | null
+  dutch?: { startPrice: number; floorPrice: number; stepAmount: number; stepIntervalMin: number; stepIntervalSec?: number | null; startedAt: string; nextDropAt?: string | null; nextUnitPrice?: number | null } | null
   pricedAt?: string
 }
 

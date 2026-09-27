@@ -70,6 +70,7 @@ public record ListingResponse(
             int stepIntervalMin,
             OffsetDateTime startedAt,
             OffsetDateTime nextDropAt,
-            Integer nextUnitPrice) {
+            Integer nextUnitPrice,
+            Integer stepIntervalSec) {
     }
 }

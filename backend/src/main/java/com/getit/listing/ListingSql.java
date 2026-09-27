@@ -24,12 +24,12 @@ public final class ListingSql {
      */
     public static final String UNIT_PRICE = """
             CASE WHEN l.type = 'NORMAL' THEN l.price ELSE
-              CASE WHEN d.step_interval_min <= 0 OR d.step_amount <= 0
+              CASE WHEN COALESCE(d.step_interval_sec, d.step_interval_min * 60) <= 0 OR d.step_amount <= 0
                 THEN GREATEST(d.start_price, d.floor_price)
                 WHEN :now <= d.started_at THEN d.start_price
                 ELSE GREATEST(d.floor_price, d.start_price - d.step_amount *
                   FLOOR(TIMESTAMPDIFF(MICROSECOND, d.started_at, :now)
-                    / (CAST(d.step_interval_min AS DECIMAL(20,0)) * 60000000))) END
+                    / (CAST(COALESCE(d.step_interval_sec, d.step_interval_min * 60) AS DECIMAL(20,0)) * 1000000))) END
             END
             """;
 

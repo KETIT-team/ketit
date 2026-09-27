@@ -198,7 +198,7 @@ public class MatchingRepository {
                 SELECT l.id, l.seller_id, l.session_id, l.type, l.quantity, l.seat_type, l.seat_grade,
                        l.floor, l.zone, l.row_no_num, l.entry_no, l.seat_numbers, l.seller_attested_adjacent, l.delivery,
                        l.price, l.created_at, u.review_score,
-                       d.start_price, d.floor_price, d.step_amount, d.step_interval_min, d.started_at
+                       d.start_price, d.floor_price, d.step_amount, d.step_interval_min, d.step_interval_sec, d.started_at
                 FROM listing l
                 JOIN performance_session s ON s.id = l.session_id
                 JOIN `user` u ON u.id = l.seller_id
@@ -213,7 +213,7 @@ public class MatchingRepository {
                 rs.getInt("floor_price"),
                 stepAmount,
                 rs.getInt("step_interval_min"),
-                Utc.fromDb(rs, "started_at"));
+                Utc.fromDb(rs, "started_at"), rs.getObject("step_interval_sec", Integer.class));
 
         return new ListingRow(
                 rs.getLong("id"),

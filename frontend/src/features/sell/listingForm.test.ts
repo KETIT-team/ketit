@@ -9,6 +9,16 @@ const valid = { ...newListingDraft, session: '2026-09-20T19:30', quantity: '2', 
 export const original: Listing = { listingId: 42, sellerId: 1, performanceId: 1, sessionId: 2, sessionStartsAt: '2026-09-20T19:30:00+09:00', type: 'NORMAL', seatType: 'RESERVED', seatGrade: 'VIP', floor: 1, zone: null, rowNo: '12', seatNumbers: [5, 7], entryNo: null, quantity: 2, sellerAttestedAdjacent: true, delivery: ['PIN'], price: 100000, faceValue: 132000, currentUnitPrice: 100000, negotiable: false, description: null, status: 'AVAILABLE', version: 7, createdAt: '2026-09-01T12:00:00+09:00', dutch: null }
 
 describe('listing contract', () => {
+  it('submits a one-second interval and previews the floor after four seconds', () => {
+    const draft = { ...valid, type: 'DUTCH' as const, startPrice: '100000', floorPrice: '60000', stepAmount: '10000', stepIntervalMin: '1s' }
+    expect(validateListing(draft, show, grades, undefined, now)).toEqual({})
+    const payload = listingPayload(draft, 1, false, false, undefined, now)
+    expect(payload.dutch).toMatchObject({ stepIntervalSec: 1 })
+    expect(payload.dutch).not.toHaveProperty('stepIntervalMin')
+    expect(dutchSchedule('100000', '60000', '10000', '1s', undefined, now)).toMatchObject({ drops: 4, minutes: 4 / 60 })
+    const saved = { ...original, type: 'DUTCH' as const, dutch: { startPrice: 100000, floorPrice: 60000, stepAmount: 10000, stepIntervalMin: 1, stepIntervalSec: 1, startedAt: new Date(now).toISOString() } }
+    expect(draftFromListing(saved).stepIntervalMin).toBe('1s')
+  })
   it('accepts attested non-consecutive seats and omits catalog face value', () => {
     expect(validateListing(valid, show, grades, undefined, now)).toEqual({})
     const payload = listingPayload(valid, 1, false, true, undefined, now)

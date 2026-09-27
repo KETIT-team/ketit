@@ -22,7 +22,7 @@ export function draftFromListing(item: Listing): ListingDraft {
     numbers: (item.seatType === 'RESERVED' ? item.seatNumbers : item.entryNo)?.join(', ') ?? '', adjacent: item.sellerAttestedAdjacent,
     delivery: [...item.delivery], type: item.type, faceValue: String(item.faceValue), price: String(item.price ?? ''),
     startPrice: String(item.dutch?.startPrice ?? ''), floorPrice: String(item.dutch?.floorPrice ?? ''),
-    stepAmount: String(item.dutch?.stepAmount ?? 1000), stepIntervalMin: String(item.dutch?.stepIntervalMin ?? 10), description: item.description ?? '',
+    stepAmount: String(item.dutch?.stepAmount ?? 1000), stepIntervalMin: item.dutch?.stepIntervalSec != null ? `${item.dutch.stepIntervalSec}s` : String(item.dutch?.stepIntervalMin ?? 10), description: item.description ?? '',
   }
 }
 /**
@@ -107,7 +107,7 @@ export function validateListing(draft: ListingDraft, performance: PerformanceSum
     if (!priceUnit(draft.floorPrice)) errors.floorPrice = priceUnitMessage(draft.floorPrice)
     else if (priceUnit(draft.startPrice) && Number(draft.floorPrice) > Number(draft.startPrice)) errors.floorPrice = DUTCH_ORDER_MESSAGE
     if (!positive(draft.stepAmount)) errors.stepAmount = '하락폭은 1원 이상의 정수입니다.'
-    if (!positive(draft.stepIntervalMin)) errors.stepIntervalMin = '하락 간격은 1분 이상의 정수입니다.'
+    if (!positive(draft.stepIntervalMin.replace(/s$/, ''))) errors.stepIntervalMin = '하락 간격은 1 이상의 정수입니다.'
   } else if (original.dutch && original.dutch.startPrice > faceValue) errors.faceValue = '정가를 기존 더치 시작가보다 낮출 수 없습니다.'
   return errors
 }
@@ -150,7 +150,8 @@ export type DutchSchedule = {
  * 단계이고, 그 시각은 그 단계 수 × 간격 뒤다. 시작 시각은 등록을 누른 때라 `now`로 어림한다.
  */
 export function dutchSchedule(startPrice: string, floorPrice: string, stepAmount: string, stepIntervalMin: string, session?: string, now = Date.now()): DutchSchedule | null {
-  const start = Number(startPrice), floor = Number(floorPrice), step = Number(stepAmount), every = Number(stepIntervalMin)
+  const start = Number(startPrice), floor = Number(floorPrice), step = Number(stepAmount)
+  const every = stepIntervalMin.endsWith('s') ? Number(stepIntervalMin.slice(0, -1)) / 60 : Number(stepIntervalMin)
   if (![start, floor, step, every].every((n) => Number.isFinite(n) && n > 0) || floor > start) return null
   const drops = Math.ceil((start - floor) / step)
   const minutes = drops * every
@@ -196,7 +197,8 @@ export function listingPayload(d: ListingDraft, performanceId: number, manualFac
   }
   if (d.type === 'NORMAL') Object.assign(data, { price: Number(d.price), negotiable })
   else if (original?.type !== 'DUTCH') data.dutch = {
-    startPrice: Number(d.startPrice), floorPrice: Number(d.floorPrice), stepAmount: Number(d.stepAmount), stepIntervalMin: Number(d.stepIntervalMin),
+    startPrice: Number(d.startPrice), floorPrice: Number(d.floorPrice), stepAmount: Number(d.stepAmount),
+    ...(d.stepIntervalMin.endsWith('s') ? { stepIntervalSec: Number(d.stepIntervalMin.slice(0, -1)) } : { stepIntervalMin: Number(d.stepIntervalMin) }),
     startedAt: new Date(now + 9 * 3600000).toISOString().replace('Z', '+09:00'),
   }
   if (!original) Object.assign(data, { performanceId, sessionStartsAt: seoulTimestamp(d.session), type: d.type })

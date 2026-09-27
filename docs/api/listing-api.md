@@ -86,7 +86,7 @@
 | 1,000의 배수이고 1,000 이상 (`LIST-PRICE-006`) | `price`, `dutch.startPrice`, `dutch.floorPrice` | 422 `PRICE_UNIT_INVALID` |
 | `price <= faceValue` (`LIST-PRICE-002`) | `NORMAL` | 422 `PRICE_EXCEEDS_FACE_VALUE` |
 | `dutch.startPrice <= faceValue` (`LIST-PRICE-003`) | `DUTCH` | 422 `PRICE_EXCEEDS_FACE_VALUE` |
-| `0 < floorPrice <= startPrice`, `stepAmount >= 1`, `stepIntervalMin >= 1` (`LIST-REG-006`) | `DUTCH` | 422 `DUTCH_PARAMS_INVALID` |
+| `0 < floorPrice <= startPrice`, `stepAmount >= 1`, 선택한 간격 >= 1 (`stepIntervalSec` 우선, 없으면 `stepIntervalMin`; `LIST-REG-006`) | `DUTCH` | 422 `DUTCH_PARAMS_INVALID` |
 | `1 <= quantity <= 20`, `-10 <= floor <= 99`, 좌석·입장번호 각각 `>= 1`, `faceValue <= 100,000,000` (`LIST-REG-008`) | 공통 | 422 `VALIDATION_FAILED` (`fieldErrors[].field`에 해당 필드) |
 
 하락폭(`stepAmount`)에는 1,000원 눈금을 걸지 않는다. 최저가가 1,000원 눈금·1,000원 하한을 지키면 계산 현재가가 그 아래로 내려가지 않으므로 모든 시점의 단가가 1,000원 이상임이 이미 보장된다. 최저가와 계산 현재가는 `face_value`와 비교하지 않는다 — 시작가만 막으면 이후 모든 시점의 가격이 정가 이하임이 수식으로 나온다.
@@ -95,7 +95,7 @@
 
 ```
 currentUnitPrice = max(floor_price,
-                       start_price - step_amount × ⌊(now - started_at) / step_interval_min⌋)
+                       start_price - step_amount × ⌊경과초 / COALESCE(step_interval_sec, step_interval_min * 60)⌋)
 discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 ```
 
@@ -187,7 +187,10 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 |---|---|---|
 | `price` | 필수 | 금지. 저장하지 않는다 |
 | `negotiable` | N (기본 `false`) | 금지. `DUTCH`는 가격제안 대상이 아니다 |
-| `dutch.startPrice` / `floorPrice` / `stepAmount` / `stepIntervalMin` / `startedAt` | 금지 | 전부 필수 |
+| `dutch.startPrice` / `floorPrice` / `stepAmount` / `startedAt` | 금지 | 전부 필수 |
+| `dutch.stepIntervalMin` / `stepIntervalSec` | 금지 | 하나 이상 필수. 양의 정수이며 `stepIntervalSec`가 있으면 초 단위로 우선 적용 |
+
+1초 간격은 `"stepIntervalSec": 1`로 요청한다(`LIST-REG-006`). 기존 `stepIntervalMin` 요청은 그대로 지원한다. 더치 조건 응답에는 nullable `stepIntervalSec`를 포함하며, 값이 있으면 이를 실제 간격으로 사용한다. 초 단위만 요청한 경우 응답의 `stepIntervalMin`은 호환용 값 1이다.
 
 **배송비 필드는 이 스키마에 없다.** 어떤 이름으로 실어도 400 `UNKNOWN_FIELD`다. 조용히 무시하지 않는 이유는 무시하면 판매자가 자기 값이 반영됐다고 믿기 때문이고, 판매자가 배송비를 정할 수 있으면 정가 초과분을 배송비에 숨겨 `LIST-PRICE-002`의 상한 전체가 무의미해지기 때문이다.
 
@@ -323,7 +326,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 | 422 | `FACE_VALUE_REQUIRED` | 파싱 실패 공연인데 `faceValue` 누락 |
 | 422 | `PRICE_EXCEEDS_FACE_VALUE` | `price > faceValue` 또는 `dutch.startPrice > faceValue` |
 | 422 | `PRICE_UNIT_INVALID` | 1,000 배수·1,000 하한 위반 |
-| 422 | `DUTCH_PARAMS_INVALID` | `floorPrice <= 0`, `floorPrice > startPrice`, `stepAmount < 1`, `stepIntervalMin < 1` |
+| 422 | `DUTCH_PARAMS_INVALID` | `floorPrice <= 0`, `floorPrice > startPrice`, `stepAmount < 1`, 선택한 하락 간격 < 1 |
 
 - **요구사항**: LIST-REG-001, LIST-REG-002, LIST-REG-003, LIST-REG-004, LIST-REG-005, LIST-REG-006, LIST-REG-007, LIST-REG-009, LIST-SEAT-001, LIST-SEAT-002, LIST-SEAT-003, LIST-SEAT-004, LIST-PRICE-001, LIST-PRICE-002, LIST-PRICE-003, LIST-PRICE-004, LIST-PRICE-006, LIST-STATE-001, LIST-DELIV-001, LIST-DELIV-002
 

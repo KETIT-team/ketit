@@ -292,6 +292,9 @@ describe('listing registration and editing', () => {
     // 선택지는 시작가 120,000원의 약 1%·2%·5%·10%다(1,000원 단위 반올림).
     expect(within(screen.getByRole('radiogroup', { name: '얼마씩' })).getAllByRole('radio').map((chip) => chip.textContent)).toEqual(['1,000원', '2,000원', '6,000원', '12,000원'])
     fireEvent.click(screen.getByRole('radio', { name: '6,000원' }))
+    fireEvent.click(screen.getByRole('radio', { name: '1초' }))
+    expect(screen.getByRole('status')).toHaveTextContent('약 4초 뒤 최저가 100,000원까지 내려가요')
+    expect(screen.getByRole('status')).toHaveTextContent('1초마다 6,000원씩 · 4번 내려요')
     fireEvent.click(screen.getByRole('radio', { name: '1시간' }))
     expect(screen.getByRole('status')).toHaveTextContent('약 4시간 뒤 최저가 100,000원까지 내려가요')
     expect(screen.getByRole('status')).toHaveTextContent('1시간마다 6,000원씩 · 4번 내려요')
