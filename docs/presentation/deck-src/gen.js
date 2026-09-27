@@ -518,8 +518,10 @@ if (GIF) {
   // 논리적 에스크로라 「보관」이라 쓰면 결제대금예치 질문을 부른다. 정본 17절 참고.
   // 정산은 공연 시작 +24시간 전에는 나가지 않고(ESCROW-STATE-009), 그 전의 분쟁은 정산을 멈춘다(ESCROW-STATE-006).
   const s = page('04 · 문제 해결 · 자동구매','보기도 전에 결제된다',17);
-  const st=[['zap','자동결제','조건이 맞는 순간'],null,
-            ['receipt','구매확정','누르거나 자동으로'],
+  // 작은 줄은 이 장의 요점만 - 에스크로(아직 안 간다)와 정산 시점. 「조건이 맞는 순간」은 14장이 이미
+  // 보였고 「누르거나 자동으로」는 대본으로 말한다(2026-09-28).
+  const st=[['zap','자동결제',''],null,
+            ['receipt','구매확정',''],
             ['ticket2','판매자 정산','공연 시작 +24시간 뒤']];
   st.forEach((c,i)=>{
     const x = 160 + i*420;
@@ -537,7 +539,7 @@ if (GIF) {
     R(s,{x:x,y:440,w:340,h:220,r:22,fill:'FFFFFF',line:LINE,lw:3});
     ICON(s,c[0],x+140,468,60);
     T(s,c[1],{x:x,y:546,w:340,h:50,size:36,color:INK,align:'center'});
-    T(s,c[2],{x:x,y:604,w:340,h:36,size:24,bold:false,color:MUTE,align:'center'});
+    if(c[2]) T(s,c[2],{x:x,y:604,w:340,h:36,size:24,bold:false,color:MUTE,align:'center'});
   });
   R(s,{x:160,y:710,w:1600,h:110,r:22,fill:'FFFFFF',line:WARN,lw:3,name:'es-db'});
   ICON(s,'scaleW',200,737,56,'es-di');
