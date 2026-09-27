@@ -40,6 +40,8 @@ AUTO = [
       300 + i * 420 + (0 if k == 'down' else 180), 200)
      for i in range(4) for k in ('down', 'right')]
     + [('fade', ['dz-floor', 'dz-dot'], 300 + 4 * 420, 250)],
+    # 14 말로 찾는다 - 칩이 하나씩 뜬다
+    [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], 500 + i * 450, 350) for i in range(3)],
 ]
 
 # presetID 22 = Wipe. subtype 4 = 아래로, 8 = 왼쪽에서.

@@ -44,6 +44,7 @@ function R(s, o){
   if(o.line) opt.line = { color:o.line, width:S(o.lw||5) };
   const type = o.r ? pres.ShapeType.roundRect : pres.ShapeType.rect;
   if(o.r) opt.rectRadius = P(o.r);
+  if(o.name) opt.objectName = o.name;
   s.addShape(type, opt);
 }
 function BAR(s, o){ // filled rect, no border
@@ -427,21 +428,20 @@ if (GIF) {
 {
   const s = page('02 · 검색 챗봇','말로 찾는다',14);
   R(s,{x:160,y:360,w:1600,h:130,r:22,fill:'FFFFFF',line:DEEP,lw:5});
-  T(s,'“다음 주 주말 저녁 콘서트, 싼 순서로”',{x:200,y:392,w:1520,h:70,size:44});
+  T(s,'“처절하면서 슬픈 뮤지컬, 10만 원 이하로”',{x:200,y:392,w:1520,h:70,size:44});
   T(s,'↓',{x:160,y:520,w:1600,h:80,size:56,color:GREEN,align:'center'});
-  // 칩은 예문과 하나씩 대응해야 한다 - 이 장의 주장이 「말하면 그대로 조건이 된다」다.
-  // 「뮤지컬」은 예문이 「콘서트」라 대중음악이 맞고, 「VIP 제외」는 예문에 없던 조건이다
-  // (§14도 "13장 예문에도 남아 있으므로 장표를 함께 고쳐야 한다"고 적어 두었다).
-  const chips=[['2026.10.03 – 10.04','calendar'],['18:00 이후','clock2'],
-               ['대중음악','ticket'],['가격 낮은 순','sort']];
-  const CH=76;
-  let tot=0; chips.forEach(c=>{ tot += 130 + c[0].length*26 + 20; });
+  // 칩은 예문과 하나씩 대응하고, 글자는 앱 칩 표기 그대로다(features/search/chat.ts chipsOf).
+  // 분위기·줄거리는 주제 칩으로 받는다(SRCH-BOT-022·023). 어떻게 찾는지는 18장이 말한다.
+  // 칩 이름(ch-i-*)은 anim.py가 쓴다 - 하나씩 뜬다.
+  const chips=[['장르 뮤지컬','ticket'],['장당 100,000원 이하','won'],['주제 · 처절하면서 슬픈','drama']];
+  const CH=76, cw=c=>130 + c.replace(/[ ,·]/g,'').length*28 + (c.match(/[ ,·]/g)||[]).length*10;
+  let tot=0; chips.forEach(c=>{ tot += cw(c[0]) + 20; });
   let cx = 160 + (1600 - (tot-20))/2;
-  chips.forEach(c=>{
-    const w = 130 + c[0].length*26;
-    R(s,{x:cx,y:630,w:w,h:CH,r:38,fill:'FFFFFF',line:GREEN,lw:3});
-    ICON(s,c[1],cx+26,630+(CH-38)/2,38);
-    T(s,c[0],{x:cx+76,y:650,w:w-100,h:44,size:30,color:DEEP,margin:0});
+  chips.forEach((c,i)=>{
+    const w = cw(c[0]);
+    R(s,{x:cx,y:630,w:w,h:CH,r:38,fill:'FFFFFF',line:GREEN,lw:3,name:`ch-${i}-b`});
+    ICON(s,c[1],cx+26,630+(CH-38)/2,38,`ch-${i}-i`);
+    T(s,c[0],{x:cx+76,y:650,w:w-96,h:44,size:30,color:DEEP,margin:0,name:`ch-${i}-t`});
     cx += w + 20;
   });
   kick(s,[{t:'문장이 '},{t:'그대로 조건이 된다',g:1}]);
