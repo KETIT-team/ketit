@@ -344,19 +344,20 @@ if (GIF) {
 // ===================== 11 공연 티켓이 알아서 거래된다 =====================
 {
   const s = page('02 · 핵심 기능','공연 티켓이 알아서 거래된다',11);
-  T(s,'구매자',{x:160,y:330,w:400,h:44,size:32,color:MUTE});
-  T(s,'판매자',{x:1360,y:330,w:400,h:44,size:32,color:MUTE,align:'right'});
-  R(s,{x:160,y:390,w:620,h:190,r:22,fill:'FFFFFF',line:GREEN,lw:6});
-  T(s,'자동구매',{x:160,y:424,w:620,h:70,size:52,align:'center'});
-  T(s,'최대 146,000',{x:160,y:498,w:620,h:50,size:38,color:MUTE,align:'center'});
-  R(s,{x:1140,y:390,w:620,h:190,r:22,fill:'FFFFFF',line:GREEN,lw:6});
-  T(s,'더치옥션',{x:1140,y:424,w:620,h:70,size:52,align:'center'});
-  T(s,'176,000 → 내려간다',{x:1140,y:498,w:620,h:50,size:38,color:MUTE,align:'center'});
-  R(s,{x:820,y:700,w:280,h:110,r:55,fill:'FFFFFF',line:DEEP,lw:6});
-  T(s,'체결',{x:820,y:726,w:280,h:62,size:48,color:DEEP,align:'center'});
-  POLY(s,[[470,592],[806,755,[470,700,660,745]]],DEEP,6,null,{endArrowType:'triangle'});
-  POLY(s,[[1450,592],[1114,755,[1450,700,1260,745]]],DEEP,6,null,{endArrowType:'triangle'});
-  kick(s,[{t:'걸어둔 상한과 내려온 값이 '},{t:'만나는 순간',g:1}]);
+  // 두 기능이 만나는 걸 가격 선 두 개로 보인다 - 판매자 값은 내려가고, 구매자 상한은 걸려 있다.
+  // 만나는 점에서 체결된다. 예전 그림(상자 둘 → 체결)은 무엇이 만나는지가 안 읽혔다(2026-09-27).
+  const x0=260, y0=400, xm=1060, ym=680, x1=1660;
+  const y1=y0+(ym-y0)*(x1-x0)/(xm-x0);
+  LN(s,x0,ym,x1,ym,GREEN,5,true);                 // 구매자 상한
+  LN(s,xm,ym,x1,y1,LINE,6,true);                  // 체결 뒤 - 더는 안 내려간다
+  LN(s,x0,y0,xm,ym,DEEP,8);                       // 판매자 가격
+  s.addShape(pres.ShapeType.ellipse,{x:P(x0-16),y:P(y0-16),w:P(32),h:P(32),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
+  s.addShape(pres.ShapeType.ellipse,{x:P(xm-26),y:P(ym-26),w:P(52),h:P(52),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
+  T(s,'판매자 · 더치옥션',{x:x0+30,y:y0-70,w:700,h:52,size:40});
+  T(s,'구매자 · 자동구매',{x:x1-700,y:ym-70,w:700,h:52,size:40,align:'right'});
+  T(s,'146,000원까지',{x:x1-700,y:ym+18,w:700,h:40,size:28,bold:false,color:MUTE,align:'right'});
+  T(s,'체결',{x:xm-260,y:ym+20,w:230,h:62,size:48,color:DEEP,align:'right'});
+  kick(s,[{t:'둘 다 안 보고 있어도, '},{t:'만나면 팔린다',g:1}]);
 }
 
 // ===================== 12 자동구매 파이프라인 =====================
