@@ -360,10 +360,11 @@ if (GIF) {
   // 10장 그림을 다시 쓰면 표정이 같아 「편해졌다」가 안 읽혔다(2026-09-28). 만나는 그림은 15장이 보인다.
   s.addText([{text:'KET',options:{color:INK}},{text:'IT',options:{color:GREEN}},{text:'에서',options:{color:INK}}],
     {x:P(0),y:P(306),w:P(1920),h:P(70),fontFace:F,fontSize:S(56),bold:true,align:'center',margin:0,isTextBox:true});
-  [[560,'자동구매','구매자'],[990,'더치옥션','판매자']].forEach(([x,now,who])=>{
-    R(s,{x:x,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:GREEN,lw:6});
-    T(s,now,{x:x,y:571,w:420,h:80,size:64,color:DEEP,align:'center'});
-    T(s,who,{x:x,y:776,w:420,h:56,size:40,color:MUTE,align:'center'});
+  // 캐릭터가 빠진 자리만큼 카드를 키웠다(420×266 → 540×330). 가운데 축은 10장 카드와 같다.
+  [[415,'자동구매','구매자'],[965,'더치옥션','판매자']].forEach(([x,now,who])=>{
+    R(s,{x:x,y:446,w:540,h:330,r:52,fill:'FFFFFF',line:GREEN,lw:7});
+    T(s,now,{x:x,y:564,w:540,h:96,size:80,color:DEEP,align:'center'});
+    T(s,who,{x:x,y:806,w:540,h:60,size:44,color:MUTE,align:'center'});
   });
 }
 
