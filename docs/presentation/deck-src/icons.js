@@ -14,7 +14,7 @@ const INK = '#151816', DEEP = '#0B5D3B', MUTE = '#646C66', WARN = '#B0392F';
 // 파일이름: [아이콘, 색]
 const WANT = {
   'refresh':  ['LuRefreshCw',      INK],   // 09 새로고침
-  'arrowdn':  ['LuArrowDown',      DEEP],  // 09 가격 인하
+  'arrowdn':  ['LuArrowDown',      INK],   // 10 가격 인하 - 새로고침과 같은 검정(티켓베이 카드)
   'card':     ['LuCreditCard',     MUTE],  // 11 ① 카드 등록
   'sliders':  ['LuSlidersHorizontal', MUTE], // 11 ② 조건
   'target':   ['LuTarget',         DEEP],  // 11 ③ 지켜본다
