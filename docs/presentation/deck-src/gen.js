@@ -322,8 +322,6 @@ if (GIF) {
   T(s,'0원',{x:DX+28,y:base-78,w:340,h:70,size:56,color:WARN,name:'cl-zero'});
 
   // 구간 - 0원이 된 뒤엔 팔 수조차 없다는 것이 여기서 보인다.
-  T(s,'판매 가능 기간',{x:AX,y:826,w:DX-AX,h:40,size:26,bold:false,color:MUTE,align:'center'});
-  T(s,'공연 이후',{x:DX,y:826,w:RX-DX,h:40,size:26,bold:false,color:MUTE,align:'center'});
 
 }
 
@@ -475,7 +473,6 @@ if (GIF) {
   const s = page('03 · 시연','시연',15);
   R(s,{x:810,y:320,w:300,h:560,r:48,fill:'FFFFFF',line:INK,lw:6});
   R(s,{x:915,y:346,w:90,h:18,r:9,fill:INK,line:INK,lw:1});
-  T(s,'휴대폰 화면으로\n보여드립니다',{x:810,y:550,w:300,h:100,size:28,color:MUTE,align:'center',lh:1.3});
 }
 
 // ===================== 16 선착순의 구멍 =====================

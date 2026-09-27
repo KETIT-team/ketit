@@ -26,9 +26,7 @@ STEPS = {
 # 장이 뜨자마자 저절로 도는 효과. 장 번호가 아니라 도형 이름으로 장을 찾는다 -
 # 장을 넣고 빼도 번호를 따라 고칠 일이 없다. 이름은 gen.js가 objectName으로 붙인다.
 #   (종류, [도형 이름...], 시작 ms, 길이 ms)
-#   spin    계속 돈다(끝없이)
 #   spin1   한 바퀴 돌고 멈춘다               (새로고침 - 세 번 부른다)
-#   bob     아래로 갔다 돌아오기를 끝없이
 #   nudge   아래로 한 번 툭 갔다 돌아온다     (가격 인하 화살표)
 #   down    위에서 아래로 닦으며 나타난다     (계단의 세로 칸)
 #   right   왼쪽에서 오른쪽으로 닦으며 나타난다 (계단의 가로 칸)
@@ -37,7 +35,7 @@ STEPS = {
 # 장마다 (시작, [효과...]). 시작은 'auto'(장이 뜨자마자) 또는 'click'(다음을 한 번 눌러야 시작).
 # click이어도 한 번 누르면 그 장의 효과가 전부 시간표대로 돈다 - 칩마다 누르지 않는다.
 AUTO = [
-    # 10 손을 뗄 수가 없다 - 눌러야 돌기 시작한다(2026-09-27)
+    # 10 손을 뗄 수가 없다
     # 누를 때마다 하나씩.
     # 첫 번째 - 새로고침이 한 바퀴씩 끊어서 세 번 돈다. 계속 돌리면 「로딩 중」으로 읽힌다 -
     #   이 장이 말하는 건 구매자가 몇 번이고 다시 누르는 것이다.
@@ -130,13 +128,6 @@ def build_timing(xml, steps):
 
 def auto_node(kind, sid, delay, dur, ntype='withEffect'):
     tgt = f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
-    if kind == 'spin':
-        return (f'<p:par><p:cTn id="0" presetID="8" presetClass="emph" presetSubtype="0" '
-                f'repeatCount="indefinite" fill="hold" nodeType="{ntype}"><p:stCondLst>'
-                f'<p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:animRot by="21600000">'
-                f'<p:cBhvr><p:cTn id="0" dur="{dur}" fill="hold"/>{tgt}<p:attrNameLst>'
-                f'<p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>'
-                f'</p:childTnLst></p:cTn></p:par>')
     if kind == 'spin1':
         return (f'<p:par><p:cTn id="0" presetID="8" presetClass="emph" presetSubtype="0" '
                 f'accel="30000" decel="30000" fill="hold" nodeType="{ntype}"><p:stCondLst>'
@@ -153,17 +144,6 @@ def auto_node(kind, sid, delay, dur, ntype='withEffect'):
                 f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName>'
                 f'</p:attrNameLst></p:cBhvr><p:rCtr x="0" y="0"/></p:animMotion>'
                 f'</p:childTnLst></p:cTn></p:par>')
-    if kind == 'bob':
-        return (f'<p:par><p:cTn id="0" presetID="0" presetClass="path" presetSubtype="0" '
-                f'repeatCount="indefinite" fill="hold" nodeType="{ntype}"><p:stCondLst>'
-                f'<p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>'
-                f'<p:animMotion origin="layout" path="M 0 0 L 0 0.025 E" pathEditMode="relative" '
-                f'ptsTypes="AA"><p:cBhvr><p:cTn id="0" dur="{dur}" autoRev="1" fill="hold"/>{tgt}'
-                f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName>'
-                f'</p:attrNameLst></p:cBhvr><p:rCtr x="0" y="0"/></p:animMotion>'
-                f'</p:childTnLst></p:cTn></p:par>')
-    # wipe(방향)의 방향은 닦기가 시작되는 가장자리다 - 위에서 아래로는 wipe(up), 왼쪽에서 오른쪽으로는
-    # wipe(left). 진행 방향으로 넣었더니 계단이 거꾸로(아래→위, 오른쪽→왼쪽) 그려졌다(2026-09-27).
     if kind == 'fadeout':
         return (f'<p:par><p:cTn id="0" presetID="10" presetClass="exit" presetSubtype="0" '
                 f'fill="hold" grpId="1" nodeType="{ntype}"><p:stCondLst><p:cond delay="{delay}"/>'
