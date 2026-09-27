@@ -58,7 +58,8 @@ AUTO = [
                ('fade', ['ap-f0', 'ap-f1', 'ap-f2', 'ap-f3', 'ap-meet', 'ap-meet-t'], 450, 300),
                ('fade', ['ap-kick'], 900, 300)]),
     # 14 말로 찾는다 - 한 번 누르면 칩이 하나씩 뜬다(2026-09-27)
-    ('click', [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], i * 450, 350) for i in range(3)]),
+    ('click', [('fade', ['ch-arrow'], 0, 250)]
+              + [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], 200 + i * 450, 350) for i in range(3)]),
 ]
 
 # presetID 22 = Wipe. subtype 4 = 아래로, 8 = 왼쪽에서.
@@ -154,6 +155,15 @@ def auto_node(kind, sid, delay, dur, ntype='withEffect'):
                 f'</p:childTnLst></p:cTn></p:par>')
     # wipe(방향)의 방향은 닦기가 시작되는 가장자리다 - 위에서 아래로는 wipe(up), 왼쪽에서 오른쪽으로는
     # wipe(left). 진행 방향으로 넣었더니 계단이 거꾸로(아래→위, 오른쪽→왼쪽) 그려졌다(2026-09-27).
+    if kind == 'fadeout':
+        return (f'<p:par><p:cTn id="0" presetID="10" presetClass="exit" presetSubtype="0" '
+                f'fill="hold" grpId="1" nodeType="{ntype}"><p:stCondLst><p:cond delay="{delay}"/>'
+                f'</p:stCondLst><p:childTnLst><p:animEffect transition="out" filter="fade">'
+                f'<p:cBhvr><p:cTn id="0" dur="{dur}"/>{tgt}</p:cBhvr></p:animEffect>'
+                f'<p:set><p:cBhvr><p:cTn id="0" dur="1" fill="hold"><p:stCondLst>'
+                f'<p:cond delay="{dur - 1}"/></p:stCondLst></p:cTn>{tgt}<p:attrNameLst>'
+                f'<p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to>'
+                f'<p:strVal val="hidden"/></p:to></p:set></p:childTnLst></p:cTn></p:par>')
     pid, sub, flt = {'down': ('22', '1', 'wipe(up)'), 'right': ('22', '8', 'wipe(left)'),
                      'fade': ('10', '0', 'fade')}[kind]
     return (f'<p:par><p:cTn id="0" presetID="{pid}" presetClass="entr" presetSubtype="{sub}" '
@@ -181,8 +191,8 @@ def build_auto(xml, groups):
                 sid = names[nm]
                 ntype = 'clickEffect' if start == 'click' and not nodes else 'withEffect'
                 nodes.append(auto_node(kind, sid, delay, dur, ntype))
-                if kind in ('down', 'right', 'fade') and sid in sp_ids:
-                    b = f'<p:bldP spid="{sid}" grpId="0" animBg="1"/>'
+                if kind in ('down', 'right', 'fade', 'fadeout') and sid in sp_ids:
+                    b = f'<p:bldP spid="{sid}" grpId="{1 if kind == "fadeout" else 0}" animBg="1"/>'
                     if b not in bld:
                         bld.append(b)
         cond = '<p:cond delay="indefinite"/>'

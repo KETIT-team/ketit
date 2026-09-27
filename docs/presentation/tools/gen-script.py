@@ -7,7 +7,7 @@ for s in secs:
     head=s.split('\n')[0].lstrip('# ').strip()
     if not re.match(r'^\d', head) or '·' not in head or re.match(r'^\d+~\d+', head): continue
     if head.startswith('15 · 시연'):
-        L += ['## 15 · 시연 (7분)','','직접 보시겠습니다.','']
+        L += ['## 15 · 시연 (약 6분)','','직접 보시겠습니다.','']
         continue
     if head.startswith('22 · 팀'): continue
     say=[m.group(1).strip() for m in re.finditer(r'\*\*말할 것\*\*(.*?)(?=\n\n(?:\*\*|>|#|근거|```)|\Z)', s, re.S)]

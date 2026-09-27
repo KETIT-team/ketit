@@ -231,7 +231,10 @@ if (GIF) {
   const v = path.join(DIR,'video','intro.mp4');
   // 지금 영상은 세로(1080×1920)다 - 높이를 장에 맞추고 가운데 둔다. 가로 영상으로 바꾸면 VW/VH만 고친다.
   const VW=1080, VH=1920, vh=1080, vw=vh*VW/VH;
-  if(fs.existsSync(v)) s.addMedia({ type:'video', path:v, x:P((1920-vw)/2), y:0, w:P(vw), h:P(vh) });
+  // 표지는 영상 첫 프레임(video/intro-cover.jpg, qlmanage로 뽑음) - 없으면 pptxgenjs 기본 회색 재생 버튼이 뜬다.
+  const cv = path.join(DIR,'video','intro-cover.jpg');
+  const cover = fs.existsSync(cv) ? 'data:image/jpeg;base64,'+fs.readFileSync(cv).toString('base64') : undefined;
+  if(fs.existsSync(v)) s.addMedia({ type:'video', path:v, x:P((1920-vw)/2), y:0, w:P(vw), h:P(vh), cover });
   else T(s,'영상',{x:0,y:480,w:1920,h:120,size:96,color:'4A504B',align:'center'});
 }
 
@@ -335,15 +338,15 @@ if (GIF) {
   // 카드 안은 축이 하나여야 한다 - 아이콘·작은 글자·큰 글자를 전부 가운데로.
   R(s,{x:560,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
   ICON(s,'refresh',742,512,56,'tb-refresh');   // anim.py: 한 바퀴씩 끊어서 세 번 - 다시 누르는 동작
-  T(s,'하루 종일',{x:560,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
+  T(s,'하루 종일',{x:560,y:584,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
   T(s,'새로고침',{x:560,y:630,w:420,h:80,size:56,align:'center'});
   R(s,{x:990,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:INK,lw:4});
   ICON(s,'arrowdn',1172,512,56,'tb-arrow');    // anim.py: 값이 하나 내려갈 때마다 한 번 툭 내려간다
-  // 판매자가 한 번씩 깎는 값. 다 뜬 모습이 한 줄이라 PDF로 뽑아도 겹치지 않는다.
-  // 마지막 110,000은 다음 장 MATCH 그림의 가격과 같다.
-  [['120,000',0],['115,000',1],['110,000',2]].forEach(([t,i])=>{
-    T(s,t,{x:1000+i*133,y:586,w:133,h:36,size:24,bold:i===2,color:i===2?INK:MUTE,align:'center',name:'tb-p'+i});
-    if(i) T(s,'→',{x:1000+i*133-12,y:586,w:24,h:36,size:20,bold:false,color:FAINT,align:'center',name:'tb-a'+i});
+  // 판매자가 한 번씩 깎는 값 - 새로고침 카드의 「하루 종일」과 같은 자리 · 같은 크기다.
+  // 다 뜬 모습이 한 줄이라 PDF로 뽑아도 겹치지 않는다. 마지막 110,000은 15장 계단과 무관한 예시다.
+  [['120,000',1002],['115,000',1138],['110,000',1274]].forEach(([t,x],i)=>{
+    T(s,t,{x:x,y:584,w:112,h:40,size:28,bold:i===2,color:i===2?INK:MUTE,align:'center',name:'tb-p'+i});
+    if(i) T(s,'→',{x:x-24,y:584,w:24,h:40,size:24,bold:false,color:MUTE,align:'center',name:'tb-a'+i});
   });
   T(s,'가격 인하',{x:990,y:630,w:420,h:80,size:56,align:'center'});
   // 라벨은 검정 굵게·크게 — 중간발표 피드백(부록 B)이 그렇게 하라고 했는데 반영이 안 돼 있었다.
@@ -354,12 +357,19 @@ if (GIF) {
 // ===================== 11 공연 티켓이 알아서 거래된다 =====================
 {
   const s = page('02 · 핵심 기능','공연 티켓이 알아서 거래된다',11);
-  // 팀원 MATCH 그림을 통째로 쓴다(match.png) - 구매자 최대가와 내려가는 판매자 가격이 만나는 그림이다.
-  // 그림에는 기능 이름이 없어 양옆에 자동구매 · 더치옥션만 둔다. 그림의 가격(110,000)은 시연과 달라
-  // 대본에서 「예를 들어」로 넘기고, 시연 숫자(146,000)는 15장이 보인다(2026-09-27).
-  s.addImage({ path: path.join(DIR,'match.png'), x:P(525), y:P(300), w:P(870), h:P(870*1042/1564) });
-  T(s,'자동구매',{x:120,y:560,w:400,h:84,size:60,color:DEEP,align:'center'});
-  T(s,'더치옥션',{x:1400,y:560,w:400,h:84,size:60,color:DEEP,align:'center'});
+  // 10장과 같은 배치로 두 사람과 카드 두 장. 10장에서 휴대폰에 매달려 있던 두 사람이 웃는다 -
+  // 팀원 MATCH 그림에서 인물만 오렸다(char*_happy.png). MATCH 그림 전체는 쓰지 않는다: 가격(110,000)이
+  // 시연과 다르고, 두 기능이 만나는 것은 15장이 시연 숫자로 보인다(2026-09-27, 한 곳에서만 보인다).
+  s.addText([{text:'KET',options:{color:INK}},{text:'IT',options:{color:GREEN}},{text:'에서',options:{color:INK}}],
+    {x:P(0),y:P(306),w:P(1920),h:P(70),fontFace:F,fontSize:S(56),bold:true,align:'center',margin:0,isTextBox:true});
+  s.addImage({ path: path.join(DIR,'char1_happy.png'), x:P(206), y:P(426), w:P(309), h:P(400) });
+  s.addImage({ path: path.join(DIR,'char2_happy.png'), x:P(1420), y:P(466), w:P(388), h:P(400*603/679) });
+  [[560,'자동구매'],[990,'더치옥션']].forEach(([x,now])=>{
+    R(s,{x:x,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:GREEN,lw:6});
+    T(s,now,{x:x,y:571,w:420,h:80,size:64,color:DEEP,align:'center'});
+  });
+  T(s,'구매자',{x:190,y:846,w:350,h:64,size:52,color:INK,align:'center'});
+  T(s,'판매자',{x:1386,y:846,w:350,h:64,size:52,color:INK,align:'center'});
 }
 
 // ===================== 12 자동구매 파이프라인 =====================
@@ -417,7 +427,8 @@ if (GIF) {
   s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(ys[0]-12),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
   s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(ys[4]-12),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5},objectName:'dz-dot'});
   T(s,'시작가 176,000원',{x:180,y:ys[0]-68,w:500,h:50,size:36});
-  T(s,'최저가 141,000원',{x:1260,y:ys[4]+32,w:500,h:50,size:36,color:DEEP,align:'right',name:'dz-floor'});
+  // 최저가는 회색 - 클릭 뒤 흐려지는 구간 위에서 초록 굵은 글자가 가장 세 보였다. 주인공은 계단과 자동결제다.
+  T(s,'최저가 141,000원',{x:1260,y:ys[4]+32,w:500,h:50,size:32,color:MUTE,align:'right',name:'dz-floor'});
   // 시간축 - 눈금은 하락 시점(xs[1..4])에 맞춘다
   BAR(s,{x:160,y:760,w:1600,h:3,c:LINE});
   ['판매 시작','3시간','6시간','9시간','12시간 · 최저가'].forEach((t,i)=>{
@@ -441,7 +452,7 @@ if (GIF) {
   const s = page('02 · 검색 챗봇','말로 찾는다',14);
   R(s,{x:160,y:420,w:1600,h:130,r:22,fill:'FFFFFF',line:DEEP,lw:5});
   T(s,'“처절하면서 슬픈 뮤지컬, 10만 원 이하로”',{x:200,y:452,w:1520,h:70,size:44});
-  T(s,'↓',{x:160,y:580,w:1600,h:80,size:56,color:GREEN,align:'center'});
+  T(s,'↓',{x:160,y:580,w:1600,h:80,size:56,color:GREEN,align:'center',name:'ch-arrow'});   // 칩과 함께 뜬다
   // 칩은 예문과 하나씩 대응하고, 글자는 앱 칩 표기 그대로다(features/search/chat.ts chipsOf).
   // 분위기·줄거리는 주제 칩으로 받는다(SRCH-BOT-022·023). 어떻게 찾는지는 18장이 말한다.
   // 칩 이름(ch-i-*)은 anim.py가 쓴다 - 하나씩 뜬다.
@@ -489,8 +500,9 @@ if (GIF) {
   R(s,{x:1400,y:590,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6});
   T(s,'2',{x:1400,y:635,w:240,h:70,size:48,color:DEEP,align:'center'});
   T(s,'맨 뒤',{x:1400,y:760,w:240,h:46,size:32,color:DEEP,align:'center'});
-  ICON(s,'hourglass',170,762,40);
-  T(s,'24시간 → 사라짐',{x:222,y:762,w:420,h:46,size:32,color:WARN});
+  // 24시간은 1번만이 아니라 줄에 선 모두에게 걸린다 - 1번 칸 아래에 붙여 두면 「1번만 사라진다」로 읽혔다.
+  ICON(s,'hourglass',160+(1110-420)/2,762,40);
+  T(s,'누구든 24시간 → 사라짐',{x:160+(1110-420)/2+52,y:762,w:520,h:46,size:32,color:WARN});
 }
 
 // ===================== 17 자동구매 에스크로 =====================
@@ -500,7 +512,7 @@ if (GIF) {
   // 논리적 에스크로라 「보관」이라 쓰면 결제대금예치 질문을 부른다. 정본 16절 참고.
   // 일반거래도 같은 에스크로다. 자동구매에서 더 중요한 이유 - 구매자가 판매자도 매물도 보지 않고 결제된다.
   // 정산은 공연 시작 +24시간 전에는 나가지 않고(ESCROW-STATE-009), 그 전의 분쟁은 정산을 멈춘다(ESCROW-STATE-006).
-  T(s,'자동구매는 판매자도 매물도 보지 않은 채 결제된다',{x:160,y:360,w:1600,h:46,size:30,color:MUTE});
+  // 「판매자도 매물도 보지 않은 채 결제된다」는 이유라 대본으로 말한다(2026-09-27 장표 최소화).
   const st=[['zap','자동결제','조건이 맞는 순간',false],
             ['shield','에스크로','판매자에게 아직 안 간다',true],
             ['receipt','구매확정','누르거나 자동으로',false],
@@ -520,40 +532,38 @@ if (GIF) {
     {x:280,y:744,w:1440,h:46,size:32});
 }
 
-// ===================== 18 이야기로 물어도 찾는다 =====================
+// ===================== 18 분위기로 물어도 찾는다 =====================
 {
-  // 문제·원인·해결을 한 장에. 2026-09-27에 두 장(못 찾는다 / 좁히고 고른다)을 합쳤다 - 비대했다.
-  // 흐름은 SRCH-BOT-022 그대로다: 확실한 조건(연극)으로 먼저 거르고, 남은 공연 안에서만 줄거리로 고른다.
-  // 수치(줄거리 칸 채움률 · 적중률)는 올리지 않는다 - 대본 Q&A.
-  const s = page('04 · 문제 해결 · 검색 챗봇','이야기로 물어도 찾는다',18);
-  // 문장 두 조각
-  R(s,{x:160,y:380,w:1160,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
-  T(s,'“진실을 밝히려다 마을 전체의 적이 되는',{x:160,y:406,w:1160,h:50,size:36,align:'center'});
-  R(s,{x:1350,y:380,w:410,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
-  T(s,'연극”',{x:1350,y:406,w:410,h:50,size:36,color:DEEP,align:'center'});
-  T(s,'↓',{x:160,y:486,w:1160,h:56,size:40,color:GREEN,align:'center'});
-  T(s,'↓',{x:1350,y:486,w:410,h:56,size:40,color:GREEN,align:'center'});
-  // ② 조건으로 거른다 (오른쪽)
-  R(s,{x:1350,y:552,w:410,h:140,r:22,fill:'FFFFFF',line:LINE,lw:3});
-  ICON(s,'filter',1380,596,52);
-  T(s,'조건으로 거른다',{x:1446,y:584,w:300,h:44,size:32});
-  T(s,'연극 · 매물 있음',{x:1446,y:634,w:300,h:34,size:24,bold:false,color:MUTE});
-  // 남은 공연만 ←
-  T(s,'←',{x:1175,y:590,w:100,h:56,size:44,color:GREEN,align:'center'});
-  T(s,'남은 공연만',{x:1130,y:656,w:190,h:30,size:22,color:MUTE,align:'center'});
-  // ③ 줄거리에서 고른다 (왼쪽, 강조)
-  R(s,{x:380,y:552,w:720,h:140,r:22,fill:'FFFFFF',line:GREEN,lw:6});
-  ICON(s,'target',420,596,52);
-  T(s,'줄거리에서 고른다',{x:490,y:584,w:580,h:44,size:34,color:DEEP});
-  T(s,'RAG · 근거 문장과 함께',{x:490,y:634,w:580,h:34,size:24,bold:false,color:MUTE});
-  // 결과
-  T(s,'↓',{x:380,y:698,w:720,h:56,size:40,color:GREEN,align:'center'});
-  R(s,{x:540,y:762,w:400,h:84,r:42,fill:'FFFFFF',line:GREEN,lw:4});
-  T(s,'연극 안티피플',{x:540,y:782,w:400,h:44,size:32,color:DEEP,align:'center'});
-  // 줄거리의 출처 - 원인과 한 일을 한 줄로
-  ICON(s,'image',1040,780,44);
-  T(s,[{text:'줄거리는 API에 거의 없어\n',options:{color:MUTE}},{text:'소개 이미지를 읽어 모았다',options:{color:DEEP}}],
-    {x:1100,y:766,w:660,h:80,size:26,lh:1.3});
+  // 16장과 같은 문장을 따라 내려간다 - 조건으로 먼저 거르고(SRCH-BOT-022), 남은 공연 안에서만 줄거리로 고른다.
+  // 예전 판은 문장을 「이야기 | 연극」으로 쪼개 오른쪽 → 왼쪽으로 읽혀 눈이 되돌아갔다(2026-09-27). 위 → 아래 한 줄이다.
+  // 결과 「이끼숲」은 개발 서버 DB 근거다: 판매 중 88,000원 · 줄거리(멸망한 미래 · 친구의 죽음 · 슬픔을 지우는 알약),
+  // 평가 세트 T09 정답. 챗봇 응답으로는 확인하지 않았다. 수치(채움률 · 적중률)는 올리지 않는다.
+  const s = page('04 · 문제 해결 · 검색 챗봇','분위기로 물어도 찾는다',18);
+  R(s,{x:160,y:296,w:1600,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
+  T(s,'“처절하면서 슬픈 뮤지컬, 10만 원 이하로”',{x:200,y:322,w:1520,h:50,size:38});
+  const chip=(x,y,t,c)=>{ const w=70+t.replace(/[ ,·]/g,'').length*28+(t.match(/[ ,·]/g)||[]).length*10;
+    R(s,{x:x,y:y,w:w,h:62,r:31,fill:'FFFFFF',line:c,lw:3});
+    T(s,t,{x:x,y:y+13,w:w,h:38,size:27,color:DEEP,align:'center'}); return x+w+16; };
+  const arrow=y=>T(s,'↓',{x:160,y:y,w:520,h:46,size:36,color:GREEN,align:'center'});
+  arrow(402);
+  // ① 조건으로 거른다
+  R(s,{x:160,y:452,w:1600,h:116,r:22,fill:'FFFFFF',line:LINE,lw:3});
+  ICON(s,'filter',200,484,52);
+  T(s,'조건으로 거른다',{x:270,y:482,w:420,h:52,size:36});
+  let cx=760; ['장르 뮤지컬','장당 100,000원 이하','매물 있음'].forEach(t=>{ cx=chip(cx,479,t,GREEN); });
+  arrow(574);
+  // ② 줄거리로 고른다
+  R(s,{x:160,y:624,w:1600,h:116,r:22,fill:'FFFFFF',line:GREEN,lw:6});
+  ICON(s,'target',200,656,52);
+  T(s,'줄거리로 고른다',{x:270,y:654,w:420,h:52,size:36,color:DEEP});
+  cx=chip(760,651,'주제 · 처절하면서 슬픈',GREEN);
+  T(s,'RAG · 근거 문장과 함께',{x:cx+8,y:665,w:520,h:36,size:26,bold:false,color:MUTE});
+  arrow(746);
+  // 결과 + 줄거리를 어디서 모았나
+  R(s,{x:220,y:798,w:400,h:78,r:39,fill:'FFFFFF',line:GREEN,lw:4});
+  T(s,'뮤지컬 이끼숲',{x:220,y:815,w:400,h:44,size:32,color:DEEP,align:'center'});
+  ICON(s,'image',760,812,44);
+  T(s,'줄거리는 API에 거의 없어, 소개 이미지를 읽어 모았다',{x:818,y:816,w:940,h:40,size:28,bold:false,color:MUTE});
 }
 
 // ===================== 19 팀 구성 =====================
@@ -601,8 +611,9 @@ if (GIF) {
   rows.forEach((r,i)=>{
     const y = 430 + i*72;
     T(s,r[0],{x:160,y:y,w:800,h:50,size:36,color: i<3?MUTE:INK});
-    if(r[1]) s.addShape(pres.ShapeType.ellipse,{x:P(C1+CW2/2-15),y:P(y+8),w:P(30),h:P(30),
-      fill:{type:'none'},line:{color:LINE,width:S(3)}});
+    // 있음은 점, 없음은 ✕. 티켓베이 쪽 점은 회색 - 빈 원은 「일부?」로 읽혀 뜻이 안 섰다.
+    if(r[1]) s.addShape(pres.ShapeType.ellipse,{x:P(C1+CW2/2-17),y:P(y+6),w:P(34),h:P(34),
+      fill:{color:'B8BEB9'},line:{color:'B8BEB9',width:0.5}});
     else T(s,'✕',{x:C1,y:y+2,w:CW2,h:46,size:34,color:'C3C9C5',align:'center'});
     s.addShape(pres.ShapeType.ellipse,{x:P(C2+CW2/2-17),y:P(y+6),w:P(34),h:P(34),
       fill:{color:GREEN},line:{color:GREEN,width:0.5}});
