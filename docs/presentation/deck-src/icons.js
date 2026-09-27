@@ -31,6 +31,7 @@ const WANT = {
   'scale':    ['LuScale',          INK],   // 백업 암표방지법
   'shield':   ['LuShieldCheck',    DEEP],  // 16 KETIT 보관
   'hourglass':['LuHourglass',      WARN],  // 15 24시간 만료
+  'person':   ['LuUserRound',      WARN],  // 16 한 공연에 하나만
   'scaleW':   ['LuScale',          WARN],  // 16 분쟁
   'image':    ['LuImage',          MUTE],  // 17 소개 이미지
   'won':      ['LuBanknote',       DEEP],  // 14 가격 칩
