@@ -355,17 +355,18 @@ if (GIF) {
 // ===================== 11 공연 티켓이 알아서 거래된다 =====================
 {
   const s = page('02 · 핵심 기능','공연 티켓이 알아서 거래된다',11);
-  // 카드 두 장은 10장과 같은 자리 - 넘기면 「새로고침 · 가격 인하」가 「자동구매 · 더치옥션」으로 바뀐 것만 보인다.
-  // 캐릭터는 두지 않는다 - 팀원 MATCH 그림에서 오린 웃는 두 사람은 그림체가 달라 품질이 떨어져 보였고,
-  // 10장 그림을 다시 쓰면 표정이 같아 「편해졌다」가 안 읽혔다(2026-09-28). 만나는 그림은 15장이 보인다.
+  // 10장과 같은 배치 - 같은 두 사람(같은 그림체의 웃는 전신 · char*_happy.png), 같은 자리의 카드 두 장.
+  // 넘기면 표정과 카드 글자만 바뀐다(2026-09-28). 만나는 그림은 15장이 보인다.
   s.addText([{text:'KET',options:{color:INK}},{text:'IT',options:{color:GREEN}},{text:'에서',options:{color:INK}}],
     {x:P(0),y:P(306),w:P(1920),h:P(70),fontFace:F,fontSize:S(56),bold:true,align:'center',margin:0,isTextBox:true});
-  // 캐릭터가 빠진 자리만큼 카드를 키웠다(420×266 → 540×330). 가운데 축은 10장 카드와 같다.
-  [[415,'자동구매','구매자'],[965,'더치옥션','판매자']].forEach(([x,now,who])=>{
-    R(s,{x:x,y:446,w:540,h:330,r:52,fill:'FFFFFF',line:GREEN,lw:7});
-    T(s,now,{x:x,y:564,w:540,h:96,size:80,color:DEEP,align:'center'});
-    T(s,who,{x:x,y:806,w:540,h:60,size:44,color:MUTE,align:'center'});
+  s.addImage({ path: path.join(DIR,'char1_happy.png'), x:P(288), y:P(386), w:P(Math.round(440*692/2160)), h:P(440) });
+  s.addImage({ path: path.join(DIR,'char2_happy.png'), x:P(1490), y:P(386), w:P(Math.round(440*669/2133)), h:P(440) });
+  [[560,'자동구매'],[990,'더치옥션']].forEach(([x,now])=>{
+    R(s,{x:x,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:GREEN,lw:6});
+    T(s,now,{x:x,y:571,w:420,h:80,size:64,color:DEEP,align:'center'});
   });
+  T(s,'구매자',{x:190,y:846,w:350,h:64,size:52,color:INK,align:'center'});
+  T(s,'판매자',{x:1386,y:846,w:350,h:64,size:52,color:INK,align:'center'});
 }
 
 // ===================== 12 자동구매 파이프라인 =====================
