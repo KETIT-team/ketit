@@ -385,20 +385,31 @@ if (GIF) {
   const s = page('02 · 더치옥션','가격은 시간이 내린다',12);
   // 하락 네 번. 14장 시연과 같은 그림이다 - 176 → 166 → 156 → 146 이고
   // 네 번째는 136이 아니라 최저가 141에서 잘린다(LIST-DUTCH-001). 마지막 단만 낮은 이유다.
-  const xs=[160,480,800,1120,1440,1760], ys=[400,490,580,670,710];
+  // 주기는 앱 선택지(10분·30분·1시간·3시간·하루) 중 3시간 - 12시간이면 바닥이라 공연 며칠 전에 맞는다.
+  // 시연은 1분으로 돌리고 대본에서 그렇게 말한다.
+  const xs=[160,480,800,1120,1440,1760], ys=[350,430,510,590,630];
   const w=8;
   for(let i=0;i<ys.length;i++){
     BAR(s,{x:xs[i],y:ys[i],w:xs[i+1]-xs[i],h:w,c:DEEP});
     if(i<ys.length-1){
       BAR(s,{x:xs[i+1]-w,y:ys[i],w:w,h:ys[i+1]-ys[i]+w,c:DEEP});
-      if(i < ys.length-2) ICON(s,'clock',xs[i+1]+14,ys[i]+14,44);
+      if(i < ys.length-2){
+        ICON(s,'clock',xs[i+1]+14,ys[i]+14,44);
+        T(s,'−10,000원',{x:xs[i+1]+70,y:ys[i]+20,w:220,h:36,size:26,color:MUTE});
+      }
     }
   }
-  s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(388),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
-  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(698),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
-  T(s,'시작가 176,000원',{x:180,y:332,w:500,h:50,size:36});
-  T(s,'최저가 141,000원',{x:1260,y:742,w:500,h:50,size:36,color:DEEP,align:'right'});
-  kick(s,[{t:'판매자는 '},{t:'시작가와 최저가만',g:1},{t:' 정한다'}]);
+  s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(338),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
+  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(618),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
+  T(s,'시작가 176,000원',{x:180,y:282,w:500,h:50,size:36});
+  T(s,'최저가 141,000원',{x:1260,y:662,w:500,h:50,size:36,color:DEEP,align:'right'});
+  // 시간축 - 눈금은 하락 시점(xs[1..4])에 맞춘다
+  BAR(s,{x:160,y:760,w:1600,h:3,c:LINE});
+  ['판매 시작','3시간','6시간','9시간','12시간 · 최저가'].forEach((t,i)=>{
+    BAR(s,{x:xs[i]-1,y:752,w:3,h:19,c:FAINT});
+    T(s,t,{x:i?xs[i]-150:xs[i],y:782,w:300,h:36,size:24,color:MUTE,align:i?'center':'left'});
+  });
+  kick(s,[{t:'판매자는 '},{t:'시작가 · 최저가 · 인하 폭 · 주기만',g:1},{t:' 정한다'}]);
 }
 
 // ===================== 13 챗봇 =====================
