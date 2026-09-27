@@ -32,6 +32,8 @@ const WANT = {
   'shield':   ['LuShieldCheck',    DEEP],  // 16 KETIT 보관
   'hourglass':['LuHourglass',      WARN],  // 15 24시간 만료
   'scaleW':   ['LuScale',          WARN],  // 16 분쟁
+  'image':    ['LuImage',          MUTE],  // 17 소개 이미지
+  'filter':   ['LuFilter',         DEEP],  // 18 ② 조건으로 거르기
 };
 
 const OUT = path.join(__dirname, 'icons');
