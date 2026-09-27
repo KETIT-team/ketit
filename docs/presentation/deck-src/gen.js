@@ -57,30 +57,9 @@ function LN(s, x1,y1,x2,y2,c,w,dash){
   o.flipH = (x2<x1); o.flipV = (y2<y1);
   s.addShape(pres.ShapeType.line, o);
 }
-function bez(p0,p1,p2,p3,t){
-  const u=1-t;
-  return [ u*u*u*p0[0]+3*u*u*t*p1[0]+3*u*t*t*p2[0]+t*t*t*p3[0],
-           u*u*u*p0[1]+3*u*u*t*p1[1]+3*u*t*t*p2[1]+t*t*t*p3[1] ];
-}
-function CURVE(s,p0,p1,p2,p3,c,w,steps){
-  steps = steps||28;
-  let prev = bez(p0,p1,p2,p3,0);
-  for(let i=1;i<=steps;i++){
-    const cur = bez(p0,p1,p2,p3,i/steps);
-    LN(s, prev[0],prev[1],cur[0],cur[1], c, w);
-    prev = cur;
-  }
-}
-function TRI(s, pts, c){ // pts: [[x,y],[x,y],[x,y]]
-  const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
-  const x0=Math.min(...xs), y0=Math.min(...ys), w=Math.max(...xs)-x0, h=Math.max(...ys)-y0;
-  s.addShape(pres.ShapeType.custGeom || pres.ShapeType.triangle, {
-    x:P(x0), y:P(y0), w:P(w), h:P(h), fill:{color:c}, line:{color:c,width:0.5},
-    points: pts.map(p=>({x:P(p[0]-x0), y:P(p[1]-y0)})).concat([{close:true}])
-  });
-}
-function POLY(s, pts, c, w, name){
-  const xs=pts.map(q=>q[0]), ys=pts.map(q=>q[1]);
+function POLY(s, pts, c, w, name, ln){
+  // 상자에 조절점도 넣는다 - 끝점만 보면 한 줄로 누운 곡선은 높이 0이 되어 PowerPoint가 선을 세운다
+  const xs=pts.flatMap(q=>q[2]?[q[0],q[2][0],q[2][2]]:[q[0]]), ys=pts.flatMap(q=>q[2]?[q[1],q[2][1],q[2][3]]:[q[1]]);
   const x0=Math.min(...xs), y0=Math.min(...ys);
   const bw=Math.max(...xs)-x0, bh=Math.max(...ys)-y0;
   const pp = pts.map(q=>{
@@ -90,7 +69,7 @@ function POLY(s, pts, c, w, name){
     return o;
   });
   const op = { x:P(x0), y:P(y0), w:P(bw), h:P(bh),
-    fill:{type:'none'}, line:{ color:c, width:S(w) }, points:pp };
+    fill:{type:'none'}, line:Object.assign({ color:c, width:S(w) }, ln||{}), points:pp };
   if(name) op.objectName = name;
   s.addShape(pres.ShapeType.custGeom, op);
 }
@@ -342,10 +321,8 @@ if (GIF) {
   T(s,'176,000 → 내려간다',{x:1140,y:498,w:620,h:50,size:38,color:MUTE,align:'center'});
   R(s,{x:820,y:700,w:280,h:110,r:55,fill:'FFFFFF',line:DEEP,lw:6});
   T(s,'체결',{x:820,y:726,w:280,h:62,size:48,color:DEEP,align:'center'});
-  CURVE(s,[470,592],[470,700],[660,726],[786,752],DEEP,6);
-  TRI(s,[[812,755],[780,736],[784,774]],DEEP);
-  CURVE(s,[1450,592],[1450,700],[1260,726],[1134,752],DEEP,6);
-  TRI(s,[[1108,755],[1140,736],[1136,774]],DEEP);
+  POLY(s,[[470,592],[806,755,[470,700,660,745]]],DEEP,6,null,{endArrowType:'triangle'});
+  POLY(s,[[1450,592],[1114,755,[1450,700,1260,745]]],DEEP,6,null,{endArrowType:'triangle'});
   kick(s,[{t:'걸어둔 상한과 내려온 값이 '},{t:'만나는 순간',g:1}]);
 }
 
@@ -471,8 +448,9 @@ if (GIF) {
 {
   const s = page('04 · 겪은 것 · 자동구매','먼저 건 사람이 계속 1등이다',15);
   T(s,'먼저 건 순서',{x:160,y:350,w:400,h:44,size:30,color:MUTE});
-  CURVE(s,[300,470],[560,400],[1280,400],[1540,470],GREEN,5);
-  TRI(s,[[1548,486],[1532,456],[1564,456]],GREEN);
+  // 빠지는 건 2번이다 - 2번 칸 위에서 떠나 맨 뒤 칸 위에 꽂힌다.
+  // 선분을 이어 붙이면 PowerPoint에서 이음매가 깨져 보여서 베지어 한 줄 + 선 끝 화살표로 그린다.
+  POLY(s,[[590,510],[1520,510,[760,380,1350,380]]],GREEN,5,null,{endArrowType:'triangle'});
   T(s,'고치거나 연장하면',{x:660,y:326,w:600,h:50,size:36,color:DEEP,align:'center'});
   const boxes=[['1',false],['2','dash'],['3',false],['4',false]];
   boxes.forEach((b,i)=>{
@@ -480,7 +458,7 @@ if (GIF) {
     R(s,{x:x,y:520,w:240,h:150,r:18,fill:'FFFFFF',line: b[1]?'A8B0A8':DEEP,lw:5});
     T(s,b[0],{x:x,y:565,w:240,h:70,size:48,color: b[1]?'767E77':INK,align:'center'});
   });
-  T(s,'···',{x:1230,y:560,w:120,h:70,size:48,color:'767E77',align:'center'});
+  T(s,'···',{x:1275,y:560,w:120,h:70,size:48,color:'767E77',align:'center'});
   R(s,{x:1400,y:520,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6});
   T(s,'2',{x:1400,y:565,w:240,h:70,size:48,color:DEEP,align:'center'});
   T(s,'맨 뒤',{x:1400,y:690,w:240,h:46,size:32,color:DEEP,align:'center'});

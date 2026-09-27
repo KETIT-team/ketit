@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""시연 동선 페이지를 만든다.  python3 build.py  ->  index.html
+"""시연 동선 페이지를 만든다.
+
+  python3 build.py            -> index.html      (shots/ 를 옆에 두고 쓴다)
+  python3 build.py --inline   -> 시연동선.html   (그림까지 한 파일. 아무한테나 보낼 수 있다)
 
 BEATS 한 줄이 화면 한 장이다. 순서를 바꾸려면 줄을 옮기면 된다.
   (파일, 제목, 왜 여기로 왔나, [기능칩...], 핵심, 경고)
@@ -8,7 +11,7 @@ BEATS 한 줄이 화면 한 장이다. 순서를 바꾸려면 줄을 옮기면 �
     경고  이어지지 않는 자리. 녹화 때 다시 찍어야 하는 이유
 TURN 은 사람이 바뀌거나 시간이 건너뛰는 자리에 끼우는 한 줄이다.
 """
-import html, re
+import base64, html, re, sys
 from pathlib import Path
 
 D = Path(__file__).resolve().parent
@@ -204,7 +207,13 @@ def esc(t):
     return html.escape(t, quote=True)
 
 
-def build():
+def data_uri(name):
+    b = (D / 'shots' / name).read_bytes()
+    kind = 'jpeg' if name.lower().endswith(('.jpg', '.jpeg')) else 'png'
+    return f'data:image/{kind};base64,' + base64.b64encode(b).decode()
+
+
+def build(inline=False):
     beats, n = [], 0
     for b in BEATS:
         if b[0] == TURN:
@@ -274,7 +283,8 @@ def build():
             cls.append('miss')
         A(f'<figure class="{" ".join(cls)}" id="b{num}">')
         if f:
-            A(f'<div class="shot"><img src="shots/{f}" alt="{esc(title)}" loading="lazy"></div>')
+            src = data_uri(f) if inline else f'shots/{f}'
+            A(f'<div class="shot"><img src="{src}" alt="{esc(title)}" loading="lazy"></div>')
         else:
             A('<div class="shot"><b>아직 안 찍음</b></div>')
         A('<figcaption>')
@@ -302,8 +312,11 @@ def build():
     어긋나면 그쪽이 이긴다.</p>
 </footer>''')
     A('</div>')
-    (D / 'index.html').write_text('\n'.join(out), encoding='utf-8')
-    print(f'화면 {shot_n}장 · 빈 자리 {miss_n} · 다시 찍을 것 {warn_n} · 기능 {len(feat)}개')
+    name = '시연동선.html' if inline else 'index.html'
+    (D / name).write_text('\n'.join(out), encoding='utf-8')
+    mb = (D / name).stat().st_size / 1e6
+    print(f'{name} · 화면 {shot_n}장 · 빈 자리 {miss_n} · 다시 찍을 것 {warn_n} '
+          f'· 기능 {len(feat)}개 · {mb:.1f}MB')
 
 
 CSS = '''<style>
@@ -417,4 +430,4 @@ CSS = '''<style>
 </style>'''
 
 if __name__ == '__main__':
-    build()
+    build(inline='--inline' in sys.argv)
