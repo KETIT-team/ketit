@@ -229,7 +229,9 @@ if (GIF) {
 {
   const s = dark(0);
   const v = path.join(DIR,'video','intro.mp4');
-  if(fs.existsSync(v)) s.addMedia({ type:'video', path:v, x:0, y:0, w:P(1920), h:P(1080) });
+  // 지금 영상은 세로(1080×1920)다 - 높이를 장에 맞추고 가운데 둔다. 가로 영상으로 바꾸면 VW/VH만 고친다.
+  const VW=1080, VH=1920, vh=1080, vw=vh*VW/VH;
+  if(fs.existsSync(v)) s.addMedia({ type:'video', path:v, x:P((1920-vw)/2), y:0, w:P(vw), h:P(vh) });
   else T(s,'영상',{x:0,y:480,w:1920,h:120,size:96,color:'4A504B',align:'center'});
 }
 
