@@ -349,15 +349,15 @@ if (GIF) {
   const s = page('02 · 핵심 기능','공연 티켓이 알아서 거래된다',11);
   // 10장과 같은 배치다 - 같은 두 사람, 같은 자리의 카드 두 장. 넘기면 「티켓베이에서 하던 일」이
   // 「KETIT이 대신하는 기능」으로 바뀐 것만 보인다(2026-09-27). 만나는 그림은 13장이 보인다.
+  // 두 사람은 웃는 얼굴로 바꿨다 - 팀원 그림(MATCH)에서 인물만 오렸다(char*_happy.png).
+  // 그림의 가격(110,000)은 시연과 달라 쓰지 않는다. 카드는 글자만 둔다.
   s.addText([{text:'KET',options:{color:INK}},{text:'IT',options:{color:GREEN}},{text:'에서',options:{color:INK}}],
     {x:P(0),y:P(306),w:P(1920),h:P(70),fontFace:F,fontSize:S(56),bold:true,align:'center',margin:0,isTextBox:true});
-  s.addImage({ path: path.join(DIR,'char1.png'), x:P(288), y:P(386), w:P(143), h:P(440) });
-  s.addImage({ path: path.join(DIR,'char2.png'), x:P(1490), y:P(386), w:P(139), h:P(440) });
-  [[560,'target','새로고침 대신','자동구매'],[990,'clock','가격 인하 대신','더치옥션']].forEach(([x,ic,was,now])=>{
+  s.addImage({ path: path.join(DIR,'char1_happy.png'), x:P(206), y:P(426), w:P(309), h:P(400) });
+  s.addImage({ path: path.join(DIR,'char2_happy.png'), x:P(1420), y:P(466), w:P(388), h:P(400*603/679) });
+  [[560,'자동구매'],[990,'더치옥션']].forEach(([x,now])=>{
     R(s,{x:x,y:478,w:420,h:266,r:44,fill:'FFFFFF',line:GREEN,lw:6});
-    ICON(s,ic,x+182,512,56);
-    T(s,was,{x:x,y:582,w:420,h:40,size:28,bold:false,color:MUTE,align:'center'});
-    T(s,now,{x:x,y:630,w:420,h:80,size:56,color:DEEP,align:'center'});
+    T(s,now,{x:x,y:571,w:420,h:80,size:64,color:DEEP,align:'center'});
   });
   T(s,'구매자',{x:190,y:846,w:350,h:64,size:52,color:INK,align:'center'});
   T(s,'판매자',{x:1386,y:846,w:350,h:64,size:52,color:INK,align:'center'});
