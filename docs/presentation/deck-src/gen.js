@@ -344,20 +344,15 @@ if (GIF) {
 // ===================== 11 공연 티켓이 알아서 거래된다 =====================
 {
   const s = page('02 · 핵심 기능','공연 티켓이 알아서 거래된다',11);
-  // 두 기능이 만나는 걸 가격 선 두 개로 보인다 - 판매자 값은 내려가고, 구매자 상한은 걸려 있다.
-  // 만나는 점에서 체결된다. 예전 그림(상자 둘 → 체결)은 무엇이 만나는지가 안 읽혔다(2026-09-27).
-  const x0=260, y0=400, xm=1060, ym=680, x1=1660;
-  const y1=y0+(ym-y0)*(x1-x0)/(xm-x0);
-  LN(s,x0,ym,x1,ym,GREEN,5,true);                 // 구매자 상한
-  LN(s,xm,ym,x1,y1,LINE,6,true);                  // 체결 뒤 - 더는 안 내려간다
-  LN(s,x0,y0,xm,ym,DEEP,8);                       // 판매자 가격
-  s.addShape(pres.ShapeType.ellipse,{x:P(x0-16),y:P(y0-16),w:P(32),h:P(32),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
-  s.addShape(pres.ShapeType.ellipse,{x:P(xm-26),y:P(ym-26),w:P(52),h:P(52),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
-  T(s,'판매자 · 더치옥션',{x:x0+30,y:y0-70,w:700,h:52,size:40});
-  T(s,'구매자 · 자동구매',{x:x1-700,y:ym-70,w:700,h:52,size:40,align:'right'});
-  T(s,'146,000원까지',{x:x1-700,y:ym+18,w:700,h:40,size:28,bold:false,color:MUTE,align:'right'});
-  T(s,'체결',{x:xm-260,y:ym+20,w:230,h:62,size:48,color:DEEP,align:'right'});
-  kick(s,[{t:'둘 다 안 보고 있어도, '},{t:'만나면 팔린다',g:1}]);
+  // 앞 장(10)의 두 사람을 그대로 받아 「하던 일 → 대신하는 기능」 두 줄만 둔다.
+  // 두 기능이 만나는 그림은 13장 더치옥션 계단 위에 자동구매 선으로 올렸다(2026-09-27) -
+  // 여기서 추상적인 선 두 개로 보이면 두 기능을 설명하기 전이라 읽히지 않았다.
+  [['구매자','새로고침','자동구매',420],['판매자','가격 인하','더치옥션',640]].forEach(([who,old,now,y])=>{
+    T(s,who,{x:220,y:y+14,w:260,h:56,size:40,color:MUTE});
+    T(s,old,{x:500,y:y,w:520,h:84,size:64,color:FAINT,extra:{strike:'sngStrike'}});
+    T(s,'→',{x:1030,y:y,w:140,h:84,size:64,color:GREEN,align:'center'});
+    T(s,now,{x:1200,y:y,w:520,h:84,size:64,color:DEEP});
+  });
 }
 
 // ===================== 12 자동구매 파이프라인 =====================
@@ -393,33 +388,42 @@ if (GIF) {
 // ===================== 13 가격은 시간이 내린다 =====================
 {
   const s = page('02 · 더치옥션','가격은 시간이 내린다',13);
-  // 하락 네 번. 14장 시연과 같은 그림이다 - 176 → 166 → 156 → 146 이고
+  // 하락 네 번. 15장 시연과 같은 그림이다 - 176 → 166 → 156 → 146 이고
   // 네 번째는 136이 아니라 최저가 141에서 잘린다(LIST-DUTCH-001). 마지막 단만 낮은 이유다.
   // 주기는 앱 선택지(10분·30분·1시간·3시간·하루) 중 3시간 - 12시간이면 바닥이라 공연 며칠 전에 맞는다.
   // 시연은 1분으로 돌리고 대본에서 그렇게 말한다.
-  const xs=[160,480,800,1120,1440,1760], ys=[410,490,570,650,690];
+  // 자동구매 상한(146,000) 점선을 올려 두 기능이 만나는 곳을 보인다 - 세 번째 하락에서 자동결제.
+  // 그 뒤 칸(네 번째 하락 · 최저가)은 팔려서 가지 않은 값이라 흐리게 둔다.
+  const xs=[160,480,800,1120,1440,1760], ys=[370,450,530,610,650];
   const w=8;
+  LN(s,160,ys[3]+w/2,1760,ys[3]+w/2,GREEN,4,true);
+  T(s,'구매자 상한 146,000원',{x:160,y:ys[3]-46,w:600,h:40,size:28,color:GREEN});
   for(let i=0;i<ys.length;i++){
-    // 이름은 anim.py가 쓴다 - 첫 가로 칸만 처음부터 있고, 나머지는 세로(dz-d) → 가로(dz-r) 순으로 내려온다.
-    BAR(s,{x:xs[i],y:ys[i],w:xs[i+1]-xs[i],h:w,c:DEEP,name: i?'dz-r'+(i-1):undefined});
+    // 이름은 anim.py가 쓴다 - 첫 가로 칸만 처음부터 있고, 세로(dz-d) → 가로(dz-r) 순으로 내려온다.
+    const sold = i>=3;                       // 체결 뒤 칸
+    BAR(s,{x:xs[i],y:ys[i],w:xs[i+1]-xs[i],h:w,c: sold?LINE:DEEP,name: i&&!sold?'dz-r'+(i-1):undefined});
     if(i<ys.length-1){
-      BAR(s,{x:xs[i+1]-w,y:ys[i],w:w,h:ys[i+1]-ys[i]+w,c:DEEP,name:'dz-d'+i});
-      if(i < ys.length-2){
+      BAR(s,{x:xs[i+1]-w,y:ys[i],w:w,h:ys[i+1]-ys[i]+w,c: sold?LINE:DEEP,name: sold?undefined:'dz-d'+i});
+      if(i < 3){
         ICON(s,'clock',xs[i+1]+14,ys[i]+14,44,'dz-c'+i);
         T(s,'−10,000원',{x:xs[i+1]+70,y:ys[i]+20,w:220,h:36,size:26,color:MUTE,name:'dz-l'+i});
       }
     }
   }
-  s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(398),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
-  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(678),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5},objectName:'dz-dot'});
-  T(s,'시작가 176,000원',{x:180,y:342,w:500,h:50,size:36});
-  T(s,'최저가 141,000원',{x:1260,y:722,w:500,h:50,size:36,color:DEEP,align:'right',name:'dz-floor'});
+  s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(ys[0]-12),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
+  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(ys[4]-12),w:P(30),h:P(30),fill:{color:LINE},line:{color:LINE,width:0.5}});
+  T(s,'시작가 176,000원',{x:180,y:ys[0]-68,w:500,h:50,size:36});
+  T(s,'최저가 141,000원',{x:1260,y:ys[4]+32,w:500,h:40,size:28,bold:false,color:FAINT,align:'right'});
+  // 체결 - 세 번째 하락이 상한에 닿는 곳
+  s.addShape(pres.ShapeType.ellipse,{x:P(xs[3]-30),y:P(ys[3]+w/2-26),w:P(52),h:P(52),fill:{color:GREEN},line:{color:GREEN,width:0.5},objectName:'dz-meet'});
+  T(s,'자동결제',{x:xs[3]-60,y:ys[3]+40,w:260,h:52,size:40,color:DEEP,name:'dz-meet-t'});
   // 시간축 - 눈금은 하락 시점(xs[1..4])에 맞춘다
-  BAR(s,{x:160,y:820,w:1600,h:3,c:LINE});
+  BAR(s,{x:160,y:770,w:1600,h:3,c:LINE});
   ['판매 시작','3시간','6시간','9시간','12시간 · 최저가'].forEach((t,i)=>{
-    BAR(s,{x:xs[i]-1,y:812,w:3,h:19,c:FAINT});
-    T(s,t,{x:i?xs[i]-150:xs[i],y:842,w:300,h:36,size:24,color:MUTE,align:i?'center':'left'});
+    BAR(s,{x:xs[i]-1,y:762,w:3,h:19,c:FAINT});
+    T(s,t,{x:i?xs[i]-150:xs[i],y:792,w:300,h:36,size:24,color:MUTE,align:i?'center':'left'});
   });
+  kick(s,[{t:'둘 다 안 보고 있어도, '},{t:'만나면 팔린다',g:1}]);
 }
 
 // ===================== 14 챗봇 =====================

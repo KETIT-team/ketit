@@ -37,11 +37,11 @@ STEPS = {
 AUTO = [
     # 10 손을 뗄 수가 없다 - 눌러야 돌기 시작한다(2026-09-27)
     ('click', [('spin', ['tb-refresh'], 0, 1600), ('bob', ['tb-arrow'], 0, 700)]),
-    # 13 가격은 시간이 내린다 - 계단이 위에서부터 차례로 빠르게 내려온다(세로 → 가로, 칸마다 0.42초)
-    ('auto', [(k, [f'dz-{k[0]}{i}'] + ([f'dz-c{i}', f'dz-l{i}'] if k == 'down' and i < 3 else []),
+    # 13 가격은 시간이 내린다 - 계단이 세 번째 하락까지 차례로 내려오고, 상한에 닿는 곳에 자동결제가 뜬다
+    ('auto', [(k, [f'dz-{k[0]}{i}'] + ([f'dz-c{i}', f'dz-l{i}'] if k == 'down' else []),
       300 + i * 420 + (0 if k == 'down' else 180), 200)
-     for i in range(4) for k in ('down', 'right')]
-    + [('fade', ['dz-floor', 'dz-dot'], 300 + 4 * 420, 250)]),
+     for i in range(3) for k in ('down', 'right') if (i, k) != (2, 'right')]
+    + [('fade', ['dz-meet', 'dz-meet-t'], 300 + 3 * 420, 300)]),
     # 14 말로 찾는다 - 한 번 누르면 칩이 하나씩 뜬다(2026-09-27)
     ('click', [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], i * 450, 350) for i in range(3)]),
 ]
