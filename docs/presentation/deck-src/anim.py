@@ -121,7 +121,9 @@ def auto_node(kind, sid, delay, dur, ntype='withEffect'):
                 f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName>'
                 f'</p:attrNameLst></p:cBhvr><p:rCtr x="0" y="0"/></p:animMotion>'
                 f'</p:childTnLst></p:cTn></p:par>')
-    pid, sub, flt = {'down': ('22', '1', 'wipe(down)'), 'right': ('22', '8', 'wipe(right)'),
+    # wipe(방향)의 방향은 닦기가 시작되는 가장자리다 - 위에서 아래로는 wipe(up), 왼쪽에서 오른쪽으로는
+    # wipe(left). 진행 방향으로 넣었더니 계단이 거꾸로(아래→위, 오른쪽→왼쪽) 그려졌다(2026-09-27).
+    pid, sub, flt = {'down': ('22', '1', 'wipe(up)'), 'right': ('22', '8', 'wipe(left)'),
                      'fade': ('10', '0', 'fade')}[kind]
     return (f'<p:par><p:cTn id="0" presetID="{pid}" presetClass="entr" presetSubtype="{sub}" '
             f'fill="hold" grpId="0" nodeType="{ntype}"><p:stCondLst><p:cond delay="{delay}"/>'
