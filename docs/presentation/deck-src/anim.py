@@ -35,6 +35,11 @@ STEPS = {
 AUTO = [
     # 10 손을 뗄 수가 없다
     [('spin', ['tb-refresh'], 0, 1600), ('bob', ['tb-arrow'], 0, 700)],
+    # 13 가격은 시간이 내린다 - 계단이 위에서부터 차례로 빠르게 내려온다(세로 → 가로, 칸마다 0.42초)
+    [(k, [f'dz-{k[0]}{i}'] + ([f'dz-c{i}', f'dz-l{i}'] if k == 'down' and i < 3 else []),
+      300 + i * 420 + (0 if k == 'down' else 180), 200)
+     for i in range(4) for k in ('down', 'right')]
+    + [('fade', ['dz-floor', 'dz-dot'], 300 + 4 * 420, 250)],
 ]
 
 # presetID 22 = Wipe. subtype 4 = 아래로, 8 = 왼쪽에서.

@@ -401,19 +401,20 @@ if (GIF) {
   const xs=[160,480,800,1120,1440,1760], ys=[410,490,570,650,690];
   const w=8;
   for(let i=0;i<ys.length;i++){
-    BAR(s,{x:xs[i],y:ys[i],w:xs[i+1]-xs[i],h:w,c:DEEP});
+    // 이름은 anim.py가 쓴다 - 첫 가로 칸만 처음부터 있고, 나머지는 세로(dz-d) → 가로(dz-r) 순으로 내려온다.
+    BAR(s,{x:xs[i],y:ys[i],w:xs[i+1]-xs[i],h:w,c:DEEP,name: i?'dz-r'+(i-1):undefined});
     if(i<ys.length-1){
-      BAR(s,{x:xs[i+1]-w,y:ys[i],w:w,h:ys[i+1]-ys[i]+w,c:DEEP});
+      BAR(s,{x:xs[i+1]-w,y:ys[i],w:w,h:ys[i+1]-ys[i]+w,c:DEEP,name:'dz-d'+i});
       if(i < ys.length-2){
-        ICON(s,'clock',xs[i+1]+14,ys[i]+14,44);
-        T(s,'−10,000원',{x:xs[i+1]+70,y:ys[i]+20,w:220,h:36,size:26,color:MUTE});
+        ICON(s,'clock',xs[i+1]+14,ys[i]+14,44,'dz-c'+i);
+        T(s,'−10,000원',{x:xs[i+1]+70,y:ys[i]+20,w:220,h:36,size:26,color:MUTE,name:'dz-l'+i});
       }
     }
   }
   s.addShape(pres.ShapeType.ellipse,{x:P(148),y:P(398),w:P(30),h:P(30),fill:{color:DEEP},line:{color:DEEP,width:0.5}});
-  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(678),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5}});
+  s.addShape(pres.ShapeType.ellipse,{x:P(1746),y:P(678),w:P(30),h:P(30),fill:{color:GREEN},line:{color:GREEN,width:0.5},objectName:'dz-dot'});
   T(s,'시작가 176,000원',{x:180,y:342,w:500,h:50,size:36});
-  T(s,'최저가 141,000원',{x:1260,y:722,w:500,h:50,size:36,color:DEEP,align:'right'});
+  T(s,'최저가 141,000원',{x:1260,y:722,w:500,h:50,size:36,color:DEEP,align:'right',name:'dz-floor'});
   // 시간축 - 눈금은 하락 시점(xs[1..4])에 맞춘다
   BAR(s,{x:160,y:820,w:1600,h:3,c:LINE});
   ['판매 시작','3시간','6시간','9시간','12시간 · 최저가'].forEach((t,i)=>{
