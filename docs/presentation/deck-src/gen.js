@@ -278,7 +278,7 @@ if (GIF) {
   // 장표는 티켓 세 장만. 그 밖의 장르와 제외(스포츠 · 영화)는 대본으로 말한다(2026-09-27).
   // 티켓은 헤더와 같은 반권 모양이다 - 테두리 + 절취선 + 위아래 노치.
   ['콘서트','뮤지컬','연극'].forEach((t,i)=>{
-    const x=160+i*570, y=470, w=460, h=260, cut=x+w-120;
+    const x=160+i*570, y=486, w=460, h=260, cut=x+w-120;
     R(s,{x:x,y:y,w:w,h:h,r:26,fill:'FFFFFF',line:INK,lw:5});
     LN(s,cut,y+26,cut,y+h-26,INK,4,true);
     s.addShape(pres.ShapeType.ellipse,{x:P(cut-26),y:P(y-26),w:P(52),h:P(52),fill:{color:'FFFFFF'},line:{color:INK,width:S(5)}});
@@ -292,11 +292,11 @@ if (GIF) {
 // ===================== 09 버리거나, 팔거나 =====================
 {
   const s = page('01 · 기획 배경','버리거나, 팔거나',9);
-  const base = 780, AX = 330, RX = 1760, DX = 1240;
+  const base = 842, AX = 330, RX = 1760, DX = 1240;
   BAR(s,{x:AX,y:base,w:RX-AX,h:4,c:'C6CBC4'});
-  BAR(s,{x:AX,y:300,w:4,h:base-300,c:'C6CBC4'});
-  T(s,'가치',{x:AX+18,y:268,w:200,h:40,size:28,bold:false,color:MUTE,margin:0});
-  T(s,'시간',{x:1560,y:800,w:200,h:40,size:28,bold:false,color:MUTE,align:'right',margin:0});
+  BAR(s,{x:AX,y:362,w:4,h:base-362,c:'C6CBC4'});
+  T(s,'가치',{x:AX+18,y:330,w:200,h:40,size:28,bold:false,color:MUTE,margin:0});
+  T(s,'시간',{x:1560,y:862,w:200,h:40,size:28,bold:false,color:MUTE,align:'right',margin:0});
 
   // 공연일 표시는 주석이다 - 데이터 선보다 뒤에, 점선으로.
   // 기준선을 두지 않는다 - 초록 절벽이 이미 공연일을 표시하고, 기준선은
@@ -304,21 +304,21 @@ if (GIF) {
 
   // 중고품: 초반에 급하고 뒤로 갈수록 완만하다. 제어점을 직선 위에 얹으면
   // 자로 그은 것처럼 보인다 - 앞쪽 제어점을 아래로 당긴다.
-  POLY(s,[[AX,330],[RX,462,[640,416,1180,453]]],'A8B0A8',6);
-  ICON(s,'phone',150,306,44);
-  T(s,'중고품',{x:204,y:308,w:140,h:44,size:34,color:MUTE,margin:0});
+  POLY(s,[[AX,392],[RX,524,[640,478,1180,515]]],'A8B0A8',6);
+  ICON(s,'phone',150,368,44);
+  T(s,'중고품',{x:204,y:370,w:140,h:44,size:34,color:MUTE,margin:0});
 
   // 티켓: 한 줄로 이어진다 - 수평 → 절벽 → 0원에서 계속 0. 색을 중간에 바꾸지 않는다.
   // 절벽(공연일 → 0원)은 클릭하면 나타난다(anim.py cl-*) - 말하는 순간에 떨어뜨린다.
-  POLY(s,[[AX,530],[DX,530]],DEEP,9);
-  POLY(s,[[DX,530],[DX,base],[RX,base]],DEEP,9,'cl-line');
-  ICON(s,'ticket2',150,506,46);
-  T(s,'티켓',{x:206,y:504,w:140,h:52,size:40,color:DEEP,margin:0});
+  POLY(s,[[AX,592],[DX,592]],DEEP,9);
+  POLY(s,[[DX,592],[DX,base],[RX,base]],DEEP,9,'cl-line');
+  ICON(s,'ticket2',150,568,46);
+  T(s,'티켓',{x:206,y:566,w:140,h:52,size:40,color:DEEP,margin:0});
   s.addShape(pres.ShapeType.ellipse,{x:P(DX-15),y:P(base-15),w:P(30),h:P(30),
     fill:{color:WARN},line:{color:WARN,width:0.5},objectName:'cl-dot'});
   // 「공연일」은 절벽 꼭대기에 얹는다. 옆에 띄워 두면 어디를 가리키는지 안 붙잡힌다.
-  R(s,{x:DX-88,y:462,w:176,h:54,r:27,fill:WARN,line:WARN,lw:1,name:'cl-pill'});
-  T(s,'공연일',{x:DX-88,y:475,w:176,h:36,size:30,color:'FFFFFF',align:'center',name:'cl-pill-t'});
+  R(s,{x:DX-88,y:524,w:176,h:54,r:27,fill:WARN,line:WARN,lw:1,name:'cl-pill'});
+  T(s,'공연일',{x:DX-88,y:537,w:176,h:36,size:30,color:'FFFFFF',align:'center',name:'cl-pill-t'});
   T(s,'0원',{x:DX+28,y:base-78,w:340,h:70,size:56,color:WARN,name:'cl-zero'});
 
   // 구간 - 0원이 된 뒤엔 팔 수조차 없다는 것이 여기서 보인다.
@@ -445,9 +445,9 @@ if (GIF) {
 // ===================== 14 챗봇 =====================
 {
   const s = page('02 · 검색 챗봇','말로 찾는다',14);
-  R(s,{x:160,y:420,w:1600,h:130,r:22,fill:'FFFFFF',line:DEEP,lw:5});
-  T(s,'“처절하면서 슬픈 뮤지컬, 10만 원 이하로”',{x:200,y:452,w:1520,h:70,size:44});
-  T(s,'↓',{x:160,y:580,w:1600,h:80,size:56,color:GREEN,align:'center',name:'ch-arrow'});   // 칩과 함께 뜬다
+  R(s,{x:160,y:444,w:1600,h:130,r:22,fill:'FFFFFF',line:DEEP,lw:5});
+  T(s,'“처절하면서 슬픈 뮤지컬, 10만 원 이하로”',{x:200,y:476,w:1520,h:70,size:44});
+  T(s,'↓',{x:160,y:604,w:1600,h:80,size:56,color:GREEN,align:'center',name:'ch-arrow'});   // 칩과 함께 뜬다
   // 칩은 예문과 하나씩 대응하고, 글자는 앱 칩 표기 그대로다(features/search/chat.ts chipsOf).
   // 분위기·줄거리는 주제 칩으로 받는다(SRCH-BOT-022·023). 어떻게 찾는지는 18장이 말한다.
   // 칩 이름(ch-i-*)은 anim.py가 쓴다 - 하나씩 뜬다.
@@ -457,9 +457,9 @@ if (GIF) {
   let cx = 160 + (1600 - (tot-20))/2;
   chips.forEach((c,i)=>{
     const w = cw(c[0]);
-    R(s,{x:cx,y:690,w:w,h:CH,r:38,fill:'FFFFFF',line:GREEN,lw:3,name:`ch-${i}-b`});
-    ICON(s,c[1],cx+26,690+(CH-38)/2,38,`ch-${i}-i`);
-    T(s,c[0],{x:cx+76,y:710,w:w-96,h:44,size:30,color:DEEP,margin:0,name:`ch-${i}-t`});
+    R(s,{x:cx,y:714,w:w,h:CH,r:38,fill:'FFFFFF',line:GREEN,lw:3,name:`ch-${i}-b`});
+    ICON(s,c[1],cx+26,714+(CH-38)/2,38,`ch-${i}-i`);
+    T(s,c[0],{x:cx+76,y:734,w:w-96,h:44,size:30,color:DEEP,margin:0,name:`ch-${i}-t`});
     cx += w + 20;
   });
 }
@@ -470,8 +470,8 @@ if (GIF) {
   // 구간 여는 장(막 장)은 두지 않는다 - 3구간에만 있으면 그 장만 튄다(2026-09-27).
   // 막별 상세 동선은 대본 §14에 있다.
   const s = page('03 · 시연','시연',15);
-  R(s,{x:810,y:320,w:300,h:560,r:48,fill:'FFFFFF',line:INK,lw:6});
-  R(s,{x:915,y:346,w:90,h:18,r:9,fill:INK,line:INK,lw:1});
+  R(s,{x:810,y:336,w:300,h:560,r:48,fill:'FFFFFF',line:INK,lw:6});
+  R(s,{x:915,y:362,w:90,h:18,r:9,fill:INK,line:INK,lw:1});
 }
 
 // ===================== 16 선착순의 구멍 =====================
@@ -481,24 +481,24 @@ if (GIF) {
   // 한 사람이 한 공연에 진행 중인 조건은 하나(AP-REG-010). 24시간은 「최대」다(2026-09-28).
   // 곡선은 베지어 한 줄 + 선 끝 화살표 - 선분을 이어 붙이면 PowerPoint에서 이음매가 깨진다.
   const s = page('04 · 문제 해결 · 자동구매','먼저 건 사람이 계속 1등이다',16);
-  T(s,'먼저 건 순서',{x:160,y:420,w:400,h:44,size:30,color:MUTE});
+  T(s,'먼저 건 순서',{x:160,y:435,w:400,h:44,size:30,color:MUTE});
   ['1','2','3','4'].forEach((t,i)=>{
     const x = 160 + i*290;
-    R(s,{x:x,y:590,w:240,h:150,r:18,fill:'FFFFFF',line:DEEP,lw:5});
-    T(s,t,{x:x,y:635,w:240,h:70,size:48,color:INK,align:'center'});
+    R(s,{x:x,y:605,w:240,h:150,r:18,fill:'FFFFFF',line:DEEP,lw:5});
+    T(s,t,{x:x,y:650,w:240,h:70,size:48,color:INK,align:'center'});
   });
-  T(s,'···',{x:1275,y:630,w:120,h:70,size:48,color:'767E77',align:'center'});
+  T(s,'···',{x:1275,y:645,w:120,h:70,size:48,color:'767E77',align:'center'});
   // ---- 클릭: 2번이 빠져 맨 뒤로, 규칙 둘
-  R(s,{x:450,y:590,w:240,h:150,r:18,fill:'FFFFFF',line:'A8B0A8',lw:5,name:'mo-2g'});
-  T(s,'2',{x:450,y:635,w:240,h:70,size:48,color:'767E77',align:'center',name:'mo-2gt'});
-  POLY(s,[[590,580],[1520,580,[760,450,1350,450]]],GREEN,5,'mo-arc',{endArrowType:'triangle'});
-  T(s,'고치면 → 맨 뒤',{x:660,y:396,w:600,h:50,size:36,color:DEEP,align:'center',name:'mo-arct'});
-  R(s,{x:1400,y:590,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6,name:'mo-end'});
-  T(s,'2',{x:1400,y:635,w:240,h:70,size:48,color:DEEP,align:'center',name:'mo-endt'});
+  R(s,{x:450,y:605,w:240,h:150,r:18,fill:'FFFFFF',line:'A8B0A8',lw:5,name:'mo-2g'});
+  T(s,'2',{x:450,y:650,w:240,h:70,size:48,color:'767E77',align:'center',name:'mo-2gt'});
+  POLY(s,[[590,595],[1520,595,[760,465,1350,465]]],GREEN,5,'mo-arc',{endArrowType:'triangle'});
+  T(s,'고치면 → 맨 뒤',{x:660,y:411,w:600,h:50,size:36,color:DEEP,align:'center',name:'mo-arct'});
+  R(s,{x:1400,y:605,w:240,h:150,r:18,fill:'FFFFFF',line:GREEN,lw:6,name:'mo-end'});
+  T(s,'2',{x:1400,y:650,w:240,h:70,size:48,color:DEEP,align:'center',name:'mo-endt'});
   [['hourglass','길어야 24시간'],['person','한 공연에 하나만']].forEach(([ic,t],i)=>{
     const x = 160+(1110-800)/2 + i*420;
-    ICON(s,ic,x,762,40,'mo-r'+i+'i');
-    T(s,t,{x:x+52,y:762,w:340,h:46,size:32,color:WARN,name:'mo-r'+i+'t'});
+    ICON(s,ic,x,777,40,'mo-r'+i+'i');
+    T(s,t,{x:x+52,y:777,w:340,h:46,size:32,color:WARN,name:'mo-r'+i+'t'});
   });
 }
 
@@ -518,27 +518,27 @@ if (GIF) {
             ['ticket2','판매자 정산','공연 시작 +24시간 뒤']];
   st.forEach((c,i)=>{
     const x = 160 + i*420;
-    if(i<3) T(s,'→',{x:x+340,y:522,w:80,h:56,size:40,color:GREEN,align:'center'});
+    if(i<3) T(s,'→',{x:x+340,y:508,w:80,h:56,size:40,color:GREEN,align:'center'});
     if(!c){
-      R(s,{x:x,y:440,w:340,h:220,r:22,fill:'FFFFFF',line:'A8B0A8',lw:4,dash:true});
-      T(s,'?',{x:x,y:500,w:340,h:100,size:80,color:'A8B0A8',align:'center'});
+      R(s,{x:x,y:426,w:340,h:220,r:22,fill:'FFFFFF',line:'A8B0A8',lw:4,dash:true});
+      T(s,'?',{x:x,y:486,w:340,h:100,size:80,color:'A8B0A8',align:'center'});
       // ---- 클릭: 에스크로
-      R(s,{x:x,y:440,w:340,h:220,r:22,fill:'FFFFFF',line:GREEN,lw:6,name:'es-b'});
-      ICON(s,'shield',x+140,468,60,'es-i');
-      T(s,'에스크로',{x:x,y:546,w:340,h:50,size:36,color:DEEP,align:'center',name:'es-t'});
-      T(s,'판매자에게 아직 안 간다',{x:x,y:604,w:340,h:36,size:24,bold:false,color:MUTE,align:'center',name:'es-s'});
+      R(s,{x:x,y:426,w:340,h:220,r:22,fill:'FFFFFF',line:GREEN,lw:6,name:'es-b'});
+      ICON(s,'shield',x+140,454,60,'es-i');
+      T(s,'에스크로',{x:x,y:532,w:340,h:50,size:36,color:DEEP,align:'center',name:'es-t'});
+      T(s,'판매자에게 아직 안 간다',{x:x,y:590,w:340,h:36,size:24,bold:false,color:MUTE,align:'center',name:'es-s'});
       return;
     }
-    R(s,{x:x,y:440,w:340,h:220,r:22,fill:'FFFFFF',line:LINE,lw:3});
-    ICON(s,c[0],x+140,468,60);
-    T(s,c[1],{x:x,y:546,w:340,h:50,size:36,color:INK,align:'center'});
-    if(c[2]) T(s,c[2],{x:x,y:604,w:340,h:36,size:24,bold:false,color:MUTE,align:'center'});
+    R(s,{x:x,y:426,w:340,h:220,r:22,fill:'FFFFFF',line:LINE,lw:3});
+    ICON(s,c[0],x+140,454,60);
+    T(s,c[1],{x:x,y:532,w:340,h:50,size:36,color:INK,align:'center'});
+    if(c[2]) T(s,c[2],{x:x,y:590,w:340,h:36,size:24,bold:false,color:MUTE,align:'center'});
   });
-  R(s,{x:160,y:710,w:1600,h:110,r:22,fill:'FFFFFF',line:WARN,lw:3,name:'es-db'});
-  ICON(s,'scaleW',200,737,56,'es-di');
+  R(s,{x:160,y:696,w:1600,h:110,r:22,fill:'FFFFFF',line:WARN,lw:3,name:'es-db'});
+  ICON(s,'scaleW',200,723,56,'es-di');
   T(s,[{text:'그 사이 문제가 생기면  ',options:{color:INK}},
        {text:'분쟁 → 정산이 멈춘다 → 인정되면 카드 결제 취소',options:{color:WARN}}],
-    {x:280,y:744,w:1440,h:46,size:32,name:'es-dt'});
+    {x:280,y:730,w:1440,h:46,size:32,name:'es-dt'});
 }
 
 // ===================== 18 분위기로 물어도 찾는다 =====================
@@ -550,28 +550,28 @@ if (GIF) {
   // 제목이 문제 - 처음 화면은 문장(분위기 부분이 빨강)과 ① 조건 줄뿐이다. 조건 줄에 그 칸이 없는 게 문제다.
   // 한 번 누르면 ② 줄거리로 고른다 → 결과 → 줄거리를 어디서 모았나가 뜬다(anim.py rg-*).
   const s = page('04 · 문제 해결 · 검색 챗봇','분위기로는 찾을 칸이 없다',18);
-  R(s,{x:160,y:346,w:1600,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
-  T(s,[{text:'“'},{text:'처절하면서 슬픈',options:{color:WARN}},{text:' 뮤지컬, 10만 원 이하로”'}],{x:200,y:372,w:1520,h:50,size:38});
+  R(s,{x:160,y:326,w:1600,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
+  T(s,[{text:'“'},{text:'처절하면서 슬픈',options:{color:WARN}},{text:' 뮤지컬, 10만 원 이하로”'}],{x:200,y:352,w:1520,h:50,size:38});
   const chip=(x,y,t,c,n)=>{ const w=70+t.replace(/[ ,·]/g,'').length*28+(t.match(/[ ,·]/g)||[]).length*10;
     R(s,{x:x,y:y,w:w,h:62,r:31,fill:'FFFFFF',line:c,lw:3,name:n&&n+'b'});
     T(s,t,{x:x,y:y+13,w:w,h:38,size:27,color:DEEP,align:'center',name:n&&n+'t'}); return x+w+16; };
   const arrow=(y,n)=>T(s,'↓',{x:160,y:y,w:520,h:46,size:36,color:GREEN,align:'center',name:n});
-  arrow(452);
+  arrow(432);
   // ① 조건으로 거른다
-  R(s,{x:160,y:502,w:1600,h:116,r:22,fill:'FFFFFF',line:LINE,lw:3});
+  R(s,{x:160,y:482,w:1600,h:116,r:22,fill:'FFFFFF',line:LINE,lw:3});
   // 아이콘은 뺐다 - 「거른다 · 고른다」 글자가 이미 뜻을 말한다(2026-09-28).
-  T(s,'조건으로 거른다',{x:200,y:532,w:420,h:52,size:36});
-  let cx=760; ['장르 뮤지컬','장당 100,000원 이하','매물 있음'].forEach(t=>{ cx=chip(cx,529,t,GREEN); });
+  T(s,'조건으로 거른다',{x:200,y:512,w:420,h:52,size:36});
+  let cx=760; ['장르 뮤지컬','장당 100,000원 이하','매물 있음'].forEach(t=>{ cx=chip(cx,509,t,GREEN); });
   // ---- 클릭
-  arrow(624,'rg-a1');
+  arrow(604,'rg-a1');
   // ② 줄거리로 고른다
-  R(s,{x:160,y:674,w:1600,h:116,r:22,fill:'FFFFFF',line:GREEN,lw:6,name:'rg-b'});
-  T(s,'줄거리로 고른다',{x:200,y:704,w:420,h:52,size:36,color:DEEP,name:'rg-t'});
-  cx=chip(760,701,'주제 · 처절하면서 슬픈',GREEN,'rg-c');
-  arrow(796,'rg-a2');
+  R(s,{x:160,y:654,w:1600,h:116,r:22,fill:'FFFFFF',line:GREEN,lw:6,name:'rg-b'});
+  T(s,'줄거리로 고른다',{x:200,y:684,w:420,h:52,size:36,color:DEEP,name:'rg-t'});
+  cx=chip(760,681,'주제 · 처절하면서 슬픈',GREEN,'rg-c');
+  arrow(776,'rg-a2');
   // 결과 - 줄거리를 어디서 모았고 어떻게 고르는지는 19장이 보인다(중복이라 뺐다, 2026-09-28)
-  R(s,{x:220,y:848,w:400,h:78,r:39,fill:'FFFFFF',line:GREEN,lw:4,name:'rg-rb'});
-  T(s,'뮤지컬 이끼숲',{x:220,y:865,w:400,h:44,size:32,color:DEEP,align:'center',name:'rg-rt'});
+  R(s,{x:220,y:828,w:400,h:78,r:39,fill:'FFFFFF',line:GREEN,lw:4,name:'rg-rb'});
+  T(s,'뮤지컬 이끼숲',{x:220,y:845,w:400,h:44,size:32,color:DEEP,align:'center',name:'rg-rt'});
 }
 
 // ===================== 19 소개 이미지에서 검색까지 =====================
@@ -587,30 +587,30 @@ if (GIF) {
   const st=['줄거리 수집','전처리','임베딩','재정렬'];
   st.forEach((t,i)=>{
     const x=160+i*410, g=i===3, n='pp'+i;
-    s.addShape(pres.ShapeType.ellipse,{x:P(x),y:P(382),w:P(48),h:P(48),fill:{color:g?GREEN:INK},line:{color:g?GREEN:INK,width:0.5},objectName:n+'-n'});
-    T(s,String(i+1),{x:x,y:390,w:48,h:34,size:24,color:'FFFFFF',align:'center',name:n+'-nt'});
-    T(s,t,{x:x+64,y:382,w:300,h:50,size:36,color:g?DEEP:INK,name:n+'-h'});
-    if(i) T(s,'→',{x:x-44,y:580,w:44,h:56,size:36,color:GREEN,align:'center',name:n+'-a'});
-    R(s,{x:x,y:460,w:370,h:340,r:22,fill:'FFFFFF',line:g?GREEN:LINE,lw:g?6:3,name:n+'-c'});
+    s.addShape(pres.ShapeType.ellipse,{x:P(x),y:P(407),w:P(48),h:P(48),fill:{color:g?GREEN:INK},line:{color:g?GREEN:INK,width:0.5},objectName:n+'-n'});
+    T(s,String(i+1),{x:x,y:415,w:48,h:34,size:24,color:'FFFFFF',align:'center',name:n+'-nt'});
+    T(s,t,{x:x+64,y:407,w:300,h:50,size:36,color:g?DEEP:INK,name:n+'-h'});
+    if(i) T(s,'→',{x:x-44,y:605,w:44,h:56,size:36,color:GREEN,align:'center',name:n+'-a'});
+    R(s,{x:x,y:485,w:370,h:340,r:22,fill:'FFFFFF',line:g?GREEN:LINE,lw:g?6:3,name:n+'-c'});
   });
   // ① 소개 이미지(모양만) - 공연 소개 이미지 안에 줄거리가 글자로 박혀 있다
   const x0=160;
-  R(s,{x:x0+60,y:492,w:250,h:210,r:10,fill:'EEF0EE',line:'EEF0EE',lw:1,name:'pp0-img'});
-  [[530,170],[560,210],[590,190],[620,150],[650,200]].forEach(([y,w],k)=>BAR(s,{x:x0+90,y:y,w:w,h:10,c:'C6CBC4',name:'pp0-l'+k}));
-  T(s,'소개 이미지 · 공개 줄거리',{x:x0,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp0-s'});
+  R(s,{x:x0+60,y:517,w:250,h:210,r:10,fill:'EEF0EE',line:'EEF0EE',lw:1,name:'pp0-img'});
+  [[555,170],[585,210],[615,190],[645,150],[675,200]].forEach(([y,w],k)=>BAR(s,{x:x0+90,y:y,w:w,h:10,c:'C6CBC4',name:'pp0-l'+k}));
+  T(s,'소개 이미지 · 공개 줄거리',{x:x0,y:757,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp0-s'});
   // ② 줄거리만 남긴 글자
   const x1=570;
-  T(s,'“지상이 멸망한 미래,\n인류는 깊은 땅속에\n거대한 계획도시를\n세웠다 …”',{x:x1+30,y:490,w:310,h:200,size:28,bold:false,color:INK,lh:1.4,name:'pp1-q'});
-  T(s,'안내 · 예매 문구는 버린다',{x:x1,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp1-s'});
+  T(s,'“지상이 멸망한 미래,\n인류는 깊은 땅속에\n거대한 계획도시를\n세웠다 …”',{x:x1+30,y:515,w:310,h:200,size:28,bold:false,color:INK,lh:1.4,name:'pp1-q'});
+  T(s,'안내 · 예매 문구는 버린다',{x:x1,y:757,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp1-s'});
   // ③ 숫자 벡터(예시)
   const x2=980;
-  T(s,'[ 0.12,\n −0.08,\n  0.31,\n  … ]',{x:x2+60,y:490,w:250,h:200,size:34,bold:false,color:INK,lh:1.3,extra:{fontFace:'Courier New'},name:'pp2-v'});
-  T(s,'뜻을 숫자 3,072개로',{x:x2,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp2-s'});
+  T(s,'[ 0.12,\n −0.08,\n  0.31,\n  … ]',{x:x2+60,y:515,w:250,h:200,size:34,bold:false,color:INK,lh:1.3,extra:{fontFace:'Courier New'},name:'pp2-v'});
+  T(s,'뜻을 숫자 3,072개로',{x:x2,y:757,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp2-s'});
   // ④ 고른 공연과 근거
   const x3=1390;
-  T(s,'뮤지컬 이끼숲',{x:x3,y:530,w:370,h:60,size:40,color:DEEP,align:'center',name:'pp3-r'});
-  T(s,'근거 “슬픔과 질문을 지워주는”',{x:x3+20,y:610,w:330,h:70,size:24,bold:false,color:INK,align:'center',lh:1.3,name:'pp3-q'});
-  T(s,'근거 문장은 서버가 대조',{x:x3,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp3-s'});
+  T(s,'뮤지컬 이끼숲',{x:x3,y:555,w:370,h:60,size:40,color:DEEP,align:'center',name:'pp3-r'});
+  T(s,'근거 “슬픔과 질문을 지워주는”',{x:x3+20,y:635,w:330,h:70,size:24,bold:false,color:INK,align:'center',lh:1.3,name:'pp3-q'});
+  T(s,'근거 문장은 서버가 대조',{x:x3,y:757,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp3-s'});
 }
 
 // ===================== 20 팀 구성 =====================
@@ -623,11 +623,11 @@ if (GIF) {
   const cw = 1600/6, pw = 216, ph = 288;   // 3:4
   team.forEach((t,i)=>{
     const cx = 160 + cw*i + cw/2;
-    R(s,{x:cx-pw/2-7,y:353,w:pw+14,h:ph+14,r:20,fill:'FFFFFF',line:INK,lw:4});
+    R(s,{x:cx-pw/2-7,y:403,w:pw+14,h:ph+14,r:20,fill:'FFFFFF',line:INK,lw:4});
     s.addImage({ path: path.join(DIR,'team',t[0]+'.jpg'),
-                 x:P(cx-pw/2), y:P(360), w:P(pw), h:P(ph), rounding:false });
-    T(s,t[1],{x:cx-cw/2,y:690,w:cw,h:50,size:36,align:'center'});
-    T(s,t[2],{x:cx-cw/2,y:744,w:cw,h:36,size:22,bold:false,color:MUTE,align:'center'});
+                 x:P(cx-pw/2), y:P(410), w:P(pw), h:P(ph), rounding:false });
+    T(s,t[1],{x:cx-cw/2,y:740,w:cw,h:50,size:36,align:'center'});
+    T(s,t[2],{x:cx-cw/2,y:794,w:cw,h:36,size:22,bold:false,color:MUTE,align:'center'});
   });
 }
 
