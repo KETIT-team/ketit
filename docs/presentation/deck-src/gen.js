@@ -548,7 +548,7 @@ if (GIF) {
   // 결과 「이끼숲」은 개발 서버 DB 근거다: 판매 중 88,000원 · 줄거리(멸망한 미래 · 친구의 죽음 · 슬픔을 지우는 알약),
   // 평가 세트 T09 정답. 챗봇 응답으로는 확인하지 않았다. 수치(채움률 · 적중률)는 올리지 않는다.
   // 제목이 문제 - 처음 화면은 문장(분위기 부분이 빨강)과 ① 조건 줄뿐이다. 조건 줄에 그 칸이 없는 게 문제다.
-  // 한 번 누르면 ② 줄거리로 고른다 → 결과 → 줄거리를 어디서 모았나가 뜬다(anim.py rg-*).
+  // 한 번 누르면 정확도를 올린 과정(시도한 방법 → 채택) → 결과가 뜬다(anim.py rg-* · lad*).
   const s = page('04 · 문제 해결 · 검색 챗봇','분위기로는 찾을 칸이 없다',18);
   R(s,{x:160,y:296,w:1600,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
   T(s,[{text:'“'},{text:'처절하면서 슬픈',options:{color:WARN}},{text:' 뮤지컬, 10만 원 이하로”'}],{x:200,y:322,w:1520,h:50,size:38});
@@ -562,18 +562,26 @@ if (GIF) {
   // 아이콘은 뺐다 - 「거른다 · 고른다」 글자가 이미 뜻을 말한다(2026-09-28).
   T(s,'조건으로 거른다',{x:200,y:482,w:420,h:52,size:36});
   let cx=760; ['장르 뮤지컬','장당 100,000원 이하','매물 있음'].forEach(t=>{ cx=chip(cx,479,t,GREEN); });
-  // ---- 클릭
+  // ---- 클릭: 정확도를 어떻게 올렸나 - 시도한 방법을 차례로 보이고 채택한 것을 초록으로.
+  // 같은 평가 문항(정답을 미리 정한 세트, backend/tools/search-eval/)으로 방법마다 쟀다. 숫자는 내부 평가라
+  // 장표에 올리지 않고 대본 Q&A에 둔다(2026-09-25 실측: 제목 8% · 임베딩 30%→58% · 태그 53% · HyDE 53% ·
+  // 후보 추려 재정렬 75%, 근거 대조 뒤 적중 14/14 · 정밀도 49%→77%).
   arrow(574,'rg-a1');
-  // ② 줄거리로 고른다
-  R(s,{x:160,y:624,w:1600,h:116,r:22,fill:'FFFFFF',line:GREEN,lw:6,name:'rg-b'});
-  T(s,'줄거리로 고른다',{x:200,y:654,w:420,h:52,size:36,color:DEEP,name:'rg-t'});
-  cx=chip(760,651,'주제 · 처절하면서 슬픈',GREEN,'rg-c');
-  T(s,'RAG · 근거 문장과 함께',{x:cx+8,y:665,w:520,h:36,size:26,bold:false,color:MUTE,name:'rg-s'});
-  arrow(746,'rg-a2');
+  const lad=[['제목 매칭','제목에 없으면 못 찾는다',0],
+             ['뜻이 가까운 줄거리','임베딩',0],
+             ['태그 · HyDE','오히려 떨어져 버렸다',1],
+             ['후보를 추려 모델이 고른다','근거 문장은 서버가 대조',2]];
+  lad.forEach(([t,sub,k],i)=>{
+    const x=160+i*410, y=624;
+    R(s,{x:x,y:y,w:370,h:150,r:22,fill:'FFFFFF',line: k===2?GREEN:LINE,lw: k===2?6:3,name:'lad'+i+'b'});
+    T(s,t,{x:x+16,y:y+18,w:338,h:80,size:30,color: k===2?DEEP:(k===1?FAINT:INK),align:'center',valign:'middle',name:'lad'+i+'t'});
+    T(s,sub,{x:x+16,y:y+104,w:338,h:32,size:22,bold:false,color: k===1?WARN:MUTE,align:'center',name:'lad'+i+'s'});
+    if(i) T(s,'→',{x:x-40,y:y+50,w:40,h:50,size:30,color:GREEN,align:'center',name:'lad'+i+'a'});
+  });
   // 결과 + 줄거리를 어디서 모았나
-  R(s,{x:220,y:798,w:400,h:78,r:39,fill:'FFFFFF',line:GREEN,lw:4,name:'rg-rb'});
-  T(s,'뮤지컬 이끼숲',{x:220,y:815,w:400,h:44,size:32,color:DEEP,align:'center',name:'rg-rt'});
-  T(s,'줄거리는 API에 거의 없어, 소개 이미지를 읽어 모았다',{x:760,y:816,w:940,h:40,size:28,bold:false,color:MUTE,name:'rg-nt'});
+  T(s,'줄거리는 API에 거의 없어, 소개 이미지를 읽어 모았다',{x:160,y:822,w:1100,h:40,size:28,bold:false,color:MUTE,name:'rg-nt'});
+  R(s,{x:1390,y:806,w:370,h:72,r:36,fill:'FFFFFF',line:GREEN,lw:4,name:'rg-rb'});
+  T(s,'뮤지컬 이끼숲',{x:1390,y:820,w:370,h:44,size:32,color:DEEP,align:'center',name:'rg-rt'});
 }
 
 // ===================== 19 팀 구성 =====================
