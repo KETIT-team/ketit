@@ -63,10 +63,12 @@ AUTO = [
                ('fade', ['mo-r0i', 'mo-r0t', 'mo-r1i', 'mo-r1t'], 1000, 300)]),
     ('click', [('fade', ['es-b', 'es-i', 'es-t', 'es-s'], 0, 350),
                ('fade', ['es-db', 'es-di', 'es-dt'], 600, 300)]),
-    # 20 - 말하는 순서대로: 줄거리를 모았다 → 시도한 방법 넷 → 결과
-    ('click', [('fade', ['rg-nt'], 0, 300), ('fade', ['rg-a1', 'lad0b', 'lad0t', 'lad0s'], 500, 300)]
-              + [('fade', [f'lad{i}a', f'lad{i}b', f'lad{i}t', f'lad{i}s'], 500 + i * 350, 300) for i in (1, 2, 3)]
-              + [('fade', ['rg-rb', 'rg-rt'], 1900, 300)]),
+    ('click', [('fade', ['rg-a1', 'rg-b', 'rg-t', 'rg-cb', 'rg-ct'], 0, 350),
+               ('fade', ['rg-a2', 'rg-rb', 'rg-rt'], 600, 300)]),
+    # 19 소개 이미지에서 검색까지 - 한 번 누르면 왼쪽부터 한 단계씩(0.45초 간격)
+    ('click', [('fade', [f'pp{i}-n', f'pp{i}-nt', f'pp{i}-h', f'pp{i}-c'] + ([f'pp{i}-a'] if i else [])
+                + {0: ['pp0-img'] + [f'pp0-l{k}' for k in range(5)] + ['pp0-s'], 1: ['pp1-q', 'pp1-s'],
+                   2: ['pp2-v', 'pp2-s'], 3: ['pp3-r', 'pp3-q', 'pp3-s']}[i], i * 450, 300) for i in range(4)]),
     # 14 말로 찾는다 - 한 번 누르면 칩이 하나씩 뜬다(2026-09-27)
     ('click', [('fade', ['ch-arrow'], 0, 250)]
               + [('fade', [f'ch-{i}-b', f'ch-{i}-i', f'ch-{i}-t'], 200 + i * 450, 350) for i in range(3)]),

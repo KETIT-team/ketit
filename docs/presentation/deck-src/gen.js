@@ -210,7 +210,7 @@ if (GIF) {
     [210, 430,'01','기획 배경','03 – 10'],
     [210, 660,'02','핵심 기능','11 – 14'],
     [1010,430,'03','시연','15'],
-    [1010,660,'04','문제 해결','16 – 18']
+    [1010,660,'04','문제 해결','16 – 19']
   ];
   rows.forEach(r=>{
     const [x,y,no,label,range]=r;
@@ -548,45 +548,74 @@ if (GIF) {
   // 결과 「이끼숲」은 개발 서버 DB 근거다: 판매 중 88,000원 · 줄거리(멸망한 미래 · 친구의 죽음 · 슬픔을 지우는 알약),
   // 평가 세트 T09 정답. 챗봇 응답으로는 확인하지 않았다. 수치(채움률 · 적중률)는 올리지 않는다.
   // 제목이 문제 - 처음 화면은 문장(분위기 부분이 빨강)과 ① 조건 줄뿐이다. 조건 줄에 그 칸이 없는 게 문제다.
-  // 한 번 누르면 정확도를 올린 과정(시도한 방법 → 채택) → 결과가 뜬다(anim.py rg-* · lad*).
+  // 한 번 누르면 ② 줄거리로 고른다 → 결과 → 줄거리를 어디서 모았나가 뜬다(anim.py rg-*).
   const s = page('04 · 문제 해결 · 검색 챗봇','분위기로는 찾을 칸이 없다',18);
-  R(s,{x:160,y:296,w:1600,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
-  T(s,[{text:'“'},{text:'처절하면서 슬픈',options:{color:WARN}},{text:' 뮤지컬, 10만 원 이하로”'}],{x:200,y:322,w:1520,h:50,size:38});
+  R(s,{x:160,y:346,w:1600,h:100,r:22,fill:'FFFFFF',line:DEEP,lw:4});
+  T(s,[{text:'“'},{text:'처절하면서 슬픈',options:{color:WARN}},{text:' 뮤지컬, 10만 원 이하로”'}],{x:200,y:372,w:1520,h:50,size:38});
   const chip=(x,y,t,c,n)=>{ const w=70+t.replace(/[ ,·]/g,'').length*28+(t.match(/[ ,·]/g)||[]).length*10;
     R(s,{x:x,y:y,w:w,h:62,r:31,fill:'FFFFFF',line:c,lw:3,name:n&&n+'b'});
     T(s,t,{x:x,y:y+13,w:w,h:38,size:27,color:DEEP,align:'center',name:n&&n+'t'}); return x+w+16; };
   const arrow=(y,n)=>T(s,'↓',{x:160,y:y,w:520,h:46,size:36,color:GREEN,align:'center',name:n});
-  arrow(402);
+  arrow(452);
   // ① 조건으로 거른다
-  R(s,{x:160,y:452,w:1600,h:116,r:22,fill:'FFFFFF',line:LINE,lw:3});
+  R(s,{x:160,y:502,w:1600,h:116,r:22,fill:'FFFFFF',line:LINE,lw:3});
   // 아이콘은 뺐다 - 「거른다 · 고른다」 글자가 이미 뜻을 말한다(2026-09-28).
-  T(s,'조건으로 거른다',{x:200,y:482,w:420,h:52,size:36});
-  let cx=760; ['장르 뮤지컬','장당 100,000원 이하','매물 있음'].forEach(t=>{ cx=chip(cx,479,t,GREEN); });
-  // ---- 클릭: 정확도를 어떻게 올렸나 - 시도한 방법을 차례로 보이고 채택한 것을 초록으로.
-  // 같은 평가 문항(정답을 미리 정한 세트, backend/tools/search-eval/)으로 방법마다 쟀다. 숫자는 내부 평가라
-  // 장표에 올리지 않고 대본 Q&A에 둔다(2026-09-25 실측: 제목 8% · 임베딩 30%→58% · 태그 53% · HyDE 53% ·
-  // 후보 추려 재정렬 75%, 근거 대조 뒤 적중 14/14 · 정밀도 49%→77%).
-  arrow(574,'rg-a1');
-  const lad=[['제목 매칭','제목에 없으면 못 찾는다',0],
-             ['뜻이 가까운 줄거리','임베딩',0],
-             ['태그 · HyDE','임베딩보다 떨어졌다',1],
-             ['후보를 추려 모델이 고른다','근거 문장은 서버가 대조',2]];
-  lad.forEach(([t,sub,k],i)=>{
-    const x=160+i*410, y=624;
-    R(s,{x:x,y:y,w:370,h:150,r:22,fill:'FFFFFF',line: k===2?GREEN:LINE,lw: k===2?6:3,name:'lad'+i+'b'});
-    T(s,t,{x:x+16,y:y+18,w:338,h:80,size:30,color: k===2?DEEP:(k===1?FAINT:INK),align:'center',valign:'middle',name:'lad'+i+'t'});
-    T(s,sub,{x:x+16,y:y+104,w:338,h:32,size:22,bold:false,color: k===1?WARN:MUTE,align:'center',name:'lad'+i+'s'});
-    if(i) T(s,'→',{x:x-40,y:y+50,w:40,h:50,size:30,color:GREEN,align:'center',name:'lad'+i+'a'});
-  });
-  // 결과 + 줄거리를 어디서 모았나
-  T(s,'줄거리는 API에 거의 없어, 소개 이미지를 읽어 모았다',{x:160,y:822,w:1100,h:40,size:28,bold:false,color:MUTE,name:'rg-nt'});
-  R(s,{x:1390,y:806,w:370,h:72,r:36,fill:'FFFFFF',line:GREEN,lw:4,name:'rg-rb'});
-  T(s,'뮤지컬 이끼숲',{x:1390,y:820,w:370,h:44,size:32,color:DEEP,align:'center',name:'rg-rt'});
+  T(s,'조건으로 거른다',{x:200,y:532,w:420,h:52,size:36});
+  let cx=760; ['장르 뮤지컬','장당 100,000원 이하','매물 있음'].forEach(t=>{ cx=chip(cx,529,t,GREEN); });
+  // ---- 클릭
+  arrow(624,'rg-a1');
+  // ② 줄거리로 고른다
+  R(s,{x:160,y:674,w:1600,h:116,r:22,fill:'FFFFFF',line:GREEN,lw:6,name:'rg-b'});
+  T(s,'줄거리로 고른다',{x:200,y:704,w:420,h:52,size:36,color:DEEP,name:'rg-t'});
+  cx=chip(760,701,'주제 · 처절하면서 슬픈',GREEN,'rg-c');
+  arrow(796,'rg-a2');
+  // 결과 - 줄거리를 어디서 모았고 어떻게 고르는지는 19장이 보인다(중복이라 뺐다, 2026-09-28)
+  R(s,{x:220,y:848,w:400,h:78,r:39,fill:'FFFFFF',line:GREEN,lw:4,name:'rg-rb'});
+  T(s,'뮤지컬 이끼숲',{x:220,y:865,w:400,h:44,size:32,color:DEEP,align:'center',name:'rg-rt'});
 }
 
-// ===================== 19 팀 구성 =====================
+// ===================== 19 소개 이미지에서 검색까지 =====================
 {
-  const s = page('','팀 구성',19);
+  // 18장이 말한 「줄거리로 고른다」가 어떻게 가능한지 - 줄거리 수집 → 전처리 → 임베딩 → 재정렬.
+  // 단계마다 설명 대신 그 단계의 결과물을 보인다. 예시는 이끼숲(개발 서버 DB의 실제 줄거리).
+  // ① KOPIS 소개 이미지 OCR + 공개 줄거리(나무위키) ② 안내 · 예매 문구를 버리고 줄거리 / 소개 / 제목 · 출연진으로
+  // 나눈다(synopsis_kind) ③ 「제목 (장르). 줄거리」를 text-embedding-3-large로 3,072개 숫자로(SynopsisEmbeddingJob)
+  // ④ 조건으로 거른 후보에서 gpt-5.4-mini가 고르고 근거 구절(15자 안쪽)을 서버가 대조(ThemeResolver · quotes).
+  // 벡터 숫자는 모양을 보이려는 예시다. 실패한 시도(제목 매칭 · 태그 · HyDE)는 올리지 않는다(2026-09-28).
+  // 한 번 누르면 왼쪽부터 한 단계씩 뜬다(anim.py pp-*).
+  const s = page('04 · 문제 해결 · 검색 챗봇','소개 이미지에서 검색까지',19);
+  const st=['줄거리 수집','전처리','임베딩','재정렬'];
+  st.forEach((t,i)=>{
+    const x=160+i*410, g=i===3, n='pp'+i;
+    s.addShape(pres.ShapeType.ellipse,{x:P(x),y:P(382),w:P(48),h:P(48),fill:{color:g?GREEN:INK},line:{color:g?GREEN:INK,width:0.5},objectName:n+'-n'});
+    T(s,String(i+1),{x:x,y:390,w:48,h:34,size:24,color:'FFFFFF',align:'center',name:n+'-nt'});
+    T(s,t,{x:x+64,y:382,w:300,h:50,size:36,color:g?DEEP:INK,name:n+'-h'});
+    if(i) T(s,'→',{x:x-44,y:580,w:44,h:56,size:36,color:GREEN,align:'center',name:n+'-a'});
+    R(s,{x:x,y:460,w:370,h:340,r:22,fill:'FFFFFF',line:g?GREEN:LINE,lw:g?6:3,name:n+'-c'});
+  });
+  // ① 소개 이미지(모양만) - 공연 소개 이미지 안에 줄거리가 글자로 박혀 있다
+  const x0=160;
+  R(s,{x:x0+60,y:492,w:250,h:210,r:10,fill:'EEF0EE',line:'EEF0EE',lw:1,name:'pp0-img'});
+  [[530,170],[560,210],[590,190],[620,150],[650,200]].forEach(([y,w],k)=>BAR(s,{x:x0+90,y:y,w:w,h:10,c:'C6CBC4',name:'pp0-l'+k}));
+  T(s,'소개 이미지 · 공개 줄거리',{x:x0,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp0-s'});
+  // ② 줄거리만 남긴 글자
+  const x1=570;
+  T(s,'“지상이 멸망한 미래,\n인류는 깊은 땅속에\n거대한 계획도시를\n세웠다 …”',{x:x1+30,y:490,w:310,h:200,size:28,bold:false,color:INK,lh:1.4,name:'pp1-q'});
+  T(s,'안내 · 예매 문구는 버린다',{x:x1,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp1-s'});
+  // ③ 숫자 벡터(예시)
+  const x2=980;
+  T(s,'[ 0.12,\n −0.08,\n  0.31,\n  … ]',{x:x2+60,y:490,w:250,h:200,size:34,bold:false,color:INK,lh:1.3,extra:{fontFace:'Courier New'},name:'pp2-v'});
+  T(s,'뜻을 숫자 3,072개로',{x:x2,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp2-s'});
+  // ④ 고른 공연과 근거
+  const x3=1390;
+  T(s,'뮤지컬 이끼숲',{x:x3,y:530,w:370,h:60,size:40,color:DEEP,align:'center',name:'pp3-r'});
+  T(s,'근거 “슬픔과 질문을 지워주는”',{x:x3+20,y:610,w:330,h:70,size:24,bold:false,color:INK,align:'center',lh:1.3,name:'pp3-q'});
+  T(s,'근거 문장은 서버가 대조',{x:x3,y:732,w:370,h:36,size:24,bold:false,color:MUTE,align:'center',name:'pp3-s'});
+}
+
+// ===================== 20 팀 구성 =====================
+{
+  const s = page('','팀 구성',20);
   // 사진은 team/*.jpg (icons.js 처럼 미리 3:4로 잘라 둔 것). 글자 동그라미보다 낫다.
   const team=[['baeyongho','배용호','INFRA · AI · 팀장'],['choiminseo','최민서','BACKEND'],
               ['ohseungju','오승주','BACKEND'],['jangwoochang','장우창','FRONTEND'],
