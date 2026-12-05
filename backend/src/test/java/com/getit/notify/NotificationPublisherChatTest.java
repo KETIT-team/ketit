@@ -67,19 +67,33 @@ class NotificationPublisherChatTest {
 
     @Test
     void consecutiveMessagesRefreshThePendingPushForTheRoom() {
-        NotificationDelivery pending = NotificationDelivery.create(
-                7L, "WEB_PUSH", null, "이전 제목", "이전 메시지", "/chat/12",
-                "CHAT_ROOM:12", Instant.parse("2026-09-23T00:00:00Z"));
+        NotificationDelivery pending = pendingRow(Instant.parse("2026-09-23T00:00:00Z"));
         when(notifications.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(deliveries.findByUserIdAndChannelAndDedupKey(7L, "WEB_PUSH", "CHAT_ROOM:12"))
                 .thenReturn(Optional.of(pending));
+        when(deliveries.refreshContent(any(), any(), any(), any())).thenReturn(1);
 
         publisher.notifyChatMessage(7L, 12L, "판매자님의 새 메시지", "가장 최근 메시지");
 
-        assertThat(pending.getTitle()).isEqualTo("판매자님의 새 메시지");
-        assertThat(pending.getBody()).isEqualTo("가장 최근 메시지");
-        assertThat(pending.getPath()).isEqualTo("/chat/12");
+        // 갱신은 엔터티가 아니라 조건부 UPDATE로 한다(릴레이 삭제와 겹쳐도 호출자 트랜잭션이 깨지지 않게).
+        verify(deliveries).refreshContent(PENDING_ID, "판매자님의 새 메시지", "가장 최근 메시지", "/chat/12");
         verify(deliveries, never()).save(any());
+    }
+
+    @Test
+    void refreshThatMissesDeletedRowCreatesNewRow() {
+        when(notifications.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(deliveries.findByUserIdAndChannelAndDedupKey(7L, "WEB_PUSH", "CHAT_ROOM:12"))
+                .thenReturn(Optional.of(pendingRow(Instant.parse("2026-09-23T00:00:00Z"))));
+        // 찾은 뒤 릴레이가 지웠다.
+        when(deliveries.refreshContent(any(), any(), any(), any())).thenReturn(0);
+
+        publisher.notifyChatMessage(7L, 12L, "새 제목", "가장 최근 메시지");
+
+        ArgumentCaptor<NotificationDelivery> created = ArgumentCaptor.forClass(NotificationDelivery.class);
+        verify(deliveries).save(created.capture());
+        assertThat(created.getValue().getBody()).isEqualTo("가장 최근 메시지");
+        assertThat(created.getValue().getDedupKey()).isEqualTo("CHAT_ROOM:12");
     }
 
     @Test
@@ -100,17 +114,18 @@ class NotificationPublisherChatTest {
 
     @Test
     void chatRefreshDoesNotPostponeAttempt() {
-        NotificationDelivery pending = NotificationDelivery.create(
-                7L, "WEB_PUSH", null, "이전 제목", "이전 메시지", "/chat/12",
-                "CHAT_ROOM:12", Instant.parse("2026-09-23T00:00:03Z"));
+        NotificationDelivery pending = pendingRow(Instant.parse("2026-09-23T00:00:03Z"));
         when(notifications.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(deliveries.findByUserIdAndChannelAndDedupKey(7L, "WEB_PUSH", "CHAT_ROOM:12"))
                 .thenReturn(Optional.of(pending));
+        when(deliveries.refreshContent(any(), any(), any(), any())).thenReturn(1);
 
         publisher.notifyChatMessage(7L, 12L, "새 제목", "새 본문");
 
+        // 갱신 쿼리는 내용만 바꾼다(next_attempt_at을 받지 않는다). DB 수준 확인은
+        // NotificationDeliveryRepositoryTest#refreshContentKeepsNextAttemptAt.
         assertThat(pending.getNextAttemptAt()).isEqualTo(Instant.parse("2026-09-23T00:00:03Z"));
-        assertThat(pending.getBody()).isEqualTo("새 본문");
+        verify(deliveries).refreshContent(PENDING_ID, "새 제목", "새 본문", "/chat/12");
     }
 
     @Test
@@ -157,6 +172,16 @@ class NotificationPublisherChatTest {
         verify(deliveries, org.mockito.Mockito.times(2)).save(rows.capture());
         assertThat(rows.getAllValues().get(0).getPriority()).isEqualTo(1);
         assertThat(rows.getAllValues().get(1).getPriority()).isZero();
+    }
+
+    private static final long PENDING_ID = 99L;
+
+    /** 대기 중인 채팅 줄. DB에서 읽은 것처럼 PK를 채운다. */
+    private static NotificationDelivery pendingRow(Instant nextAttemptAt) {
+        NotificationDelivery pending = NotificationDelivery.create(
+                7L, "WEB_PUSH", null, "이전 제목", "이전 메시지", "/chat/12", "CHAT_ROOM:12", nextAttemptAt);
+        org.springframework.test.util.ReflectionTestUtils.setField(pending, "id", PENDING_ID);
+        return pending;
     }
 
     private static NotificationChannel channel(String name, boolean canSend) {

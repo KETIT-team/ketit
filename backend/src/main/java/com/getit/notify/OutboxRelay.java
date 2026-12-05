@@ -190,7 +190,7 @@ public class OutboxRelay {
             // 발행하는 사이 소비자가 줄을 되돌렸거나 채팅 합치기가 내용을 바꿨다면 지우지 않는다.
             // 그 줄은 나중에 다시 나간다.
             if (deliveries.deleteIfUnchanged(row.getId(), row.getNextAttemptAt(),
-                    row.getAttemptCount()) == 0) {
+                    row.getAttemptCount(), row.getTitle(), row.getBody(), row.getPath()) == 0) {
                 log.info("발행 중 줄이 바뀌어 지우지 않았다. 다시 릴레이된다. id={}, key={}",
                         row.getId(), row.getDeliveryKey());
             }

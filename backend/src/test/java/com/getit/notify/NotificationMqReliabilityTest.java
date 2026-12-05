@@ -214,7 +214,7 @@ class NotificationMqReliabilityTest {
             injected.incrementAndGet();
             Mockito.reset(deliveries);
             throw new IllegalStateException("주입한 장애: 컨펌 직후 삭제 전에 릴레이가 죽음");
-        }).when(deliveries).deleteIfUnchanged(any(), any(), anyInt());
+        }).when(deliveries).deleteIfUnchanged(any(), any(), anyInt(), any(), any(), any());
         Set<String> expected = seedOutbox(CHAT_USER, total, "relay");
 
         awaitAllSeen(expected, Duration.ofSeconds(WAIT_SECONDS));

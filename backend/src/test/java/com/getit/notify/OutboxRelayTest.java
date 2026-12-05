@@ -37,6 +37,8 @@ class OutboxRelayTest {
     @Autowired RabbitTemplate rabbitTemplate;
     @Autowired AmqpAdmin amqpAdmin;
     @Autowired JdbcClient jdbcClient;
+    @Autowired NotificationPublisher publisher;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private final NotificationTransportProperties props = new NotificationTransportProperties(
             NotificationTransportProperties.Transport.RABBIT, 20, Duration.ofSeconds(1),
@@ -178,5 +180,26 @@ class OutboxRelayTest {
         assertThat(repository.findById(lost.getId())).isPresent();
         assertThat(repository.findById(routed.getId())).isEmpty();
         assertThat(rabbitTemplate.receive(NotificationRabbitConfig.SMS_QUEUE, 3000)).isNotNull();
+    }
+
+    @Test
+    void keepsRowRefreshedWhilePublishing() {
+        // 릴레이가 줄을 읽어 발행하는 사이 같은 방의 새 메시지가 그 줄의 내용을 바꿨다(설계 §6.5).
+        // 지우면 가장 최근 메시지의 푸시가 나가지 않는다.
+        NotificationDelivery chat = repository.save(NotificationDelivery.create(USER, "WEB_PUSH", null,
+                "새 메시지", "첫 메시지", "/chat/12", "CHAT_ROOM:12", Instant.now().minusSeconds(5), 0,
+                java.util.UUID.randomUUID().toString()));
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        when(template.invoke(any())).thenAnswer(invocation -> {
+            new org.springframework.transaction.support.TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> publisher.enqueue(USER, "WEB_PUSH", null, "새 메시지",
+                            "둘째 메시지", "/chat/12", "CHAT_ROOM:12", Instant.now(), 0));
+            return null; // 발행과 컨펌까지 끝난 것으로 친다.
+        });
+
+        new OutboxRelay(template, repository, props).relayOnce();
+
+        assertThat(repository.findById(chat.getId())).get()
+                .extracting(NotificationDelivery::getBody).isEqualTo("둘째 메시지");
     }
 }

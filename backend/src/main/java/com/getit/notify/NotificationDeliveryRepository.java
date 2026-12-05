@@ -37,9 +37,35 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
     Optional<NotificationDelivery> findByDeliveryKey(String deliveryKey);
 
     /**
-     * 릴레이가 읽은 뒤 바뀌지 않은 줄만 지운다. 소비자가 그 사이 {@code DeliveryRescheduler}로 줄을
-     * 되돌렸다면 {@code next_attempt_at}이 움직였거나 {@code abandoned_at}이 찍혔으므로 0건이
-     * 삭제되고, 그 줄은 나중에 다시 나간다(중복은 있어도 유실은 없다).
+     * 채팅 합치기 갱신(설계 §6.5). 줄의 내용만 바꾸고 {@code next_attempt_at}은 미루지 않는다.
+     *
+     * <p>엔터티 더티 체킹을 쓰지 않는다. 갱신하려고 찾은 줄을 그 사이 릴레이가 지웠다면 커밋 때
+     * {@code UPDATE}가 0건이 되어 낙관적 잠금 실패로 호출자(채팅 전송) 트랜잭션이 깨진다. 이 조건부
+     * 갱신은 0건을 돌려줄 뿐이고, 호출자가 새 줄을 만든다. 갱신한 행의 잠금은 커밋까지 쥐므로, 갱신이
+     * 1건이면 릴레이가 그 줄을 옛 내용으로 지울 수 없다({@link #deleteIfUnchanged}).
+     *
+     * @return 갱신한 행 수(0 또는 1)
+     */
+    @Transactional
+    @Modifying
+    @Query(value = """
+            UPDATE notification_delivery
+               SET title = :title, body = :body, path = :path
+             WHERE id = :id AND abandoned_at IS NULL
+            """, nativeQuery = true)
+    int refreshContent(@Param("id") Long id, @Param("title") String title, @Param("body") String body,
+            @Param("path") String path);
+
+    /**
+     * 릴레이가 읽은 뒤 바뀌지 않은 줄만 지운다. 그 사이 바뀌었다면 0건이 삭제되고 그 줄은 나중에 다시
+     * 나간다(중복은 있어도 유실은 없다).
+     * <ul>
+     *   <li>소비자가 {@code DeliveryRescheduler}로 줄을 되돌렸다: {@code next_attempt_at}이 움직였거나
+     *       {@code abandoned_at}이 찍혔다.
+     *   <li>채팅 합치기가 내용을 바꿨다({@link #refreshContent}): 제목·본문·경로가 읽은 값과 다르다. 릴레이는
+     *       옛 내용을 보냈으므로 지우면 가장 최근 메시지의 푸시가 나가지 않는다. 비교는 바이트 단위다 —
+     *       컬럼 정렬(utf8mb4_0900_ai_ci)은 대소문자·악센트를 같게 본다.
+     * </ul>
      */
     @Transactional
     @Modifying
@@ -47,7 +73,11 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
             DELETE FROM notification_delivery
              WHERE id = :id AND next_attempt_at = :nextAttemptAt
                AND attempt_count = :attemptCount AND abandoned_at IS NULL
+               AND CAST(title AS BINARY) = CAST(:title AS BINARY)
+               AND CAST(body AS BINARY) = CAST(:body AS BINARY)
+               AND CAST(path AS BINARY) <=> CAST(:path AS BINARY)
             """, nativeQuery = true)
     int deleteIfUnchanged(@Param("id") Long id, @Param("nextAttemptAt") Instant nextAttemptAt,
-            @Param("attemptCount") int attemptCount);
+            @Param("attemptCount") int attemptCount, @Param("title") String title,
+            @Param("body") String body, @Param("path") String path);
 }

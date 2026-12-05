@@ -148,9 +148,12 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
      * <p>3단계(채팅 푸시)가 이 메서드를 쓴다. 원본 알림이 없는 경우가 있어
      * {@code notificationId}는 {@code null}을 허용한다.
      *
-     * <p><b>{@code dedupKey}를 넘길 때는 활성 트랜잭션 안에서 불러야 한다.</b> 갱신 분기는 JPA
-     * 더티 체킹에 기대고 별도로 {@code save}하지 않는다 — 트랜잭션이 없으면 조회한 엔터티가
-     * detached 상태라 {@code refresh(...)}가 조용히 아무 효과도 없이 끝나고 갱신이 사라진다.
+     * <p>갱신은 엔터티 더티 체킹이 아니라 조건부 {@code UPDATE}다
+     * ({@link NotificationDeliveryRepository#refreshContent}). 찾은 줄을 릴레이가 그 사이 지웠다면
+     * 0건이 돌아오고 새 줄을 만든다 — 더티 체킹이면 커밋 때 낙관적 잠금 실패로 호출자 트랜잭션이
+     * 깨진다. 내용만 바꾸고 {@code next_attempt_at}·{@code attempt_count}는 건드리지 않는다. 계속 미루면
+     * 쉬지 않고 대화하는 방의 푸시가 영영 나가지 않는다(설계 §6.5). 반대 순서(릴레이가 읽은 뒤 갱신)는
+     * 릴레이의 조건부 삭제가 내용까지 비교해 막는다({@code deleteIfUnchanged}).
      */
     public void enqueue(Long userId, String channel, Long notificationId, String title,
             String body, String path, String dedupKey, Instant now, int priority) {
@@ -158,8 +161,9 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
         if (dedupKey != null) {
             var existing = deliveryRepository
                     .findByUserIdAndChannelAndDedupKey(userId, channel, dedupKey);
-            if (existing.isPresent()) {
-                existing.get().refresh(clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath);
+            // 찾은 뒤 릴레이가 그 줄을 지웠다면 0건이다. 그때는 아래에서 새 줄을 만든다.
+            if (existing.isPresent() && deliveryRepository.refreshContent(existing.get().getId(),
+                    clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath) == 1) {
                 return;
             }
         }

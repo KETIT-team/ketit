@@ -126,20 +126,25 @@ class DeliveryReschedulerTest {
     @DisplayName("릴레이가 읽은 뒤 되돌려진 줄은 조건부 삭제가 지우지 않고, 그대로인 줄은 지운다")
     void conditionalDeleteSkipsRescheduledRow() {
         String key = UUID.randomUUID().toString();
-        NotificationDelivery read = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH",
-                null, "제목", "본문", null, null, Instant.now().minusSeconds(10), 0, key));
-        NotificationDelivery untouched = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH",
+        Long readId = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH",
+                null, "제목", "본문", null, null, Instant.now().minusSeconds(10), 0, key)).getId();
+        Long untouchedId = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH",
                 null, "제목", "본문", null, null, Instant.now().minusSeconds(10), 0,
-                UUID.randomUUID().toString()));
+                UUID.randomUUID().toString())).getId();
+        // 릴레이처럼 DB에서 다시 읽은 값으로 지운다. 메모리의 Instant는 나노초까지 가질 수 있어(리눅스)
+        // DATETIME(6)에 반올림된 저장값과 달라지고, 그러면 그대로인 줄도 지워지지 않는다.
+        NotificationDelivery read = repository.findById(readId).orElseThrow();
 
         rescheduler.retryLater(message(key, 0));
 
         assertThat(repository.deleteIfUnchanged(read.getId(), read.getNextAttemptAt(),
-                read.getAttemptCount())).isZero();
+                read.getAttemptCount(), read.getTitle(), read.getBody(), read.getPath())).isZero();
         NotificationDelivery after = repository.findByDeliveryKey(key).orElseThrow();
         assertThat(after.getNextAttemptAt()).isAfter(Instant.now().plus(Duration.ofMinutes(4)));
+        NotificationDelivery untouched = repository.findById(untouchedId).orElseThrow();
         assertThat(repository.deleteIfUnchanged(untouched.getId(), untouched.getNextAttemptAt(),
-                untouched.getAttemptCount())).isEqualTo(1);
+                untouched.getAttemptCount(), untouched.getTitle(), untouched.getBody(),
+                untouched.getPath())).isEqualTo(1);
         assertThat(repository.findById(untouched.getId())).isEmpty();
     }
 

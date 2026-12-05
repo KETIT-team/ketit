@@ -118,4 +118,43 @@ class NotificationDeliveryRepositoryTest {
                 USER, "WEB_PUSH", null, "제목", "본문", null, null, nextAttemptAt,
                 priority, UUID.randomUUID().toString()));
     }
+
+    @Test
+    @DisplayName("채팅 합치기 갱신은 내용만 바꾸고 다음 시도 시각·횟수는 그대로 두며, 없는 줄이면 0건이다")
+    void refreshContentKeepsNextAttemptAt() {
+        Long id = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH", null, "새 메시지",
+                "첫 메시지", "/chat/12", "CHAT_ROOM:12", NOW.plusSeconds(3), 0,
+                UUID.randomUUID().toString())).getId();
+
+        assertThat(repository.refreshContent(id, "새 메시지", "둘째 메시지", "/chat/12")).isEqualTo(1);
+        assertThat(repository.refreshContent(id + 1_000_000, "x", "y", null)).isZero();
+
+        NotificationDelivery row = repository.findById(id).orElseThrow();
+        assertThat(row.getBody()).isEqualTo("둘째 메시지");
+        assertThat(row.getNextAttemptAt()).isEqualTo(NOW.plusSeconds(3));
+        assertThat(row.getAttemptCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("조건부 삭제는 읽은 뒤 내용이 바뀐 줄을 지우지 않는다(대소문자만 달라도), 경로가 NULL인 그대로인 줄은 지운다")
+    void deleteIfUnchangedComparesContentByBytes() {
+        NotificationDelivery chat = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH", null,
+                "새 메시지", "ok", "/chat/12", "CHAT_ROOM:12", NOW, 0, UUID.randomUUID().toString()));
+        NotificationDelivery plain = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH", null,
+                "제목", "본문", null, null, NOW, 0, UUID.randomUUID().toString()));
+        NotificationDelivery chatRead = repository.findById(chat.getId()).orElseThrow();
+        NotificationDelivery plainRead = repository.findById(plain.getId()).orElseThrow();
+
+        // 정렬(utf8mb4_0900_ai_ci)로는 같은 값이지만 바이트로는 다르다.
+        repository.refreshContent(chat.getId(), "새 메시지", "OK", "/chat/12");
+
+        assertThat(repository.deleteIfUnchanged(chatRead.getId(), chatRead.getNextAttemptAt(),
+                chatRead.getAttemptCount(), chatRead.getTitle(), chatRead.getBody(), chatRead.getPath()))
+                .isZero();
+        assertThat(repository.deleteIfUnchanged(plainRead.getId(), plainRead.getNextAttemptAt(),
+                plainRead.getAttemptCount(), plainRead.getTitle(), plainRead.getBody(), plainRead.getPath()))
+                .isEqualTo(1);
+        assertThat(repository.findById(chat.getId())).isPresent();
+        assertThat(repository.findById(plain.getId())).isEmpty();
+    }
 }
