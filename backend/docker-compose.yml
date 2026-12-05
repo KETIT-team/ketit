@@ -33,6 +33,8 @@ services:
   rabbitmq:
     image: rabbitmq:4.3-management-alpine
     container_name: getit-rabbitmq
+    # 노드 이름(rabbit@<호스트 이름>)을 고정한다. 바뀌면 같은 볼륨에서 빈 노드로 떠 큐 내용과 DLQ가 사라진다.
+    hostname: rabbitmq
     ports:
       - "5672:5672"
       # 관리 UI는 로컬 호스트에서만 연다.

@@ -52,6 +52,10 @@ services:
   rabbitmq:
     image: rabbitmq:4.3-management-alpine
     container_name: ${STACK:-getit}-rabbitmq
+    # 노드 이름(rabbit@<호스트 이름>)이 데이터 디렉터리 이름이다. 고정하지 않으면 컨테이너를 다시 만들 때마다
+    # 호스트 이름(컨테이너 ID)이 바뀌어 같은 볼륨에서 빈 노드로 뜨고, 확정 뒤 아웃박스에서 지운 메시지와
+    # DLQ가 사라진다. 운영·개발은 compose 프로젝트(네트워크)가 달라 같은 이름이어도 부딪치지 않는다.
+    hostname: rabbitmq
     restart: unless-stopped
     environment:
       # 백엔드가 읽는 SPRING_RABBITMQ_USERNAME/PASSWORD와 같은 값을 env 파일에 둔다.
@@ -103,8 +107,10 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      # 브로커는 기동 순서만 맞추고 건강 상태를 기다리지 않는다. 브로커 장애가 거래를 막지 않는다는
+      # 설계 §2를 기동에도 적용한다 — 브로커 없이 떠도 아웃박스에 쌓였다가 브로커가 오면 이어서 나간다.
       rabbitmq:
-        condition: service_healthy
+        condition: service_started
 
   nginx:
     image: nginx:1.27-alpine
