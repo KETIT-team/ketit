@@ -23,6 +23,11 @@ import org.springframework.web.client.RestClient;
  * {@link RuntimeException}</b>이며 접수 여부를 모르는 상태다. 솔라피에는 멱등키가 없어서
  * 발송 키를 {@code customFields}에 싣고 {@link #findAccepted}로 되묻는다.
  *
+ * <p><b>4xx도 지금은 {@link RuntimeException}이다</b> — {@code retrieve()}의 기본 상태 처리가 본문을
+ * 읽기 전에 던진다. 그래서 소비자는 4xx를 전송 실패로 보고 5회까지 재시도한다(매번 조회 먼저).
+ * 솔라피가 미등록 발신번호·잔액 부족을 4xx로 주는지 200 + statusCode로 주는지는 배포 전 실호출에서
+ * 확인한 뒤 분기를 정한다(solapi-sms-contract.md "배포 전 실호출에서 확인할 것").
+ *
  * <p>{@code @Primary}인 이유는 대체 발송기와의 경쟁 때문이다.
  * {@code @ConditionalOnMissingBean}은 자동설정 클래스에서만 평가 순서가 보장되므로, 실제
  * 구현 쪽에서 우선순위를 명시해 두 빈이 함께 남는 상황을 없앤다.
