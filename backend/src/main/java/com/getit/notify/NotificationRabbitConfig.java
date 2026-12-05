@@ -1,5 +1,8 @@
 package com.getit.notify;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
@@ -11,7 +14,14 @@ import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.amqp.autoconfigure.RabbitTemplateCustomizer;
+import org.springframework.boot.actuate.endpoint.SecurityContext;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.health.actuate.endpoint.AdditionalHealthEndpointPath;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroup;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroupsPostProcessor;
+import org.springframework.boot.health.actuate.endpoint.HttpCodeStatusMapper;
+import org.springframework.boot.health.actuate.endpoint.StatusAggregator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -41,6 +51,9 @@ public class NotificationRabbitConfig {
 
     private static final int DELIVERY_LIMIT = 3;
 
+    /** Boot RabbitMQ 지표의 이름. {@code rabbitHealthIndicator}/{@code rabbitHealthContributor} 빈에서 온다. */
+    static final String BROKER_HEALTH = "rabbit";
+
     @Bean
     DirectExchange notifyDeadLetterExchange() {
         return new DirectExchange(DLX, true, false);
@@ -69,6 +82,59 @@ public class NotificationRabbitConfig {
     @Bean
     Binding notifyDlqSmsBinding(Queue notifyDeadLetterQueue, DirectExchange notifyDeadLetterExchange) {
         return BindingBuilder.bind(notifyDeadLetterQueue).to(notifyDeadLetterExchange).with(SMS_QUEUE);
+    }
+
+    /**
+     * RabbitMQ 지표({@code rabbit})를 루트 {@code /actuator/health}의 집계에서 뺀다. 브로커 상태는
+     * {@code notify} 그룹(application.yml)에서만 본다.
+     *
+     * <p>브로커가 죽어도 거래는 아웃박스에만 쓰므로 멈추지 않는다(설계 §7). 루트에 넣으면 그 동안 앱이
+     * 503 DOWN으로 보이고, 루트가 UP인지 보는 배포 게이트(Jenkinsfile)도 막힌다. Boot 4.1에는 루트에서
+     * 지표를 빼는 프로퍼티가 없어(그룹의 include·exclude만 있다) 루트 그룹의 소속 판정만 감싼다.
+     */
+    @Bean
+    HealthEndpointGroupsPostProcessor notifyBrokerOutOfRootHealth() {
+        return groups -> {
+            Map<String, HealthEndpointGroup> additional = new LinkedHashMap<>();
+            for (String name : groups.getNames()) {
+                additional.put(name, groups.get(name));
+            }
+            return HealthEndpointGroups.of(new WithoutMember(groups.getPrimary(), BROKER_HEALTH), additional);
+        };
+    }
+
+    /** 한 지표만 빼고 나머지는 원래 그룹에 맡긴다. */
+    private record WithoutMember(HealthEndpointGroup delegate, String excluded) implements HealthEndpointGroup {
+
+        @Override
+        public boolean isMember(String name) {
+            return !excluded.equals(name) && delegate.isMember(name);
+        }
+
+        @Override
+        public boolean showComponents(SecurityContext securityContext) {
+            return delegate.showComponents(securityContext);
+        }
+
+        @Override
+        public boolean showDetails(SecurityContext securityContext) {
+            return delegate.showDetails(securityContext);
+        }
+
+        @Override
+        public StatusAggregator getStatusAggregator() {
+            return delegate.getStatusAggregator();
+        }
+
+        @Override
+        public HttpCodeStatusMapper getHttpCodeStatusMapper() {
+            return delegate.getHttpCodeStatusMapper();
+        }
+
+        @Override
+        public @Nullable AdditionalHealthEndpointPath getAdditionalPath() {
+            return delegate.getAdditionalPath();
+        }
     }
 
     /** 발행은 소비자와 다른 연결로 한다. Boot에는 이 설정의 프로퍼티가 없어 커스터마이저로 건다. */

@@ -85,6 +85,16 @@ spring:
     virtual:
       enabled: true
 
+management:
+  endpoint:
+    health:
+      group:
+        # 브로커 상태는 /actuator/health/notify에서 본다. 루트 /actuator/health에서는 뺀다
+        # (NotificationRabbitConfig#notifyBrokerOutOfRootHealth) — 브로커가 죽어도 거래는 아웃박스에만 쓰므로
+        # 계속되고(설계 §7), 배포 게이트(Jenkinsfile)는 루트가 UP인지 본다.
+        notify:
+          include: rabbit
+
 server:
   port: ${SERVER_PORT:8080}
   tomcat:
@@ -133,6 +143,9 @@ getit:
     relay-tick: PT1S
     chat-coalesce-window: PT3S
     confirm-timeout: PT10S
+    # 소비자가 DB 같은 기반 장애로 처리하지 못한 메시지를 큐로 돌려보내기 전 대기. 연속 실패마다 다음 값,
+    # 마지막 값에서 멈춘다. nack이라 쿼럼 큐 배달 횟수를 올리지 않는다(ConsumerBackoff).
+    consumer-backoff: PT1S,PT2S,PT5S
 
   scheduling:
     # 대사·만료·복구 스캔. 끄면 UNKNOWN 결제가 영원히 미확정으로 남으므로 운영에서는 켜 둔다.
