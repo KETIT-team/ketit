@@ -103,12 +103,14 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
      * <p>{@code attemptCount}는 그대로 둔다 — 1단계에서는 {@code dedupKey}가 항상 NULL이라 이
      * 메서드가 호출되지 않으므로 무해하지만, 3단계에서 이미 여러 번 실패한 묶음에 새 메시지가
      * 도착하면 남은 재시도 여유 없이 곧바로 포기 판정에 가까워질 수 있다.
+     *
+     * <p>{@code nextAttemptAt}도 건드리지 않는다. 계속 미루면 쉬지 않고 대화하는 방의 푸시가 영영
+     * 나가지 않는다(설계 §6.5).
      */
-    void refresh(String title, String body, String path, Instant nextAttemptAt) {
+    void refresh(String title, String body, String path) {
         this.title = title;
         this.body = body;
         this.path = path;
-        this.nextAttemptAt = nextAttemptAt;
     }
 
     /**
@@ -157,6 +159,10 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
 
     public String getDedupKey() {
         return dedupKey;
+    }
+
+    public Instant getNextAttemptAt() {
+        return nextAttemptAt;
     }
 
     public int getAttemptCount() {

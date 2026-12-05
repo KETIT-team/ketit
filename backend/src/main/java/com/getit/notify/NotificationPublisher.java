@@ -2,6 +2,8 @@ package com.getit.notify;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 /**
@@ -31,13 +33,19 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
     private final NotificationRepository notificationRepository;
     private final NotificationDeliveryRepository deliveryRepository;
     private final List<NotificationChannel> channels;
+    private final NotificationTransportProperties properties;
+    private final ApplicationEventPublisher events;
 
     public NotificationPublisher(NotificationRepository notificationRepository,
             NotificationDeliveryRepository deliveryRepository,
-            List<NotificationChannel> channels) {
+            List<NotificationChannel> channels,
+            NotificationTransportProperties properties,
+            ApplicationEventPublisher events) {
         this.notificationRepository = notificationRepository;
         this.deliveryRepository = deliveryRepository;
         this.channels = channels;
+        this.properties = properties;
+        this.events = events;
     }
 
     /**
@@ -62,8 +70,13 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
                 // 보낼 수 없는 채널의 줄을 애초에 만들지 않는다. 만들면 일꾼이 집어서 지운다.
                 continue;
             }
+            // 이름표는 문자 줄에만 붙인다(§6.4). 붙인 뒤에 자르므로 이름표가 잘리지 않는다.
+            String rowTitle = NotificationChannelSetting.SMS.equals(channel.name())
+                    ? SmsSubjectLabel.prefix(type, refId).map(p -> p + clippedTitle)
+                            .orElse(clippedTitle)
+                    : clippedTitle;
             enqueue(userId, channel.name(), saved.getId(),
-                    clippedTitle, clippedBody, clippedPath, null, now);
+                    rowTitle, clippedBody, clippedPath, null, now, priorityOf(type));
         }
     }
 
@@ -119,7 +132,12 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
                 .filter(channel -> channel.canSend(userId))
                 .findFirst()
                 .ifPresent(channel -> enqueue(userId, channel.name(), saved.getId(), clippedTitle,
-                        clippedBody, clippedPath, dedupKey, Instant.now()));
+                        clippedBody, clippedPath, dedupKey, Instant.now(), priorityOf(type)));
+    }
+
+    /** 가격 제안 수락만 먼저 꺼낸다(설계 §5). */
+    private static int priorityOf(String type) {
+        return "OFFER_ACCEPTED".equals(type) ? 1 : 0;
     }
 
     /**
@@ -135,18 +153,22 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
      * detached 상태라 {@code refresh(...)}가 조용히 아무 효과도 없이 끝나고 갱신이 사라진다.
      */
     public void enqueue(Long userId, String channel, Long notificationId, String title,
-            String body, String path, String dedupKey, Instant now) {
+            String body, String path, String dedupKey, Instant now, int priority) {
         String clippedPath = clip(path, PATH_MAX);
         if (dedupKey != null) {
             var existing = deliveryRepository
                     .findByUserIdAndChannelAndDedupKey(userId, channel, dedupKey);
             if (existing.isPresent()) {
-                existing.get().refresh(clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath, now);
+                existing.get().refresh(clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath);
                 return;
             }
         }
+        // 합치기 키가 있는 줄은 창이 끝난 뒤에 나간다(§6.5). 갱신은 이 시각을 미루지 않는다.
+        Instant firstAttemptAt = dedupKey == null ? now : now.plus(properties.chatCoalesceWindow());
         deliveryRepository.save(NotificationDelivery.create(userId, channel, notificationId,
-                clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath, dedupKey, now));
+                clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath, dedupKey, firstAttemptAt,
+                priority, UUID.randomUUID().toString()));
+        events.publishEvent(new NotificationEnqueuedEvent());
     }
 
     /**

@@ -29,7 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 커밋 경계를 사이에 두고 관찰해야 드러나므로 {@link TransactionTemplate}으로 경계를 직접 잡는다.
  */
 @SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, NotificationPublishTest.CountingListener.class})
 @TestPropertySource(properties = "getit.scheduling.enabled=false")
 class NotificationPublishTest {
 
@@ -49,6 +49,23 @@ class NotificationPublishTest {
 
     @MockitoBean
     private SmsSender smsSender;
+
+    @Autowired
+    private CountingListener listener;
+
+    /** 커밋 뒤에 처리된 신호를 센다. Task 4의 릴레이 깨움과 같은 조건으로 받는다. */
+    @org.springframework.stereotype.Component
+    static class CountingListener {
+        final java.util.concurrent.atomic.AtomicInteger count =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        @org.springframework.transaction.event.TransactionalEventListener(
+                phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT,
+                fallbackExecution = true)
+        void on(NotificationEnqueuedEvent event) {
+            count.incrementAndGet();
+        }
+    }
 
     @BeforeEach
     @AfterEach
@@ -135,6 +152,72 @@ class NotificationPublishTest {
                 .param("id", VERIFIED).query(String.class).single();
         assertThat(stored).isEqualTo(body.substring(0, 499));
         assertThat(Character.isHighSurrogate(stored.charAt(stored.length() - 1))).isFalse();
+    }
+
+    @Test
+    @DisplayName("문자 줄만 이름표를 달고, 120자 제목도 이름표가 살아남는다")
+    void smsRowCarriesLabelAndPrefixSurvivesClip() {
+        enableSms(VERIFIED);
+        String longTitle = "가".repeat(120);
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            notifications.notify(VERIFIED, "PURCHASE_DONE", 123L, "결제가 완료되었습니다", "본문", null);
+            notifications.notify(VERIFIED, "PURCHASE_DONE", 124L, longTitle, "본문", null);
+        });
+
+        var titles = jdbcClient.sql("""
+                SELECT title FROM notification_delivery
+                 WHERE user_id = :id AND channel = 'SMS' ORDER BY id
+                """).param("id", VERIFIED).query(String.class).list();
+        assertThat(titles.get(0)).isEqualTo("[주문 #123] 결제가 완료되었습니다");
+        assertThat(titles.get(1)).hasSizeLessThanOrEqualTo(120).startsWith("[주문 #124] ");
+        assertThat(jdbcClient.sql("SELECT title FROM notification WHERE user_id = :id ORDER BY id")
+                .param("id", VERIFIED).query(String.class).list().get(0))
+                .isEqualTo("결제가 완료되었습니다");
+    }
+
+    @Test
+    @DisplayName("줄마다 delivery_key가 다르고 우선순위는 OFFER_ACCEPTED만 1이다")
+    void rowsGetDistinctKeysAndPriority() {
+        enableSms(VERIFIED);
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            notifications.notify(VERIFIED, "OFFER_ACCEPTED", 1L, "수락", "본문", null);
+            notifications.notify(VERIFIED, "OFFER_REJECTED", 2L, "거절", "본문", null);
+        });
+
+        var rows = jdbcClient.sql("""
+                SELECT delivery_key, priority FROM notification_delivery
+                 WHERE user_id = :id AND channel = 'SMS' ORDER BY id
+                """).param("id", VERIFIED)
+                .query((rs, n) -> new Object[] {rs.getString(1), rs.getInt(2)}).list();
+        assertThat(rows).hasSize(2);
+        assertThat((String) rows.get(0)[0]).isNotEqualTo((String) rows.get(1)[0])
+                .matches("[0-9a-f-]{36}");
+        assertThat(rows.get(0)[1]).isEqualTo(1);
+        assertThat(rows.get(1)[1]).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("커밋 뒤에 대기줄 신호가 가고 롤백이면 가지 않는다")
+    void publishesEnqueuedEventAfterCommitOnly() {
+        enableSms(VERIFIED);
+        listener.count.set(0);
+
+        assertThatThrownBy(() -> new TransactionTemplate(transactionManager)
+                .executeWithoutResult(status -> {
+                    notifications.notify(VERIFIED, "AGENT_MATCHED", 1L, "체결", "본문", null);
+                    throw new IllegalStateException("의도적 롤백");
+                })).isInstanceOf(IllegalStateException.class);
+        assertThat(listener.count.get()).isZero();
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            notifications.notify(VERIFIED, "AGENT_MATCHED", 1L, "체결", "본문", null);
+            notifications.notify(VERIFIED, "AGENT_MATCHED", 2L, "체결", "본문", null);
+            notifications.notify(VERIFIED, "AGENT_MATCHED", 3L, "체결", "본문", null);
+            assertThat(listener.count.get()).isZero();
+        });
+        assertThat(listener.count.get()).isGreaterThanOrEqualTo(1);
     }
 
     @Test
