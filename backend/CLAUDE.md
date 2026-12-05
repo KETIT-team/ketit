@@ -67,7 +67,7 @@ V60 ~       BE-3  매물·탐색
 
 ## 트랜잭션 규약
 
-**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`, `NotificationDeliveryWorker`/`NotificationDeliveryService`가 같은 모양이다.
+**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`, `NotificationDeliveryWorker`/`NotificationDeliveryService`(전송 방식이 `db`일 때)가 같은 모양이다. 기본 `rabbit`에서는 `OutboxRelay`가 대기 항목을 브로커로 옮기고 `PushConsumer`·`SmsConsumer`가 바깥 호출을 맡는다.
 
 알림이 그 대표 사례다(`AP-NOTIFY-001`, `com.getit.notify` 패키지).
 

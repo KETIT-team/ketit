@@ -141,7 +141,7 @@ Optional<Listing> findByIdForUpdate(@Param("id") Long id);
 ```
 
 - 마커가 이미 있으면 원 호출을 재전송하지 않고 조회 전용 복구 경로로만 진행한다.
-- 알림은 다르다 — `notification`과 발송 대기 항목은 결과 트랜잭션 안에 커밋하고, 발송은 그 뒤 스케줄러가 회원이 켠 채널로 수행한다(`AP-NOTIFY-001`). 위 3단계 마커 절차는 SSAFY 금융망(정산 이체·1원 인증) 호출에만 해당하고 알림 발송에는 적용되지 않는다.
+- 알림은 다르다 — `notification`과 발송 대기 항목은 결과 트랜잭션 안에 커밋하고, 발송은 그 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 회원이 켠 채널로 수행한다(`AP-NOTIFY-001`). 위 3단계 마커 절차는 SSAFY 금융망(정산 이체·1원 인증) 호출에만 해당하고 알림 발송에는 적용되지 않는다.
 - 자세한 절차는 `docs/api/trade-api.md` §1.7과 `docs/sequences/automatic-purchase-sequences.md`가 정본이다.
 
 ---

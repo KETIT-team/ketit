@@ -95,7 +95,7 @@
 | AP-TEST-001 | MySQL concurrency proves one order per listing and one successful order per agent. |
 | AP-TEST-002 | Contract doubles cover success, decline, timeout, lost response, delayed result, and malformed response. |
 | AP-TEST-003 | Restart recovery and refund-transfer compensation are verified. |
-| AP-TEST-004 | Scheduler-side secondary channel (web push/SMS) delivery failure is verified not to alter the transaction result. |
+| AP-TEST-004 | Relay/consumer-side secondary channel (web push/SMS) delivery failure is verified not to alter the transaction result. |
 
 ## 2. 액터
 
@@ -363,8 +363,8 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
   - 실제 SSAFY 금융망은 소수의 수동 샌드박스 시나리오로 요청·응답 필드와 임의 금액 즉시 결제 지원 여부를 확인한다.
 - **AP-TEST-003** 재시작 복구와 환불 이체 보상을 검증한다.
   - 선점 직후와 카드 승인 직후 서버가 종료되는 상황을 만들고, 재시작 후 `REQUESTED`·`UNKNOWN` 복구가 새 승인을 발행하지 않음을 확인한다. 복구 불가 승인 건은 구매자 계좌 환불 이체 보상으로 끝나는지 확인한다.
-- **AP-TEST-004** 스케줄러의 보조 채널(웹 푸시·SMS) 발송 실패가 거래 결과를 바꾸지 않음을 검증한다.
-  - 웹 알림과 발송 대기 항목의 저장은 결과 트랜잭션 안에, 보조 채널 발송은 그 밖 스케줄러에 있음을 확인한다.
+- **AP-TEST-004** 발송 경로(릴레이·소비자)의 보조 채널(웹 푸시·SMS) 발송 실패가 거래 결과를 바꾸지 않음을 검증한다.
+  - 웹 알림과 발송 대기 항목의 저장은 결과 트랜잭션 안에, 보조 채널 발송은 그 밖 릴레이·소비자에 있음을 확인한다.
 
 ## 10. 인수 조건
 
@@ -449,7 +449,7 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
 | AC-AP-TEST-001 | Testcontainers MySQL, 같은 매물을 노리는 동시 매칭 스레드 여러 개와 서로 다른 두 매물이 같은 에이전트를 동시에 선택하는 시나리오 | 동시성 테스트 실행 | 매물당 order 1건, 에이전트당 성공 order 1건, 두 번째 선점은 조건부 갱신 0행으로 건너뜀, 기관거래고유번호 유일 | 체결된 건 수와 같은 승인 호출 수, 초과 0회 | 체결 건만 알림 | 이중 승인 0회 |
 | AC-AP-TEST-002 | 가짜 금융망 계약 더블 | 성공·명확한 실패·타임아웃·응답 유실·지연 확정·잘못된 응답 시나리오를 각각 실행 | 각 시나리오가 AP-PAY-003부터 AP-PAY-007까지의 기대 상태와 정확히 일치 | 시나리오별 승인 1회, 이력 조회는 규정 횟수 | 시나리오별 기대 알림 | 시나리오별 기대 승인 결과 |
 | AC-AP-TEST-003 | 선점 직후와 승인 직후 종료되는 서버 | 재시작 복구와 복구 불가 승인 건 처리 | REQUESTED와 UNKNOWN이 새 승인 없이 확정, 복구 불가 건은 refund REQUESTED(order_id NULL)에서 SUCCEEDED와 payment CANCELLED로 종결 | 재시작 후 승인 0회, 보상 이체 1회 | 확정과 보상 환불 알림 | 이중 승인 0회 |
-| AC-AP-TEST-004 | 커밋된 성공 주문과 실패하도록 설정한 보조 채널(웹 푸시·SMS) 더블 | 스케줄러가 트랜잭션 밖에서 보조 채널 발송 시도 | payment·order·listing·agent 상태가 모두 불변, notification 행 유지, 롤백 0회 | 보조 채널 1회 실패 | 웹 알림으로 동일 내용 확인 | 승인 결과 불변 |
+| AC-AP-TEST-004 | 커밋된 성공 주문과 실패하도록 설정한 보조 채널(웹 푸시·SMS) 더블 | 릴레이·소비자가 트랜잭션 밖에서 보조 채널 발송 시도 | payment·order·listing·agent 상태가 모두 불변, notification 행 유지, 롤백 0회 | 보조 채널 1회 실패 | 웹 알림으로 동일 내용 확인 | 승인 결과 불변 |
 
 ## 11. 추적성 매트릭스
 
@@ -513,7 +513,7 @@ Task 1–5 산출물의 교차 정합 결과다. 각 `AP-*` 요구사항은 아�
 | TRACE-AP-TEST-001 | 검증 대상 제약: `ux_order_listing`, `ux_payment_agent`, `ux_order_agent`, `ux_payment_provider_idem`, `ux_payment_provider_order`와 `listing` 행 잠금·조건부 `agent` 갱신의 동시성 효과 | 내부: 매칭 선점 경로 전체(Testcontainers MySQL) | SEQ-09, SEQ-10 | §10.6 AC-AP-TEST-001 |
 | TRACE-AP-TEST-002 | 검증 대상 컬럼: `payment.status`·`unknown_since` + `financial_operation.status`의 여섯 시나리오별 최종값(정산 경로) | 내부: 계약 테스트 더블(제공자 대체) | SEQ-04, SEQ-05, SEQ-06, SEQ-07 | §10.6 AC-AP-TEST-002 |
 | TRACE-AP-TEST-003 | 검증 대상 컬럼: `payment.provider_idempotency_key`, `refund`(`order_id` NULL, `cause = APPROVAL_COMPENSATION`) + 정산 경로는 여전히 `financial_operation.request_started_at`과 `parent_operation_id` 자식 체인 | 내부: 서버 재시작 복구, 승인 후 확정 실패 복구 | SEQ-08, SEQ-14 | §10.6 AC-AP-TEST-003 |
-| TRACE-AP-TEST-004 | 검증 대상: `notification` 행의 커밋 경계와 `payment`·`` `order` ``·`listing`·`agent` 상태 불변 | 내부: 스케줄러가 트랜잭션 밖에서 보조 채널(웹 푸시·SMS) 발송 시도, 더블로 실패 유도 | SEQ-13 | §10.6 AC-AP-TEST-004 |
+| TRACE-AP-TEST-004 | 검증 대상: `notification` 행의 커밋 경계와 `payment`·`` `order` ``·`listing`·`agent` 상태 불변 | 내부: 릴레이·소비자가 트랜잭션 밖에서 보조 채널(웹 푸시·SMS) 발송 시도, 더블로 실패 유도 | SEQ-13 | §10.6 AC-AP-TEST-004 |
 
 ### 11.2 소유자 한정 상태 어휘 매트릭스
 
