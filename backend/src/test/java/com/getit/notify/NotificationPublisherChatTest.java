@@ -23,7 +23,7 @@ class NotificationPublisherChatTest {
     private final NotificationChannel sms = channel("SMS", true);
     private final NotificationTransportProperties properties = new NotificationTransportProperties(
             NotificationTransportProperties.Transport.RABBIT, 20, Duration.ofSeconds(1),
-            Duration.ofSeconds(3), Duration.ofSeconds(10));
+            Duration.ofSeconds(3), Duration.ofSeconds(10), List.of(Duration.ofSeconds(1)));
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final NotificationPublisher publisher = new NotificationPublisher(
             notifications, deliveries, List.of(sms, webPush), properties, events);

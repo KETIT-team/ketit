@@ -1,6 +1,7 @@
 package com.getit.notify;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 
 import com.getit.TestcontainersConfiguration;
 import com.getit.account.SmsSendResult;
@@ -9,11 +10,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,7 +27,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
  * 문자 소비자(설계 §6.3). 실제 RabbitMQ·MySQL을 쓰고 솔라피는 {@link FakeSmsSender}로 바꾼다.
@@ -30,9 +38,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  */
 @SpringBootTest(properties = {
         "getit.scheduling.enabled=true",
-        "getit.notification.relay-tick=PT1H"
+        "getit.notification.relay-tick=PT1H",
+        // DB 장애 재투입 대기를 줄여 배달 한도(3)를 넘는 횟수를 몇 초 안에 재현한다.
+        "getit.notification.consumer-backoff=PT0.1S"
 })
 @Import({TestcontainersConfiguration.class, SmsConsumerTest.FakeSolapi.class})
+// 이 컨텍스트의 소비자가 캐시에 남으면 같은 브로커의 notify.sms를 다른 클래스가 보낸 메시지까지 삼킨다(PushConsumerTest와 같다).
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SmsConsumerTest {
 
     private static final long USER = 6801L;
@@ -48,6 +60,7 @@ class SmsConsumerTest {
     }
 
     @Autowired FakeSmsSender sms;
+    @MockitoSpyBean SmsSendAttemptRepository attemptRepository;
     @Autowired RabbitTemplate rabbitTemplate;
     @Autowired AmqpAdmin amqpAdmin;
     @Autowired JdbcClient jdbcClient;
@@ -342,5 +355,44 @@ class SmsConsumerTest {
         assertThat(sms.sendCount()).isZero();
         assertThat(attemptRows()).isZero();
         assertThat(outboxExists(key)).isFalse();
+    }
+
+    @Test
+    @DisplayName("DB가 배달 한도보다 오래 끊겨도 DLQ로 보내지 않고, 돌아오면 한 번 보낸다")
+    void dbOutageLongerThanDeliveryLimitIsNotDeadLettered() {
+        sms.willReturn(new SmsSendResult.Accepted("MDB"));
+        String key = UUID.randomUUID().toString();
+        // 배달 한도 3을 넘는 6번 동안 DB 연결을 못 얻는다. 마지막 실패에서 스텁을 지워 이후 호출은
+        // 스파이가 진짜 빈으로 넘긴다(리포지터리는 인터페이스라 callRealMethod가 안 된다).
+        int outageCalls = 6;
+        AtomicInteger failures = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (failures.incrementAndGet() >= outageCalls) {
+                Mockito.reset(attemptRepository);
+            }
+            throw new CannotGetJdbcConnectionException("주입한 장애: DB 연결을 얻지 못함");
+        }).when(attemptRepository).findById(key);
+
+        publish(message(key, 0));
+
+        await(() -> completed(key));
+        awaitQueueEmpty();
+        assertThat(failures.get()).isEqualTo(outageCalls);
+        assertThat(sms.sendCount()).isEqualTo(1);
+        assertThat(rabbitTemplate.receive(NotificationRabbitConfig.DLQ, 500)).isNull();
+    }
+
+    @Test
+    @DisplayName("헤더가 깨진 메시지는 배달 한도 뒤 DLQ로 간다")
+    void mappingErrorGoesToDlqAfterLimit() {
+        MessageProperties props = new MessageProperties();
+        props.setHeader("userId", USER); // deliveryKey·channel 없음
+        rabbitTemplate.send(NotificationRabbitConfig.SMS_QUEUE, new Message("{}".getBytes(), props));
+
+        Message dead = rabbitTemplate.receive(NotificationRabbitConfig.DLQ, 15000);
+
+        assertThat(dead).isNotNull();
+        assertThat(rabbitTemplate.receive(NotificationRabbitConfig.DLQ, 300)).isNull();
+        assertThat(sms.sendCount()).isZero();
     }
 }

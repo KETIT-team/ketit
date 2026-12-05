@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
@@ -14,6 +15,9 @@ import com.getit.TestcontainersConfiguration;
 import com.getit.common.time.Utc;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.mockito.Mockito;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,6 +31,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
  * 웹 푸시 소비자(설계 §6.2). 실제 RabbitMQ·MySQL을 쓰고 {@link WebPushSender}만 목으로 바꾼다.
@@ -35,6 +40,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @SpringBootTest(properties = {
         "getit.scheduling.enabled=true",
         "getit.notification.relay-tick=PT1H",
+        // DB 장애 재투입 대기를 줄여 배달 한도(3)를 넘는 횟수를 몇 초 안에 재현한다.
+        "getit.notification.consumer-backoff=PT0.1S",
         "getit.push.vapid.public-key=BCE1z9Oi3ZtD-iVeyClm5Inib0p0JyMS3j-8x6zf6-7tB8LGtwkdrgBShUw22_N0eFQwrVJTb40Jx7RqeuUHDGo",
         "getit.push.vapid.private-key=0_VWi7SefKJPtV9Vl5FzQCGgKL9Gx9u0QBl1F5GUES4",
         "getit.push.vapid.subject=https://j15b105.p.ssafy.io"
@@ -47,6 +54,7 @@ class PushConsumerTest {
     private static final long USER = 6601L;
 
     @MockitoBean WebPushSender sender;
+    @MockitoSpyBean PushSubscriptionRepository subscriptions;
 
     @Autowired RabbitTemplate rabbitTemplate;
     @Autowired AmqpAdmin amqpAdmin;
@@ -175,5 +183,29 @@ class PushConsumerTest {
         assertThat(dead).isNotNull();
         assertThat(rabbitTemplate.receive(NotificationRabbitConfig.DLQ, 300)).isNull();
         verify(sender, never()).send(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("DB가 배달 한도보다 오래 끊겨도 DLQ로 보내지 않고, 돌아오면 보낸다")
+    void dbOutageLongerThanDeliveryLimitIsNotDeadLettered() {
+        subscribe("https://push.example/db-down");
+        when(sender.send(any(), anyString())).thenReturn(201);
+        // 배달 한도 3을 넘는 6번 동안 DB 연결을 못 얻는다. 리포지터리는 인터페이스라 callRealMethod가
+        // 안 되므로, 마지막 실패에서 스텁을 지워 이후 호출이 진짜 빈으로 가게 한다.
+        int outageCalls = 6;
+        AtomicInteger failures = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (failures.incrementAndGet() >= outageCalls) {
+                Mockito.reset(subscriptions);
+            }
+            throw new CannotGetJdbcConnectionException("주입한 장애: DB 연결을 얻지 못함");
+        }).when(subscriptions).existsByUserId(USER);
+
+        publish(message(UUID.randomUUID().toString()));
+
+        verify(sender, timeout(10000).times(1)).send(any(), anyString());
+        assertThat(failures.get()).isEqualTo(outageCalls);
+        assertThat(rabbitTemplate.receive(NotificationRabbitConfig.DLQ, 500)).isNull();
+        awaitQueueEmpty();
     }
 }

@@ -18,8 +18,10 @@ import org.springframework.stereotype.Component;
  *   <li>발송 성공: ACK.
  *   <li>발송 중 예외: 아웃박스로 되돌린 뒤({@link DeliveryRescheduler#retryLater}) ACK. 재시도는 큐의
  *       즉시 재배달이 아니라 5분 뒤 아웃박스를 거치므로 일시 장애에 기기를 두들기지 않는다.
- *   <li>발송 밖의 실패(메시지 변환, 되돌리기 중 DB 오류): ACK하지 않고 {@code basicReject(tag, true)}.
- *       쿼럼 큐의 배달 한도(3)가 차면 브로커가 {@code notify.dlq}로 보낸다.
+ *   <li>발송 밖의 실패는 ACK하지 않고 {@link ConsumerBackoff}가 큐로 돌려보낸다. DB 연결 실패 같은
+ *       기반 장애는 잠시 기다린 뒤 배달 횟수를 올리지 않는 nack으로, 메시지 변환 실패 같은 독 메시지는
+ *       reject로 돌려보내 배달 한도(3)를 넘으면 브로커가 {@code notify.dlq}로 보낸다. DB 재시작 동안
+ *       쌓인 메시지가 몇 초 만에 DLQ로 쓸려 가지 않게 하려는 구분이다.
  * </ul>
  *
  * <p>되돌리기 실패를 삼켜 ACK하면 알림이 조용히 사라진다. 그래서 {@code retryLater}는 발송
@@ -38,10 +40,13 @@ public class PushConsumer {
 
     private final WebPushChannel pushChannel;
     private final DeliveryRescheduler rescheduler;
+    private final ConsumerBackoff backoff;
 
-    PushConsumer(WebPushChannel pushChannel, DeliveryRescheduler rescheduler) {
+    PushConsumer(WebPushChannel pushChannel, DeliveryRescheduler rescheduler,
+            NotificationTransportProperties properties) {
         this.pushChannel = pushChannel;
         this.rescheduler = rescheduler;
+        this.backoff = new ConsumerBackoff(properties.consumerBackoff());
     }
 
     @RabbitListener(queues = NotificationRabbitConfig.PUSH_QUEUE, containerFactory = "notifyListenerFactory")
@@ -62,9 +67,9 @@ public class PushConsumer {
                 }
             }
             channel.basicAck(tag, false);
+            backoff.succeeded();
         } catch (RuntimeException e) {
-            log.error("웹 푸시 메시지를 처리하지 못해 큐로 돌려보낸다. tag={}", tag, e);
-            channel.basicReject(tag, true);
+            backoff.requeue(channel, tag, e, log, NotificationRabbitConfig.PUSH_QUEUE);
         }
     }
 }

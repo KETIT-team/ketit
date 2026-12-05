@@ -32,8 +32,10 @@ import org.springframework.web.client.RestClientResponseException;
  * </ol>
  *
  * <p>ACK하지 않는 경우는 하나다. 메시지 변환·DB 오류·되돌리기 실패처럼 이 처리 자체가 실패한 때는
- * {@code basicReject(tag, true)}로 돌려보낸다. 쿼럼 큐의 배달 한도(3)가 차면 DLQ로 간다. 되돌리기
- * 실패를 삼켜 ACK하면 알림이 조용히 사라지므로, 되돌리기는 발송 {@code try} 밖에서 한다.
+ * {@link ConsumerBackoff}가 큐로 돌려보낸다. DB 연결 실패 같은 기반 장애는 잠시 기다린 뒤 배달 횟수를
+ * 올리지 않는 nack으로(DB가 돌아올 때까지 DLQ로 가지 않는다), 메시지 변환 실패 같은 독 메시지는
+ * reject로 돌려보내 배달 한도(3)가 차면 DLQ로 간다. 되돌리기 실패를 삼켜 ACK하면 알림이 조용히
+ * 사라지므로, 되돌리기는 발송 {@code try} 밖에서 한다.
  *
  * <p>번호·본문은 로그에 남기지 않는다.
  */
@@ -56,15 +58,18 @@ public class SmsConsumer {
     private final SmsSendAttemptRepository attempts;
     private final DeliveryRescheduler rescheduler;
     private final TransactionTemplate inNewTransaction;
+    private final ConsumerBackoff backoff;
 
     SmsConsumer(SmsChannel smsChannel, SmsSender smsSender, SmsSendAttemptRepository attempts,
-            DeliveryRescheduler rescheduler, PlatformTransactionManager transactionManager) {
+            DeliveryRescheduler rescheduler, PlatformTransactionManager transactionManager,
+            NotificationTransportProperties properties) {
         this.smsChannel = smsChannel;
         this.smsSender = smsSender;
         this.attempts = attempts;
         this.rescheduler = rescheduler;
         this.inNewTransaction = new TransactionTemplate(transactionManager);
         this.inNewTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.backoff = new ConsumerBackoff(properties.consumerBackoff());
     }
 
     @RabbitListener(queues = NotificationRabbitConfig.SMS_QUEUE, containerFactory = "notifyListenerFactory")
@@ -73,9 +78,9 @@ public class SmsConsumer {
         try {
             handle(NotificationMessage.fromAmqp(message));
             channel.basicAck(tag, false);
+            backoff.succeeded();
         } catch (RuntimeException e) {
-            log.error("문자 메시지를 처리하지 못해 큐로 돌려보낸다. tag={}", tag, e);
-            channel.basicReject(tag, true);
+            backoff.requeue(channel, tag, e, log, NotificationRabbitConfig.SMS_QUEUE);
         }
     }
 

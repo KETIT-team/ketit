@@ -1,6 +1,7 @@
 package com.getit.notify;
 
 import java.time.Duration;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -14,6 +15,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param relayTick 릴레이 주기
  * @param chatCoalesceWindow 채팅 알림 합치기 창
  * @param confirmTimeout 퍼블리셔 컨펌 대기 한도
+ * @param consumerBackoff 소비자가 DB 같은 기반 장애로 메시지를 처리하지 못했을 때 큐로 돌려보내기 전에
+ *     기다리는 시간. 연속 실패마다 다음 값으로 넘어가고 마지막 값에서 멈춘다({@link ConsumerBackoff})
  */
 @ConfigurationProperties("getit.notification")
 public record NotificationTransportProperties(
@@ -21,7 +24,8 @@ public record NotificationTransportProperties(
         @DefaultValue("20") int relayBatch,
         @DefaultValue("PT1S") Duration relayTick,
         @DefaultValue("PT3S") Duration chatCoalesceWindow,
-        @DefaultValue("PT10S") Duration confirmTimeout) {
+        @DefaultValue("PT10S") Duration confirmTimeout,
+        @DefaultValue({"PT1S", "PT2S", "PT5S"}) List<Duration> consumerBackoff) {
 
     public enum Transport {
         DB, RABBIT

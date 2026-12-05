@@ -9,6 +9,7 @@ import com.getit.TestcontainersConfiguration;
 import com.getit.common.time.Utc;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,7 +40,7 @@ class OutboxRelayTest {
 
     private final NotificationTransportProperties props = new NotificationTransportProperties(
             NotificationTransportProperties.Transport.RABBIT, 20, Duration.ofSeconds(1),
-            Duration.ofSeconds(3), Duration.ofSeconds(10));
+            Duration.ofSeconds(3), Duration.ofSeconds(10), List.of(Duration.ofSeconds(1)));
 
     @BeforeEach
     void setUp() {
