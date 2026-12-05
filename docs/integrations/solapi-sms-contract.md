@@ -35,7 +35,7 @@ signature = HMAC-SHA256(apiSecret, date + salt)
 `POST https://api.solapi.com/messages/v4/send`
 
 ```json
-{ "message": { "to": "01012345678", "from": "01000000000", "text": "[GETIT] 자동구매가 체결되었습니다. 앱에서 주문을 확인해 주세요." } }
+{ "message": { "to": "01012345678", "from": "01000000000", "text": "[GETIT] 자동구매가 체결되었습니다. 앱에서 주문을 확인해 주세요.", "customFields": { "deliveryKey": "<delivery_key>" } } }
 ```
 
 | 필드 | 필수 | 내용 |
@@ -43,7 +43,6 @@ signature = HMAC-SHA256(apiSecret, date + salt)
 | `message.to` | Y | 수신번호(숫자만) |
 | `message.from` | Y | **사전 등록된 발신번호.** 등록되지 않은 번호는 제공자가 거절한다 |
 | `message.text` | Y | 본문. 90바이트를 넘으면 LMS로 과금된다 |
-
 | `message.customFields.deliveryKey` | N | 아웃박스 줄의 `delivery_key`. 접수 여부를 되묻는 열쇠다(아래 "멱등키가 없다") |
 
 응답은 `statusCode`가 `2000`이면 접수 성공이다(`groupId`·`messageId` 동반). **접수 성공은 단말 도달을 뜻하지 않는다** — 이통사 전달 결과는 이 응답이 말하지 않는다.
@@ -67,7 +66,8 @@ signature = HMAC-SHA256(apiSecret, date + salt)
 솔라피에는 멱등키가 없다(출처: 공식 공지·업데이트 노트, 2026-09). 그래서 발송 직후 비정상 종료하면 접수 여부를 알 수 없고, 그냥 다시 보내면 중복 과금·중복 수신이 생긴다. 대신 발송에 `customFields.deliveryKey`를 싣고, 재시도 전에 목록 조회로 같은 키의 접수 메시지가 있는지 묻는다.
 
 - `customFields`는 발송 응답과 목록 조회 응답에 돌아온다. 2026-12-05 실측 1통에서 목록 반영까지 0.2~0.7초였다.
-- 조회: `GET /messages/v4/list?to=<수신번호>&startDate=<ISO 8601 UTC, 초 단위>`. 응답의 `messageList`에서 `customFields.deliveryKey`가 같은 메시지의 `messageId`를 쓴다(`SmsSender.findAccepted`). `messageList`의 모양(messageId를 키로 한 객체인지 배열인지)은 아직 실측으로 기록하지 못해 구현이 둘 다 읽는다.
+- 조회: `GET /messages/v4/list?to=<수신번호>&startDate=<ISO 8601 UTC, 초 단위>&limit=100`. 응답의 `messageList`에서 `customFields.deliveryKey`가 같은 메시지의 `messageId`를 쓴다(`SmsSender.findAccepted`). `messageList`의 모양(messageId를 키로 한 객체인지 배열인지)은 아직 실측으로 기록하지 못해 구현이 둘 다 읽는다.
+- `limit`은 100을 싣는다. 솔라피 목록 API의 최대값을 계약 문서나 공식 문서에서 확인하지 못해 정한 값이다(기본값은 20건 안팎). 쪽 넘김은 하지 않으므로 같은 번호로 그 뒤 100건이 넘게 쌓여 첫 쪽에서 못 찾으면 없는 것으로 보고 다시 보낸다 — 누락이 아니라 중복이 되는 쪽이다.
 - 조회도 HTTP 수준으로 실패할 수 있다. 그때는 `RuntimeException`이며 어떻게 할지는 호출자가 정한다.
 
 ## 실패를 어떻게 다루나

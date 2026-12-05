@@ -34,6 +34,8 @@ public class SolapiSmsSender implements SmsSender {
     private static final Logger log = LoggerFactory.getLogger(SolapiSmsSender.class);
     private static final String SEND_PATH = "/messages/v4/send";
     private static final String LIST_PATH = "/messages/v4/list";
+    /** 목록 조회 한 쪽의 건수. 최대값을 확인하지 못해 정한 값이며 쪽 넘김은 하지 않는다. */
+    private static final int LIST_LIMIT = 100;
     private static final String DELIVERY_KEY_FIELD = "deliveryKey";
 
     /** 접수 성공. 이통사 전달 결과는 이 응답이 말하지 않는다. */
@@ -79,7 +81,8 @@ public class SolapiSmsSender implements SmsSender {
         if (ACCEPTED.equals(statusCode)) {
             return new SmsSendResult.Accepted(String.valueOf(response.get("messageId")));
         }
-        String statusMessage = response == null ? null : (String) response.get("statusMessage");
+        String statusMessage = response == null || response.get("statusMessage") == null
+                ? null : String.valueOf(response.get("statusMessage"));
         // 본문·번호를 로그에 남기지 않는다 — 인증코드와 거래 내용이 그 안에 있다.
         log.warn("솔라피가 접수하지 않았다. statusCode={}, statusMessage={}", statusCode, statusMessage);
         if (RATE_LIMITED.equals(statusCode)) {
@@ -96,6 +99,7 @@ public class SolapiSmsSender implements SmsSender {
                 .uri(uri -> uri.path(LIST_PATH)
                         .queryParam("to", phoneNumber)
                         .queryParam("startDate", startDate)
+                        .queryParam("limit", LIST_LIMIT)
                         .build())
                 .header("Authorization", authorization())
                 .retrieve()

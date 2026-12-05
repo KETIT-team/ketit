@@ -181,6 +181,7 @@ class SolapiSmsSenderTest {
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(queryParam("to", "01012345678"))
                 .andExpect(queryParam("startDate", "2026-12-05T07:21:10Z"))
+                .andExpect(queryParam("limit", "100"))
                 .andExpect(header("Authorization", org.hamcrest.Matchers.startsWith("HMAC-SHA256 ")))
                 .andRespond(withSuccess(LIST_BODY, MediaType.APPLICATION_JSON));
 
