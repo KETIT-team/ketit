@@ -4,8 +4,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface NotificationDeliveryRepository extends JpaRepository<NotificationDelivery, Long> {
 
@@ -33,4 +35,19 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
             Long userId, String channel, String dedupKey);
 
     Optional<NotificationDelivery> findByDeliveryKey(String deliveryKey);
+
+    /**
+     * 릴레이가 읽은 뒤 바뀌지 않은 줄만 지운다. 소비자가 그 사이 {@code DeliveryRescheduler}로 줄을
+     * 되돌렸다면 {@code next_attempt_at}이 움직였거나 {@code abandoned_at}이 찍혔으므로 0건이
+     * 삭제되고, 그 줄은 나중에 다시 나간다(중복은 있어도 유실은 없다).
+     */
+    @Transactional
+    @Modifying
+    @Query(value = """
+            DELETE FROM notification_delivery
+             WHERE id = :id AND next_attempt_at = :nextAttemptAt
+               AND attempt_count = :attemptCount AND abandoned_at IS NULL
+            """, nativeQuery = true)
+    int deleteIfUnchanged(@Param("id") Long id, @Param("nextAttemptAt") Instant nextAttemptAt,
+            @Param("attemptCount") int attemptCount);
 }

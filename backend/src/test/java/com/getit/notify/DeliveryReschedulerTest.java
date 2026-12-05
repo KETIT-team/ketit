@@ -122,6 +122,27 @@ class DeliveryReschedulerTest {
                 Instant.now().plus(Duration.ofMinutes(1)).plusSeconds(2));
     }
 
+    @Test
+    @DisplayName("릴레이가 읽은 뒤 되돌려진 줄은 조건부 삭제가 지우지 않고, 그대로인 줄은 지운다")
+    void conditionalDeleteSkipsRescheduledRow() {
+        String key = UUID.randomUUID().toString();
+        NotificationDelivery read = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH",
+                null, "제목", "본문", null, null, Instant.now().minusSeconds(10), 0, key));
+        NotificationDelivery untouched = repository.saveAndFlush(NotificationDelivery.create(USER, "WEB_PUSH",
+                null, "제목", "본문", null, null, Instant.now().minusSeconds(10), 0,
+                UUID.randomUUID().toString()));
+
+        rescheduler.retryLater(message(key, 0));
+
+        assertThat(repository.deleteIfUnchanged(read.getId(), read.getNextAttemptAt(),
+                read.getAttemptCount())).isZero();
+        NotificationDelivery after = repository.findByDeliveryKey(key).orElseThrow();
+        assertThat(after.getNextAttemptAt()).isAfter(Instant.now().plus(Duration.ofMinutes(4)));
+        assertThat(repository.deleteIfUnchanged(untouched.getId(), untouched.getNextAttemptAt(),
+                untouched.getAttemptCount())).isEqualTo(1);
+        assertThat(repository.findById(untouched.getId())).isEmpty();
+    }
+
     private NotificationMessage message(String key, int attemptCount) {
         return new NotificationMessage(999_999L, key, USER, "WEB_PUSH", null, "제목", "본문", "/p", attemptCount);
     }

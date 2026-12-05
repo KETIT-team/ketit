@@ -17,9 +17,14 @@ import org.springframework.transaction.annotation.Transactional;
  * 우선순위는 0이다 — 5분 뒤 재시도는 더는 새치기가 필요 없다. 기존 줄을 갱신할 때는 우선순위를
  * 건드리지 않는다.
  *
- * <p><b>알려진 경합:</b> 찾은 뒤 갱신·삽입 사이에 릴레이가 같은 키의 줄을 지우면, 삽입 쪽은 유니크
- * 위반 없이 새 줄을 만들고 갱신 쪽은 이미 지워진 줄을 갱신하다 낙관적 잠금 실패로 예외가 난다.
- * 후자는 호출자가 메시지를 되돌려 다시 처리하므로 유실되지 않는다.
+ * <p><b>릴레이와의 경합은 두 순서다.</b>
+ * <ul>
+ *   <li>릴레이가 줄을 지운 뒤 되돌린다: 갱신이 없는 줄을 만나 예외가 밖으로 나가고 호출자가 메시지를
+ *       거절해 다시 받는다. 중복은 생겨도 유실은 없다.
+ *   <li>되돌린 뒤 릴레이가 지우려 한다: {@code deleteIfUnchanged}가 {@code next_attempt_at}·
+ *       {@code attempt_count}·{@code abandoned_at}이 읽은 때와 같을 때만 지우므로, 되돌린 줄은
+ *       지워지지 않고 나중에 다시 나간다.
+ * </ul>
  */
 @Component
 public class DeliveryRescheduler {

@@ -131,7 +131,14 @@ public class OutboxRelay {
                     rows.size(), e);
             return 0;
         }
-        deliveries.deleteAllByIdInBatch(rows.stream().map(NotificationDelivery::getId).toList());
+        for (NotificationDelivery row : rows) {
+            // 발행하는 사이 소비자가 줄을 되돌렸다면 지우지 않는다. 그 줄은 나중에 다시 나간다.
+            if (deliveries.deleteIfUnchanged(row.getId(), row.getNextAttemptAt(),
+                    row.getAttemptCount()) == 0) {
+                log.info("발행 중 줄이 바뀌어 지우지 않았다. 다시 릴레이된다. id={}, key={}",
+                        row.getId(), row.getDeliveryKey());
+            }
+        }
         return rows.size();
     }
 
