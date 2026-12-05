@@ -24,6 +24,8 @@ class FakeSmsSender implements SmsSender {
     private int sendCount;
     private int acceptedTotal;
     private RuntimeException lookupFailure;
+    private Instant lastSince;
+    private final java.util.Set<String> refusedKeys = new java.util.HashSet<>();
 
     synchronized void reset() {
         responses.clear();
@@ -31,6 +33,8 @@ class FakeSmsSender implements SmsSender {
         sendCount = 0;
         acceptedTotal = 0;
         lookupFailure = null;
+        lastSince = null;
+        refusedKeys.clear();
     }
 
     synchronized void willReturn(SmsSendResult result) {
@@ -65,6 +69,15 @@ class FakeSmsSender implements SmsSender {
         acceptedByKey.put(deliveryKey, messageId);
     }
 
+    /** 솔라피 목록에는 있으나 1069 등으로 거절된 기록. 실제 어댑터는 이를 접수로 보지 않는다. */
+    synchronized void seedRefused(String deliveryKey) {
+        refusedKeys.add(deliveryKey);
+    }
+
+    synchronized Instant lastSince() {
+        return lastSince;
+    }
+
     synchronized int sendCount() {
         return sendCount;
     }
@@ -95,6 +108,10 @@ class FakeSmsSender implements SmsSender {
 
     @Override
     public synchronized Optional<String> findAccepted(String phoneNumber, Instant since, String deliveryKey) {
+        lastSince = since;
+        if (refusedKeys.contains(deliveryKey)) {
+            return Optional.empty();
+        }
         if (lookupFailure != null) {
             throw lookupFailure;
         }

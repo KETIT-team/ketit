@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientResponseException;
 
 /**
  * 문자 큐 소비자(설계 §6.3). 한 번에 한 건을 받아(prefetch 1) 수동으로 확인한다.
@@ -113,7 +114,7 @@ public class SmsConsumer {
         } catch (RuntimeException e) {
             failure = e;
             // 접수됐는지 모른다. 시작 기록이 남아 있으니 다음 배달이 조회로 확인한다.
-            log.warn("문자 발송 응답을 받지 못했다. key={}", m.deliveryKey(), e);
+            log.warn("문자 발송 응답을 받지 못했다. key={}, cause={}", m.deliveryKey(), describe(e));
         }
         if (failure != null) {
             rescheduler.retryLater(m);
@@ -121,8 +122,7 @@ public class SmsConsumer {
             recordCompletion(m.deliveryKey(), accepted.messageId());
         } else if (result instanceof SmsSendResult.RateLimited) {
             if (Duration.between(startedAt, Instant.now()).compareTo(RATE_LIMIT_GIVE_UP) > 0) {
-                log.warn("문자 발송 제한(1069)이 60분을 넘어 포기한다. key={}", m.deliveryKey());
-                rescheduler.abandon(m);
+                rescheduler.abandon(m, "1069 시간 상한(60분)");
             } else {
                 rescheduler.rateLimited(m);
             }
@@ -135,11 +135,22 @@ public class SmsConsumer {
         }
     }
 
+    /**
+     * 로그용 원인 요약. 예외 메시지는 쓰지 않는다 — 요청 URI가 들어 있고 목록 조회 URI에 수신 번호가
+     * 실리기 때문이다.
+     */
+    private static String describe(RuntimeException e) {
+        if (e instanceof RestClientResponseException http) {
+            return e.getClass().getSimpleName() + " status=" + http.getStatusCode().value();
+        }
+        return e.getClass().getSimpleName();
+    }
+
     private Optional<String> lookup(String phone, Instant startedAt, String deliveryKey) {
         try {
             return smsSender.findAccepted(phone, startedAt.minus(LOOKUP_MARGIN), deliveryKey);
         } catch (RuntimeException e) {
-            log.warn("문자 접수 조회에 실패해 다시 보낸다. key={}", deliveryKey, e);
+            log.warn("문자 접수 조회에 실패해 다시 보낸다. key={}, cause={}", deliveryKey, describe(e));
             return Optional.empty();
         }
     }

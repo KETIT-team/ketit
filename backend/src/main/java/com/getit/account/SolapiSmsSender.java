@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.ParameterizedTypeReference;
@@ -40,6 +41,13 @@ public class SolapiSmsSender implements SmsSender {
 
     /** 접수 성공. 이통사 전달 결과는 이 응답이 말하지 않는다. */
     private static final String ACCEPTED = "2000";
+
+    /**
+     * 조회에서 "접수된 메시지"로 인정하는 statusCode: 접수(2000)·이통사 접수(3000)·수신 완료(4000).
+     * 가정이다 — 배포 전 실호출에서 확인한다(solapi-sms-contract.md). 그 밖의 값(1069 등 거절)은
+     * 일치하는 키가 있어도 접수가 아니므로 호출자가 다시 보낸다.
+     */
+    private static final Set<String> ACCEPTED_STATUS = Set.of("2000", "3000", "4000");
 
     /** 계정에 설정된 발송 속도 제한. 시간이 지나면 풀리므로 거절과 구분한다. */
     private static final String RATE_LIMITED = "1069";
@@ -113,7 +121,9 @@ public class SolapiSmsSender implements SmsSender {
             if (item instanceof Map<?, ?> message
                     && message.get("customFields") instanceof Map<?, ?> fields
                     && deliveryKey.equals(fields.get(DELIVERY_KEY_FIELD))
-                    && message.get("messageId") != null) {
+                    && message.get("messageId") != null
+                    && message.get("statusCode") != null
+                    && ACCEPTED_STATUS.contains(String.valueOf(message.get("statusCode")))) {
                 return Optional.of(String.valueOf(message.get("messageId")));
             }
         }

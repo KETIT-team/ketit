@@ -67,6 +67,7 @@ signature = HMAC-SHA256(apiSecret, date + salt)
 
 - `customFields`는 발송 응답과 목록 조회 응답에 돌아온다. 2026-12-05 실측 1통에서 목록 반영까지 0.2~0.7초였다.
 - 조회: `GET /messages/v4/list?to=<수신번호>&startDate=<ISO 8601 UTC, 초 단위>&limit=100`. 응답의 `messageList`에서 `customFields.deliveryKey`가 같은 메시지의 `messageId`를 쓴다(`SmsSender.findAccepted`). `messageList`의 모양(messageId를 키로 한 객체인지 배열인지)은 아직 실측으로 기록하지 못해 구현이 둘 다 읽는다.
+- 조회에서 접수로 인정하는 `statusCode`는 `2000`·`3000`·`4000`(접수·이통사 접수·수신 완료)뿐이다. 키가 같아도 `1069` 같은 거절 상태이거나 `statusCode`가 없으면 접수가 아니므로 호출자가 다시 보낸다 — 거절된 기록을 접수로 읽으면 문자가 조용히 사라진다. **이 허용 목록은 가정이며 배포 전 실호출에서 확인한다**(`messageList` 항목에 `statusCode`가 오는 위치·값 포함).
 - `limit`은 100을 싣는다. 솔라피 목록 API의 최대값을 계약 문서나 공식 문서에서 확인하지 못해 정한 값이다(기본값은 20건 안팎). 쪽 넘김은 하지 않으므로 같은 번호로 그 뒤 100건이 넘게 쌓여 첫 쪽에서 못 찾으면 없는 것으로 보고 다시 보낸다 — 누락이 아니라 중복이 되는 쪽이다.
 - 조회도 HTTP 수준으로 실패할 수 있다. 그때는 `RuntimeException`이며 어떻게 할지는 호출자가 정한다.
 

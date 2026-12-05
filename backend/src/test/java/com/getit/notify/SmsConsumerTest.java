@@ -168,13 +168,18 @@ class SmsConsumerTest {
     @DisplayName("시작만 있고 솔라피에 접수 기록이 있으면 조회로 복구한다")
     void startedButAcceptedIsRecoveredByLookup() {
         String key = UUID.randomUUID().toString();
-        seedAttempt(key, Instant.now().minusSeconds(120), null, null);
+        Instant startedAt = Instant.now().minusSeconds(120);
+        seedAttempt(key, startedAt, null, null);
         sms.seedAccepted(key, "MX");
 
         publish(message(key, 1));
 
         await(() -> completed(key));
         awaitQueueEmpty();
+        // DB는 마이크로초까지만 저장하므로 그 정밀도로 맞춘다.
+        assertThat(sms.lastSince()).isBetween(
+                startedAt.minus(Duration.ofMinutes(1)).minusMillis(1),
+                startedAt.minus(Duration.ofMinutes(1)).plusMillis(1));
         assertThat(attempt(key).get("provider_message_id")).isEqualTo("MX");
         assertThat(sms.sendCount()).isZero();
     }
@@ -260,6 +265,37 @@ class SmsConsumerTest {
         await(() -> outboxExists(key));
         awaitQueueEmpty();
         assertThat(deliveries.findByDeliveryKey(key).orElseThrow().getAbandonedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("1069가 59분째면 아직 포기하지 않고 1분 뒤로 미룬다")
+    void rateLimitedKeepsRetryingAtFiftyNineMinutes() {
+        sms.willReturn(new SmsSendResult.RateLimited());
+        String key = UUID.randomUUID().toString();
+        seedAttempt(key, Instant.now().minus(Duration.ofMinutes(59)), null, null);
+
+        publish(message(key, 0));
+
+        await(() -> outboxExists(key));
+        awaitQueueEmpty();
+        assertThat(deliveries.findByDeliveryKey(key).orElseThrow().getAbandonedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("1069로 거절돼 목록에 남은 기록은 접수가 아니므로 재배달 때 다시 보낸다")
+    void refusedRecordInLookupIsResent() {
+        sms.willReturn(new SmsSendResult.RateLimited());
+        String key = UUID.randomUUID().toString();
+
+        publish(message(key, 0));
+        await(() -> outboxExists(key));
+        awaitQueueEmpty();
+        sms.seedRefused(key);
+        publish(message(key, 0));
+
+        await(() -> completed(key));
+        awaitQueueEmpty();
+        assertThat(sms.sendCount()).isEqualTo(2);
     }
 
     @Test

@@ -169,8 +169,8 @@ class SolapiSmsSenderTest {
 
     private static final String LIST_BODY = """
             {"limit":20,"messageList":{
-              "M1":{"messageId":"M1","to":"01012345678","customFields":{"deliveryKey":"other"}},
-              "M2":{"messageId":"M2","to":"01012345678","customFields":{"deliveryKey":"key-1"}}}}
+              "M1":{"messageId":"M1","to":"01012345678","statusCode":"2000","customFields":{"deliveryKey":"other"}},
+              "M2":{"messageId":"M2","to":"01012345678","statusCode":"2000","customFields":{"deliveryKey":"key-1"}}}}
             """;
 
     @Test
@@ -197,7 +197,7 @@ class SolapiSmsSenderTest {
         server.expect(requestTo(org.hamcrest.Matchers.startsWith(
                         "https://api.solapi.test/messages/v4/list?")))
                 .andRespond(withSuccess("""
-                        {"messageList":[{"messageId":"M9","customFields":{"deliveryKey":"key-1"}}]}
+                        {"messageList":[{"messageId":"M9","statusCode":"4000","customFields":{"deliveryKey":"key-1"}}]}
                         """, MediaType.APPLICATION_JSON));
 
         assertThat(sender.findAccepted("01012345678", Instant.now(), "key-1")).contains("M9");
@@ -211,6 +211,33 @@ class SolapiSmsSenderTest {
                 .andRespond(withSuccess(LIST_BODY, MediaType.APPLICATION_JSON));
 
         assertThat(sender.findAccepted("01012345678", Instant.now(), "nope")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("키가 같아도 1069 등 거절 상태면 접수로 보지 않는다")
+    void findAcceptedIgnoresRefusedStatus() {
+        server.expect(requestTo(org.hamcrest.Matchers.startsWith(
+                        "https://api.solapi.test/messages/v4/list?")))
+                .andRespond(withSuccess("""
+                        {"messageList":{"M5":{"messageId":"M5","statusCode":"1069",
+                          "customFields":{"deliveryKey":"key-1"}},
+                          "M6":{"messageId":"M6","customFields":{"deliveryKey":"key-1"}}}}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(sender.findAccepted("01012345678", Instant.now(), "key-1")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("상태가 수신 완료(4000)면 접수로 본다")
+    void findAcceptedAcceptsDeliveredStatus() {
+        server.expect(requestTo(org.hamcrest.Matchers.startsWith(
+                        "https://api.solapi.test/messages/v4/list?")))
+                .andRespond(withSuccess("""
+                        {"messageList":{"M7":{"messageId":"M7","statusCode":"4000",
+                          "customFields":{"deliveryKey":"key-1"}}}}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(sender.findAccepted("01012345678", Instant.now(), "key-1")).contains("M7");
     }
 
     private static String hmacHex(String data) {

@@ -59,9 +59,15 @@ public class DeliveryRescheduler {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void abandon(NotificationMessage m) {
+        abandon(m, "확정 거절");
+    }
+
+    /** @param reason 로그에 남길 포기 사유(예: 확정 거절, 1069 시간 상한) */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void abandon(NotificationMessage m, String reason) {
         Instant now = Instant.now();
         upsert(m, now, row -> row.abandoned(now));
-        log.warn("알림 발송을 확정 거절로 포기했다. key={}, channel={}", m.deliveryKey(), m.channel());
+        log.warn("알림 발송을 포기했다. reason={}, key={}, channel={}", reason, m.deliveryKey(), m.channel());
     }
 
     private void upsert(NotificationMessage m, Instant now, Consumer<NotificationDelivery> change) {
