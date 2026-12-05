@@ -68,7 +68,21 @@ class WebPushChannel implements NotificationChannel {
      */
     @Override
     public void send(Long userId, NotificationDelivery delivery) {
-        String payload = payload(delivery);
+        deliver(userId, payload(delivery.getTitle(), delivery.getBody(), delivery.getPath(), tag(delivery)));
+    }
+
+    /**
+     * 큐 소비자용. 소비자는 아웃박스 엔터티가 아니라 {@link NotificationMessage}를 들고 있어서 같은
+     * 발송 규칙(죽은 구독 삭제, 전부 실패했을 때만 예외)을 메시지로도 쓸 수 있게 한 오버로드다.
+     * 태그는 알림함 PK, 없으면 경로다(메시지에는 묶음 키가 없다).
+     */
+    public void send(Long userId, NotificationMessage message) {
+        String tag = message.notificationId() != null ? String.valueOf(message.notificationId())
+                : (message.path() == null ? "" : message.path());
+        deliver(userId, payload(message.title(), message.body(), message.path(), tag));
+    }
+
+    private void deliver(Long userId, String payload) {
         RuntimeException failure = null;
         int delivered = 0;
         for (PushSubscription subscription : subscriptions.findByUserId(userId)) {
@@ -101,12 +115,12 @@ class WebPushChannel implements NotificationChannel {
      * <p>{@code LinkedHashMap}으로 title·body·path·tag 순서를 고정해 Jackson에 넘긴다. 손으로
      * 짠 이스케이프는 개행·탭 같은 제어문자를 놓쳐 잘못된 JSON을 만들 수 있어 걷어냈다.
      */
-    private String payload(NotificationDelivery delivery) {
+    private String payload(String title, String body, String path, String tag) {
         Map<String, String> fields = new LinkedHashMap<>();
-        fields.put("title", delivery.getTitle());
-        fields.put("body", delivery.getBody());
-        fields.put("path", delivery.getPath() == null ? "" : delivery.getPath());
-        fields.put("tag", tag(delivery));
+        fields.put("title", title);
+        fields.put("body", body);
+        fields.put("path", path == null ? "" : path);
+        fields.put("tag", tag);
         return objectMapper.writeValueAsString(fields);
     }
 
