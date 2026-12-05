@@ -45,23 +45,40 @@ public record NotificationMessage(Long deliveryId, String deliveryKey, Long user
 
     public static NotificationMessage fromAmqp(Message message) {
         MessageProperties props = message.getMessageProperties();
+        Long attempt = longHeader(props, "attemptCount");
         JsonNode content = JSON.readTree(new String(message.getBody(), StandardCharsets.UTF_8));
         return new NotificationMessage(
                 longHeader(props, "deliveryId"),
-                (String) props.getHeader("deliveryKey"),
-                longHeader(props, "userId"),
-                (String) props.getHeader("channel"),
+                requiredString(props, "deliveryKey"),
+                requiredLong(props, "userId"),
+                requiredString(props, "channel"),
                 longHeader(props, "notificationId"),
                 content.path("title").asString(),
                 content.path("body").asString(),
                 (String) props.getHeader("path"),
-                longHeader(props, "attemptCount").intValue());
+                attempt == null ? 0 : attempt.intValue());
     }
 
     private static void putHeader(MessageProperties props, String key, Object value) {
         if (value != null) {
             props.setHeader(key, value);
         }
+    }
+
+    private static String requiredString(MessageProperties props, String key) {
+        Object value = props.getHeader(key);
+        if (value == null) {
+            throw new IllegalArgumentException("필수 헤더가 없다: " + key);
+        }
+        return value.toString();
+    }
+
+    private static Long requiredLong(MessageProperties props, String key) {
+        Long value = longHeader(props, key);
+        if (value == null) {
+            throw new IllegalArgumentException("필수 헤더가 없다: " + key);
+        }
+        return value;
     }
 
     private static Long longHeader(MessageProperties props, String key) {
