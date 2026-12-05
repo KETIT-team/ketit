@@ -129,6 +129,29 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
         this.nextAttemptAt = nextAttemptAt;
     }
 
+    /**
+     * MQ에서 실패해 돌아온 메시지의 횟수를 그대로 반영한다(증가가 아니라 대입). 한도에 닿으면 포기한다.
+     */
+    void rescheduled(int attemptCount, Instant nextAttemptAt, int maxAttempts, Instant now) {
+        this.attemptCount = attemptCount;
+        this.nextAttemptAt = nextAttemptAt;
+        if (attemptCount >= maxAttempts) {
+            this.abandonedAt = now;
+            this.dedupKey = null;
+        }
+    }
+
+    /** 횟수를 세지 않고 다음 시도만 미룬다(제공자 속도 제한). */
+    void postponed(Instant nextAttemptAt) {
+        this.nextAttemptAt = nextAttemptAt;
+    }
+
+    /** 확정 거절로 포기한다. 줄은 남겨 수동 복구 대상이 된다. */
+    void abandoned(Instant now) {
+        this.abandonedAt = now;
+        this.dedupKey = null;
+    }
+
     public Long getId() {
         return id;
     }

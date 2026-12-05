@@ -1,0 +1,74 @@
+package com.getit.notify;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * MQ 소비자가 발송에 실패한 메시지를 아웃박스 줄로 되돌린다(설계 §6.2·§6.3).
+ *
+ * <p>되돌린 줄은 원래 {@code delivery_key}를 유지한다. 같은 키의 줄이 이미 있으면(릴레이가 확정
+ * 직후·삭제 직전에 죽은 경우) 새로 만들지 않고 그 줄을 갱신한다. 줄이 없을 때만 새로 만들며, 이때
+ * 우선순위는 0이다 — 5분 뒤 재시도는 더는 새치기가 필요 없다. 기존 줄을 갱신할 때는 우선순위를
+ * 건드리지 않는다.
+ *
+ * <p><b>알려진 경합:</b> 찾은 뒤 갱신·삽입 사이에 릴레이가 같은 키의 줄을 지우면, 삽입 쪽은 유니크
+ * 위반 없이 새 줄을 만들고 갱신 쪽은 이미 지워진 줄을 갱신하다 낙관적 잠금 실패로 예외가 난다.
+ * 후자는 호출자가 메시지를 되돌려 다시 처리하므로 유실되지 않는다.
+ */
+@Component
+public class DeliveryRescheduler {
+
+    private static final Logger log = LoggerFactory.getLogger(DeliveryRescheduler.class);
+
+    static final Duration RATE_LIMIT_DELAY = Duration.ofMinutes(1);
+
+    private final NotificationDeliveryRepository deliveries;
+
+    public DeliveryRescheduler(NotificationDeliveryRepository deliveries) {
+        this.deliveries = deliveries;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void retryLater(NotificationMessage m) {
+        Instant now = Instant.now();
+        int attempt = m.attemptCount() + 1;
+        upsert(m, now, row -> row.rescheduled(attempt, now.plus(NotificationDeliveryService.RETRY_DELAY),
+                NotificationDeliveryService.MAX_ATTEMPTS, now));
+        if (attempt >= NotificationDeliveryService.MAX_ATTEMPTS) {
+            log.warn("알림 발송을 포기했다. key={}, channel={}, attempt={}",
+                    m.deliveryKey(), m.channel(), attempt);
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void rateLimited(NotificationMessage m) {
+        Instant now = Instant.now();
+        upsert(m, now, row -> row.postponed(now.plus(RATE_LIMIT_DELAY)));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void abandon(NotificationMessage m) {
+        Instant now = Instant.now();
+        upsert(m, now, row -> row.abandoned(now));
+        log.warn("알림 발송을 확정 거절로 포기했다. key={}, channel={}", m.deliveryKey(), m.channel());
+    }
+
+    private void upsert(NotificationMessage m, Instant now, Consumer<NotificationDelivery> change) {
+        NotificationDelivery row = deliveries.findByDeliveryKey(m.deliveryKey())
+                .orElseGet(() -> {
+                    NotificationDelivery created = NotificationDelivery.create(m.userId(), m.channel(),
+                            m.notificationId(), m.title(), m.body(), m.path(), null, now, 0, m.deliveryKey());
+                    // 재생성 줄의 횟수는 메시지가 들고 온 값에서 이어진다.
+                    created.rescheduled(m.attemptCount(), now, Integer.MAX_VALUE, now);
+                    return created;
+                });
+        change.accept(row);
+        deliveries.save(row);
+    }
+}

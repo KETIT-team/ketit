@@ -28,8 +28,8 @@ public class NotificationDeliveryService {
     private static final Logger log = LoggerFactory.getLogger(NotificationDeliveryService.class);
 
     /** 설계 §5.2의 값이다. */
-    private static final int MAX_ATTEMPTS = 5;
-    private static final Duration RETRY_DELAY = Duration.ofMinutes(5);
+    static final int MAX_ATTEMPTS = 5;
+    static final Duration RETRY_DELAY = Duration.ofMinutes(5);
 
     private final NotificationDeliveryRepository deliveries;
     private final Map<String, NotificationChannel> channels;
