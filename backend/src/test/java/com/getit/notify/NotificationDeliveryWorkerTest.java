@@ -160,9 +160,9 @@ class NotificationDeliveryWorkerTest {
         jdbcClient.sql("""
                 INSERT INTO notification_delivery
                     (user_id, channel, notification_id, title, body, path, dedup_key,
-                     attempt_count, next_attempt_at, abandoned_at, created_at)
+                     attempt_count, delivery_key, next_attempt_at, abandoned_at, created_at)
                 VALUES (:id, :channel, NULL, '체결', '본문', '/trade/9107', NULL,
-                        :attempts, :past, NULL, :now)
+                        :attempts, UUID(), :past, NULL, :now)
                 """)
                 .param("id", USER).param("channel", channel).param("attempts", attemptCount)
                 .param("past", Utc.toDb(Instant.now().minusSeconds(60)))

@@ -10,7 +10,7 @@ import org.springframework.data.repository.query.Param;
 public interface NotificationDeliveryRepository extends JpaRepository<NotificationDelivery, Long> {
 
     /**
-     * 보낼 때가 된 줄의 PK를 오래된 순으로. 포기한 줄은 제외한다.
+     * 보낼 때가 된 줄의 PK를 우선순위 높은 순, 같으면 오래된 순으로. 포기한 줄은 제외한다.
      *
      * <p>엔터티가 아니라 PK만 읽는다 — 줄마다 자기 트랜잭션에서 다시 읽어 처리하므로
      * 여기서 영속 상태를 들고 나갈 이유가 없다({@code AutoConfirmScheduler}와 같은 방식).
@@ -24,11 +24,13 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
     @Query(value = """
             SELECT id FROM notification_delivery
              WHERE abandoned_at IS NULL AND next_attempt_at <= :now
-             ORDER BY next_attempt_at
+             ORDER BY priority DESC, next_attempt_at
              LIMIT :limit
             """, nativeQuery = true)
     List<Long> findDue(@Param("now") Instant now, @Param("limit") int limit);
 
     Optional<NotificationDelivery> findByUserIdAndChannelAndDedupKey(
             Long userId, String channel, String dedupKey);
+
+    Optional<NotificationDelivery> findByDeliveryKey(String deliveryKey);
 }
