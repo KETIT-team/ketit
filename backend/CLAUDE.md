@@ -4,12 +4,15 @@ Spring Boot 4.1.1 + JPA/Hibernate + Flyway + MySQL 8.4, Java 21. 리포 전체 �
 
 ## 명령어
 
-**테스트는 로컬에서 돌린다.** Docker(macOS는 Docker Desktop)가 떠 있으면 Testcontainers가 테스트마다 MySQL 8.4를 띄운다.
+**테스트는 로컬에서 돌린다.** Docker(macOS는 Docker Desktop)가 떠 있으면 Testcontainers가 테스트마다 MySQL 8.4를 띄우고, 알림 경로 때문에 RabbitMQ 컨테이너(`rabbitmq:4.3-management-alpine`)도 MySQL 곁에 함께 띄운다(테스트 전체가 하나를 공유한다).
 
 ```bash
 cd backend && ./gradlew --no-daemon cleanTest test
 ./gradlew test --tests "com.getit.account.*"   # 일부만
+./gradlew perfTest                              # perf 태그 지연 비교(test에서는 빠진다)
 ```
+
+**알림 전송 방식 스위치.** `getit.notification.transport`(환경변수 `GETIT_NOTIFICATION_TRANSPORT`)는 `db` 또는 `rabbit`이고 기본은 `rabbit`이다. `rabbit`이면 아웃박스 릴레이가 줄을 RabbitMQ로 옮기고 소비자가 발송하며, `db`이면 예전 DB 폴링 일꾼이 보낸다. 릴레이·소비자·DB 일꾼은 `getit.scheduling.enabled=true`일 때만 뜬다. 접속은 `SPRING_RABBITMQ_HOST`·`PORT`·`USERNAME`·`PASSWORD`이고 로컬 값은 `backend/.env.example`에 있다. `perfTest`는 두 방식의 지연을 비교하는 측정이라 수 분이 걸려 기본 `test`에서 뺐다.
 
 **PR을 열면 GitHub Actions도 같은 것을 돌린다**(`.github/workflows/ci.yml`의 `backend` 잡 — `cleanTest test bootJar`). 재시도는 없다. 그래도 로컬 실행은 남는다 — PR을 올리기 전에 자기 브랜치에서 확인하려면 CI를 기다릴 이유가 없고, 특정 테스트만 돌릴 수 있다.
 

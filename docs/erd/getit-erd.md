@@ -51,10 +51,10 @@
 | `settlement` | 판매자 인증 계좌로의 정산 이체 | 구매확정·자동확정 트랜잭션, 정산 복구 서비스 | 주문과 1:1. 플랫폼 정산 계좌에서 나가는 계좌 이체다 |
 | `refund` | 토스페이먼츠 카드 결제 취소 | 판매자 취소·관리자 판정·승인 보상 복구 | `payment`와 1:1. 구매자 계좌 연결과 무관하게 `paymentKey`만으로 실행된다 |
 | `financial_operation` | SSAFY 금융망(계좌 인증·정산 이체) 변경 호출의 durable 마커와 이력 | 금융망 연동 서비스 | 원 mutation은 `PREPARED`에서만, 이후에는 `parent_operation_id` 자식 작업만 발행한다. 결제수단·결제·환불(토스페이먼츠)은 이 테이블을 쓰지 않는다 |
-| `notification` | 웹 알림 원본 | 알림 서비스 | 호출자 트랜잭션 안에서 저장하고, 발송은 `notification_delivery`를 거쳐 스케줄러가 트랜잭션 밖에서 한다 |
+| `notification` | 웹 알림 원본 | 알림 서비스 | 호출자 트랜잭션 안에서 저장하고, 발송은 `notification_delivery`(아웃박스)를 거쳐 커밋 뒤 릴레이가 브로커로 옮기고 소비자가 한다 |
 | `push_subscription` | 기기별 웹 푸시 구독 | 알림 서비스 | `endpoint` 유니크로 재등록이 멱등이다(`ACC-PUSH-001`) |
 | `notification_channel_setting` | 회원별 알림 수단 on/off | 알림 서비스 | 행이 없으면 꺼짐이다. `WEB_PUSH`는 넣지 않는다(`ACC-PUSH-003`) |
-| `notification_delivery` | 발송 대기줄 | 알림 서비스 | 트랜잭션 안에서 등록하고 스케줄러가 발송한다(`AP-NOTIFY-001`) |
+| `notification_delivery` | 발송 대기줄 | 알림 서비스 | 트랜잭션 안에서 등록하고 릴레이가 브로커로 옮겨 소비자가 발송한다(`AP-NOTIFY-001`) |
 | `sms_send_attempt` | 문자 한 건의 발송 기록 | 알림 문자 소비자 | 솔라피 호출 직전에 `started_at`을 커밋하고 접수 확인 뒤 `completed_at`을 채운다. `delivery_key`가 PK라 같은 지시의 중복 발송을 가린다(§3.36) |
 | `price_offer` | 가격제안과 10분 예약 | 구매자·판매자 | **공유 경계.** 자동구매는 `listing.status = RESERVED`와 예약 만료 트리거만 소비한다. 제안 횟수·상태 규칙 전체는 설계 §13이 원본이다 |
 | `dispute` | 분쟁 접수와 관리자 판정 | 구매자, 관리자 | **공유 경계.** 자동구매는 `DISPUTED` 진입과 `BUYER_WON`/`SELLER_WON` 결과만 소비한다. 절차 전체는 설계 §11.3이 원본이다 |
@@ -839,7 +839,7 @@ erDiagram
 | `path` | `VARCHAR(255)` | NULL | — | — | 본인 | 눌렀을 때 열 화면 경로(2026-09-26 신설). 발행 시점에 만든 값을 저장하며 `notification_delivery.path`(§3.31)와 같은 값이다 — `ref_id`만으로 화면을 정할 수 없는 종류(가격제안 도착은 `ref_id`가 제안이라 매물을 모른다)가 있어서다. 이 컬럼 이전 알림과 경로 없이 발행한 알림은 NULL |
 | `read_at` | `DATETIME(6)` | NULL | — | — | 본인 | 읽은 시각 |
 | `dismissed_at` | `DATETIME(6)` | NULL | — | `ix_notification_user_dismissed (user_id, dismissed_at, created_at)` | 미노출 | 사용자가 알림함에서 숨긴 시각. 원본과 발송 기록은 보존한다 |
-| `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_user` | 본인 | 저장 시각. 결과 트랜잭션 안에서 커밋하고 발송은 `notification_delivery`를 거쳐 스케줄러가 한다 |
+| `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_user` | 본인 | 저장 시각. 결과 트랜잭션 안에서 커밋하고 발송은 `notification_delivery`를 거쳐 릴레이·소비자가 한다 |
 
 발송 결과는 저장하지 않는다. 웹 푸시와 SMS는 보조 채널이고 거래 상태의 원본이 아니며, 실패해도 이 행이 같은 내용을 웹 알림함에 남긴다(`AP-NOTIFY-002`).
 
