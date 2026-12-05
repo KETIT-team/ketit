@@ -116,6 +116,28 @@ public class TestcontainersConfiguration {
 		};
 	}
 
+	/**
+	 * 공유 브로커 컨테이너 안에서 {@code rabbitmqctl}을 실행한다. 장애 주입 테스트가 {@code stop_app}·
+	 * {@code start_app}으로 브로커를 껐다 켜는 데 쓴다. 끈 테스트는 반드시 {@code start_app}으로 되돌려야 한다.
+	 */
+	public static void rabbitCtl(String... args) {
+		String[] command = new String[args.length + 1];
+		command[0] = "rabbitmqctl";
+		System.arraycopy(args, 0, command, 1, args.length);
+		try {
+			var result = RABBIT.execInContainer(command);
+			if (result.getExitCode() != 0) {
+				throw new IllegalStateException("rabbitmqctl " + String.join(" ", args) + " 실패: "
+						+ result.getStderr() + result.getStdout());
+			}
+		} catch (java.io.IOException e) {
+			throw new IllegalStateException("rabbitmqctl 실행 실패", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("rabbitmqctl 실행이 중단됐다", e);
+		}
+	}
+
 	/** 관리 API 주소. 큐 인자 검증용이다. */
 	public static String rabbitManagementUrl() {
 		return "http://" + RABBIT.getHost() + ":" + RABBIT.getHttpPort();

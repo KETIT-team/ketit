@@ -40,6 +40,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         "getit.push.vapid.subject=https://j15b105.p.ssafy.io"
 })
 @Import(TestcontainersConfiguration.class)
+// 이 컨텍스트의 소비자가 캐시에 남으면 같은 브로커의 notify.push를 다른 클래스(NotificationMqReliabilityTest)가 보낸 메시지까지 삼킨다.
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class PushConsumerTest {
 
     private static final long USER = 6601L;
