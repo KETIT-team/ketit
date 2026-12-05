@@ -164,4 +164,19 @@ class OutboxRelayTest {
 
         assertThat(count()).isEqualTo(1);
     }
+
+    @Test
+    void keepsRowsReturnedAsUnroutable() {
+        // 큐가 없으면 기본 교환기는 메시지를 버리고도 컨펌을 준다. mandatory 반송으로 그 줄을 알아내야 한다.
+        NotificationDelivery lost = save("WEB_PUSH", 0, Instant.now().minusSeconds(5));
+        NotificationDelivery routed = save("SMS", 0, Instant.now().minusSeconds(5));
+        OutboxRelay relay = new OutboxRelay(rabbitTemplate, repository, props, java.util.Map.of(
+                "WEB_PUSH", "notify.no-such-queue", "SMS", NotificationRabbitConfig.SMS_QUEUE));
+
+        assertThat(relay.relayOnce()).isEqualTo(1);
+
+        assertThat(repository.findById(lost.getId())).isPresent();
+        assertThat(repository.findById(routed.getId())).isEmpty();
+        assertThat(rabbitTemplate.receive(NotificationRabbitConfig.SMS_QUEUE, 3000)).isNotNull();
+    }
 }
