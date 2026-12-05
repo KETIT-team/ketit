@@ -26,6 +26,13 @@ class NotificationRabbitConfigTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Autowired AmqpAdmin amqpAdmin;
+    @Autowired org.springframework.amqp.rabbit.core.RabbitTemplate rabbitTemplate;
+
+    @Test
+    void publishesOnSeparateConnection() {
+        // 브로커가 발행 연결을 막아도(메모리·디스크 경보) 소비자 ACK가 같은 연결에 묶여 멈추지 않게 한다.
+        assertThat(rabbitTemplate.isUsePublisherConnection()).isTrue();
+    }
 
     private JsonNode queueInfo(String name) throws Exception {
         // 선언은 RabbitAdmin이 첫 연결 때 한다. 큐 정보를 한 번 읽어 연결을 연다.

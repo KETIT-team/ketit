@@ -8,16 +8,24 @@ import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.amqp.autoconfigure.RabbitTemplateCustomizer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 알림 큐 토폴로지. 정본은 설계 §4.2다.
+ * 알림 큐 토폴로지. 정본은 설계 §7이다.
  *
- * <p>푸시·SMS 큐는 quorum이고 {@code reject-publish}로 가득 차면 발행을 거절한다(릴레이가 컨펌 실패로
- * 읽고 행을 대기로 되돌린다). 전달 시도가 3번 넘으면 {@code at-least-once} 데드레터로 {@code notify.dlq}에 쌓인다.
+ * <p>푸시·SMS 큐는 quorum이다. {@code x-overflow=reject-publish}는 길이 상한을 걸려고 둔 것이 아니라
+ * ({@code x-max-length}가 없다) {@code at-least-once} 데드레터의 전제 조건이라 둔다 — 쿼럼 큐는 이 둘이
+ * 함께일 때만 DLQ 이동을 확인한 뒤 원본을 지운다(설계 §7). 배달 횟수가 한도(3)를 넘으면
+ * {@code notify.dlq}에 쌓인다. reject만 횟수를 올리고 nack은 올리지 않는다({@link ConsumerBackoff}).
+ *
+ * <p>{@link RabbitTemplate}은 발행에 별도 연결을 쓴다({@code usePublisherConnection}). 메모리·디스크
+ * 경보로 브로커가 발행 연결을 막아도 소비자 연결의 ACK는 계속 흐르게 하려는 것이다(Spring AMQP
+ * 문서 "Using a Separate Connection").
  *
  * <p>리스너 팩토리의 {@code autoStartup}은 {@code getit.scheduling.enabled}를 따른다. 스케줄링을 끈
  * 테스트가 큐를 소비하지 않게 하려는 것이다.
@@ -61,6 +69,12 @@ public class NotificationRabbitConfig {
     @Bean
     Binding notifyDlqSmsBinding(Queue notifyDeadLetterQueue, DirectExchange notifyDeadLetterExchange) {
         return BindingBuilder.bind(notifyDeadLetterQueue).to(notifyDeadLetterExchange).with(SMS_QUEUE);
+    }
+
+    /** 발행은 소비자와 다른 연결로 한다. Boot에는 이 설정의 프로퍼티가 없어 커스터마이저로 건다. */
+    @Bean
+    RabbitTemplateCustomizer notifyPublisherConnection() {
+        return template -> template.setUsePublisherConnection(true);
     }
 
     /** 수동 ACK, prefetch 1, 동시성 1. 같은 큐의 메시지를 한 번에 하나씩 처리한다. */
