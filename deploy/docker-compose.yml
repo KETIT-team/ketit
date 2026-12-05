@@ -49,6 +49,32 @@ services:
       timeout: 3s
       retries: 30
 
+  rabbitmq:
+    image: rabbitmq:4.3-management-alpine
+    container_name: ${STACK:-getit}-rabbitmq
+    restart: unless-stopped
+    environment:
+      # 백엔드가 읽는 SPRING_RABBITMQ_USERNAME/PASSWORD와 같은 값을 env 파일에 둔다.
+      RABBITMQ_DEFAULT_USER: ${SPRING_RABBITMQ_USERNAME}
+      RABBITMQ_DEFAULT_PASS: ${SPRING_RABBITMQ_PASSWORD}
+    mem_limit: ${RABBITMQ_MEM_LIMIT:-512m}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    # AMQP 5672는 compose 네트워크 안에서만 쓴다. 관리 UI만 호스트 루프백에 연다.
+    # 두 환경이 한 호스트에 있으므로 개발은 RABBITMQ_MGMT_PORT로 포트를 바꾼다.
+    ports:
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
   backend:
     build:
       context: ../backend
@@ -59,6 +85,8 @@ services:
     environment:
       DB_HOST: mysql
       DB_PORT: "3306"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
     # JVM 힙은 이 값의 70%다(Dockerfile MaxRAMPercentage). 호스트 RAM을 잰 뒤 조정한다.
     mem_limit: ${BACKEND_MEM_LIMIT:-2g}
     # docker stop 기본 유예는 10초라 스프링의 우아한 종료(진행 중 요청을 최대 30초 기다린다)가 잘리고,
@@ -74,6 +102,8 @@ services:
       - app-data:/app/data
     depends_on:
       mysql:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
   nginx:
@@ -105,3 +135,4 @@ services:
 volumes:
   mysql-data:
   app-data:
+  rabbitmq-data:

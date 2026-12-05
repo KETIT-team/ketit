@@ -5,6 +5,14 @@ spring:
   application:
     name: getit
 
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+    # 릴레이가 RabbitTemplate.invoke + waitForConfirmsOrDie로 컨펌을 기다린다.
+    publisher-confirm-type: simple
+
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:getit}?characterEncoding=UTF-8&serverTimezone=UTC&rewriteBatchedStatements=true
     username: ${DB_USERNAME:getit}
@@ -117,6 +125,14 @@ getit:
     # account-api.md §2가 응답에 적는 expiresAt과 어긋난다.
     access-token-ttl: PT24H
     refresh-token-ttl: P14D
+
+  notification:
+    # DB: 기존 DB 폴링 일꾼이 발송. RABBIT: 릴레이가 RabbitMQ 큐로 보내고 소비자가 발송(설계 §4.2).
+    transport: ${GETIT_NOTIFICATION_TRANSPORT:RABBIT}
+    relay-batch: 20
+    relay-tick: PT1S
+    chat-coalesce-window: PT3S
+    confirm-timeout: PT10S
 
   scheduling:
     # 대사·만료·복구 스캔. 끄면 UNKNOWN 결제가 영원히 미확정으로 남으므로 운영에서는 켜 둔다.

@@ -30,5 +30,25 @@ services:
       timeout: 3s
       retries: 20
 
+  rabbitmq:
+    image: rabbitmq:4.3-management-alpine
+    container_name: getit-rabbitmq
+    ports:
+      - "5672:5672"
+      # 관리 UI는 로컬 호스트에서만 연다.
+      - "127.0.0.1:15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    mem_limit: 512m
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
 volumes:
   getit-mysql-data:
+  rabbitmq-data:
