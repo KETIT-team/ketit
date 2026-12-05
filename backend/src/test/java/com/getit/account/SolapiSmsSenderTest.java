@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import java.nio.charset.StandardCharsets;
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -67,7 +70,7 @@ class SolapiSmsSenderTest {
                          "statusMessage":"정상 접수(이통사로 접수 예정)"}
                         """, MediaType.APPLICATION_JSON));
 
-        sender.send("01012345678", "[GETIT] 인증번호 090924");
+        sender.send("01012345678", "[GETIT] 인증번호 090924", "key-1");
 
         server.verify();
     }
@@ -90,7 +93,7 @@ class SolapiSmsSenderTest {
                 })
                 .andRespond(withSuccess("{\"statusCode\":\"2000\"}", MediaType.APPLICATION_JSON));
 
-        sender.send("01012345678", "본문");
+        sender.send("01012345678", "본문", "key-1");
 
         server.verify();
     }
@@ -101,24 +104,112 @@ class SolapiSmsSenderTest {
         server.expect(requestTo("https://api.solapi.test/messages/v4/send"))
                 .andRespond(withServerError());
 
-        assertThatThrownBy(() -> sender.send("01012345678", "본문"))
+        assertThatThrownBy(() -> sender.send("01012345678", "본문", "key-1"))
                 .isInstanceOf(RuntimeException.class);
 
         server.verify();
     }
 
     @Test
-    @DisplayName("접수 코드가 2000이 아니면 던진다")
-    void rejectedMessagePropagates() {
+    @DisplayName("발송 키를 message.customFields.deliveryKey로 싣는다")
+    void sendsCustomFieldsDeliveryKey() {
         server.expect(requestTo("https://api.solapi.test/messages/v4/send"))
-                .andRespond(withSuccess("""
-                        {"statusCode":"3014","statusMessage":"등록되지 않은 발신번호입니다"}
-                        """, MediaType.APPLICATION_JSON));
+                .andExpect(jsonPath("$.message.customFields.deliveryKey").value("key-1"))
+                .andRespond(withSuccess("{\"statusCode\":\"2000\",\"messageId\":\"M1\"}",
+                        MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> sender.send("01012345678", "본문"))
-                .isInstanceOf(RuntimeException.class);
+        sender.send("01012345678", "본문", "key-1");
 
         server.verify();
+    }
+
+    @Test
+    @DisplayName("2000은 접수이고 messageId를 돌려준다")
+    void classifiesAccepted() {
+        server.expect(requestTo("https://api.solapi.test/messages/v4/send"))
+                .andRespond(withSuccess("{\"statusCode\":\"2000\",\"messageId\":\"M1\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(sender.send("01012345678", "본문", "key-1"))
+                .isEqualTo(new SmsSendResult.Accepted("M1"));
+    }
+
+    @Test
+    @DisplayName("1069는 속도 제한이다")
+    void classifiesRateLimited() {
+        server.expect(requestTo("https://api.solapi.test/messages/v4/send"))
+                .andRespond(withSuccess("{\"statusCode\":\"1069\",\"statusMessage\":\"제한\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(sender.send("01012345678", "본문", "key-1"))
+                .isInstanceOf(SmsSendResult.RateLimited.class);
+    }
+
+    @Test
+    @DisplayName("그 밖의 statusCode는 확정 거절이다")
+    void classifiesOtherStatusAsRejected() {
+        server.expect(requestTo("https://api.solapi.test/messages/v4/send"))
+                .andRespond(withSuccess("""
+                        {"statusCode":"3059","statusMessage":"등록되지 않은 발신번호입니다"}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(sender.send("01012345678", "본문", "key-1"))
+                .isEqualTo(new SmsSendResult.Rejected("3059", "등록되지 않은 발신번호입니다"));
+    }
+
+    @Test
+    @DisplayName("HTTP 503이면 던진다 — 접수 여부를 모른다")
+    void throwsOnServerError() {
+        server.expect(requestTo("https://api.solapi.test/messages/v4/send"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> sender.send("01012345678", "본문", "key-1"))
+                .isInstanceOf(RuntimeException.class);
+    }
+
+    private static final String LIST_BODY = """
+            {"limit":20,"messageList":{
+              "M1":{"messageId":"M1","to":"01012345678","customFields":{"deliveryKey":"other"}},
+              "M2":{"messageId":"M2","to":"01012345678","customFields":{"deliveryKey":"key-1"}}}}
+            """;
+
+    @Test
+    @DisplayName("목록 조회에서 customFields.deliveryKey가 같은 메시지의 messageId를 돌려준다")
+    void findAcceptedMatchesCustomField() {
+        server.expect(requestTo(org.hamcrest.Matchers.startsWith(
+                        "https://api.solapi.test/messages/v4/list?")))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(queryParam("to", "01012345678"))
+                .andExpect(queryParam("startDate", "2026-12-05T07:21:10Z"))
+                .andExpect(header("Authorization", org.hamcrest.Matchers.startsWith("HMAC-SHA256 ")))
+                .andRespond(withSuccess(LIST_BODY, MediaType.APPLICATION_JSON));
+
+        assertThat(sender.findAccepted("01012345678",
+                Instant.parse("2026-12-05T07:21:10Z"), "key-1")).contains("M2");
+
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("배열 모양의 messageList도 읽는다")
+    void findAcceptedReadsArrayShape() {
+        server.expect(requestTo(org.hamcrest.Matchers.startsWith(
+                        "https://api.solapi.test/messages/v4/list?")))
+                .andRespond(withSuccess("""
+                        {"messageList":[{"messageId":"M9","customFields":{"deliveryKey":"key-1"}}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(sender.findAccepted("01012345678", Instant.now(), "key-1")).contains("M9");
+    }
+
+    @Test
+    @DisplayName("일치하는 메시지가 없으면 비어 있다")
+    void findAcceptedEmptyWhenNoMatch() {
+        server.expect(requestTo(org.hamcrest.Matchers.startsWith(
+                        "https://api.solapi.test/messages/v4/list?")))
+                .andRespond(withSuccess(LIST_BODY, MediaType.APPLICATION_JSON));
+
+        assertThat(sender.findAccepted("01012345678", Instant.now(), "nope")).isEmpty();
     }
 
     private static String hmacHex(String data) {

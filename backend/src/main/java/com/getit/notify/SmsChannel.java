@@ -1,5 +1,6 @@
 package com.getit.notify;
 
+import com.getit.account.SmsSendResult;
 import com.getit.account.SmsSender;
 import com.getit.account.User;
 import com.getit.account.UserRepository;
@@ -51,7 +52,18 @@ class SmsChannel implements NotificationChannel {
             // 판정과 발송 사이에 번호가 바뀐 경우다. 던지지 않는다 — 재시도해도 결과가 같다.
             return;
         }
-        smsSender.send(phoneNumber, text(delivery));
+        SmsSendResult result = smsSender.send(phoneNumber, text(delivery), delivery.getDeliveryKey());
+        if (!(result instanceof SmsSendResult.Accepted)) {
+            // 번호·본문은 메시지에 싣지 않는다. 던지면 DB 방식 워커가 재시도를 판단한다.
+            throw new IllegalStateException("문자가 접수되지 않았다: " + describe(result));
+        }
+    }
+
+    private static String describe(SmsSendResult result) {
+        if (result instanceof SmsSendResult.Rejected rejected) {
+            return "statusCode=" + rejected.statusCode() + ", " + rejected.statusMessage();
+        }
+        return String.valueOf(result == null ? "응답 없음" : result.getClass().getSimpleName());
     }
 
     private String verifiedPhoneNumber(Long userId) {

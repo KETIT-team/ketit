@@ -1,7 +1,9 @@
 package com.getit.notify;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -90,11 +92,13 @@ class NotificationDeliveryWorkerTest {
     @Test
     @DisplayName("발송에 성공하면 줄을 지운다")
     void deletesOnSuccess() {
+        when(smsSender.send(anyString(), anyString(), any()))
+                .thenReturn(new com.getit.account.SmsSendResult.Accepted("M1"));
         insertDelivery(0);
 
         worker.deliverDue();
 
-        verify(smsSender).send(anyString(), anyString());
+        verify(smsSender).send(anyString(), anyString(), any());
         assertThat(remaining()).isZero();
     }
 
@@ -102,7 +106,7 @@ class NotificationDeliveryWorkerTest {
     @DisplayName("발송에 실패하면 줄을 남기고 시도 횟수를 올린다")
     void keepsAndCountsOnFailure() {
         doThrow(new IllegalStateException("제공자 오류")).when(smsSender)
-                .send(anyString(), anyString());
+                .send(anyString(), anyString(), any());
         insertDelivery(0);
 
         worker.deliverDue();
@@ -116,7 +120,7 @@ class NotificationDeliveryWorkerTest {
     @DisplayName("5회째 실패면 포기 시각을 찍고 다시 집지 않는다")
     void abandonsAtLimit() {
         doThrow(new IllegalStateException("제공자 오류")).when(smsSender)
-                .send(anyString(), anyString());
+                .send(anyString(), anyString(), any());
         insertDelivery(4);
 
         worker.deliverDue();
@@ -148,7 +152,7 @@ class NotificationDeliveryWorkerTest {
 
         worker.deliverDue();
 
-        verify(smsSender, never()).send(anyString(), anyString());
+        verify(smsSender, never()).send(anyString(), anyString(), any());
         assertThat(remaining()).isZero();
     }
 
