@@ -13,15 +13,15 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
 
     /**
      * 보낼 때가 된 줄의 PK를 우선순위 높은 순, 같으면 오래된 순으로. 포기한 줄은 제외한다.
+     * {@link OutboxRelay}(전송 방식 {@code rabbit})와 {@link NotificationDeliveryWorker}({@code db})가 쓴다.
      *
-     * <p>엔터티가 아니라 PK만 읽는다 — 줄마다 자기 트랜잭션에서 다시 읽어 처리하므로
-     * 여기서 영속 상태를 들고 나갈 이유가 없다({@code AutoConfirmScheduler}와 같은 방식).
+     * <p>엔터티가 아니라 PK만 읽는다 — 호출자가 필요한 만큼 다시 읽는다(릴레이는 한 배치를 한 번에,
+     * DB 일꾼은 줄마다 자기 트랜잭션에서).
      *
-     * <p><b>잠금이 없다.</b> 애플리케이션 인스턴스가 하나라는 전제가 설계 §5.2에 있다 — 인스턴스가
-     * 둘이면 같은 행을 두 워커가 동시에 집어 중복 발송(웹 푸시·유료 SMS 모두)이 나가고, 진 쪽의
-     * delete가 이미 없는 행을 지우려다 낙관적 잠금 실패로 걸려 정상 발송이 실패로 기록되며
-     * `abandoned_at`을 조기에 태울 수 있다. 인스턴스를 늘릴 일이 생기면 `FOR UPDATE SKIP LOCKED`나
-     * `locked_until` 리스 컬럼을 추가해야 한다 — 이 브랜치는 그 잠금을 넣지 않는다.
+     * <p><b>잠금이 없다.</b> 애플리케이션 인스턴스가 하나라는 전제(설계 2026-12-05 §10)에 기댄다 —
+     * 인스턴스가 둘이면 두 릴레이가 같은 줄을 함께 발행해 중복 발송(웹 푸시·유료 SMS 모두)이 나간다.
+     * 인스턴스를 늘릴 일이 생기면 {@code FOR UPDATE SKIP LOCKED}나 {@code locked_until} 리스 컬럼을
+     * 추가해야 한다 — 이 브랜치는 그 잠금을 넣지 않는다.
      */
     @Query(value = """
             SELECT id FROM notification_delivery

@@ -19,11 +19,12 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p><b>릴레이와의 경합은 두 순서다.</b>
  * <ul>
- *   <li>릴레이가 줄을 지운 뒤 되돌린다: 갱신이 없는 줄을 만나 예외가 밖으로 나가고 호출자가 메시지를
- *       거절해 다시 받는다. 중복은 생겨도 유실은 없다.
+ *   <li>릴레이가 줄을 지운 뒤 되돌린다: 갱신이 없는 줄을 만나 낙관적 잠금 예외가 밖으로 나가고,
+ *       호출자는 이를 기반 장애로 보고 메시지를 큐로 돌려보내 다시 받는다({@link ConsumerBackoff}).
+ *       다시 받으면 줄이 없으므로 새로 만든다. 중복은 생겨도 유실은 없다.
  *   <li>되돌린 뒤 릴레이가 지우려 한다: {@code deleteIfUnchanged}가 {@code next_attempt_at}·
- *       {@code attempt_count}·{@code abandoned_at}이 읽은 때와 같을 때만 지우므로, 되돌린 줄은
- *       지워지지 않고 나중에 다시 나간다.
+ *       {@code attempt_count}·{@code abandoned_at}(그리고 내용)이 읽은 때와 같을 때만 지우므로, 되돌린
+ *       줄은 지워지지 않고 나중에 다시 나간다.
  * </ul>
  */
 @Component

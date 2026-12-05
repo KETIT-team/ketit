@@ -14,8 +14,10 @@ import org.springframework.stereotype.Service;
  * 푸시를 눌렀을 때와 같은 화면으로 가야 하기 때문이다.
  *
  * <p><b>웹 알림 원본과 발송 대기줄 줄을 호출자의 트랜잭션 안에서 함께 저장한다.</b> 발송은
- * 여기서 하지 않는다 — {@link NotificationDeliveryWorker}가 커밋 뒤에 한다. 그래서 호출자는
- * 발송을 기다리지 않고, 롤백되면 알림도 대기줄도 남지 않는다.
+ * 여기서 하지 않는다 — 커밋 뒤 {@link OutboxRelay}가 줄을 RabbitMQ로 옮기고 {@link PushConsumer}·
+ * {@link SmsConsumer}가 보낸다(전송 방식이 {@code db}면 {@link NotificationDeliveryWorker}). 그래서
+ * 호출자는 발송을 기다리지 않고, 롤백되면 알림도 대기줄도 남지 않는다. 줄을 넣으면 커밋 뒤 릴레이를
+ * 깨우도록 {@link NotificationEnqueuedEvent}를 낸다.
  *
  * <p>이 클래스는 <b>호출자의 트랜잭션을 절대 깨뜨리지 않는다.</b> 승인 결과 확정 트랜잭션이
  * 알림 저장을 같은 트랜잭션에서 하므로(SEQ-04), 여기서 예외가 나가면 이미 카드에 청구된 돈에
@@ -67,7 +69,7 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
         Instant now = Instant.now();
         for (NotificationChannel channel : channels) {
             if (!channel.canSend(userId)) {
-                // 보낼 수 없는 채널의 줄을 애초에 만들지 않는다. 만들면 일꾼이 집어서 지운다.
+                // 보낼 수 없는 채널의 줄을 애초에 만들지 않는다. 만들면 소비자가 받아서 버린다.
                 continue;
             }
             // 이름표는 문자 줄에만 붙인다(§6.4). 붙인 뒤에 자르므로 이름표가 잘리지 않는다.
