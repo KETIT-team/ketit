@@ -56,6 +56,9 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
      * 둘 다 이체를 발행한다. 조건을 {@code WHERE}에 두면 행 잠금을 먼저 얻은 쪽만 1을 받고,
      * 기다리던 쪽은 커밋된 최신 값으로 조건을 다시 평가해 0을 받는다.
      *
+     * <p>받는 계좌도 <b>같은 문장에서</b> 적는다. 엔티티를 고쳐 두고 선점하면 그 저장이 먼저 나가면서
+     * 낡은 사본의 컬럼 전부를 덮어쓴다 — 다른 실행이 방금 적은 발행 표시까지 지워져 이체가 두 번 나간다.
+     *
      * <p>벌크 갱신은 {@code @LastModifiedDate}를 거치지 않으므로 {@code updatedAt}을 직접 적는다.
      *
      * @return 영향 행 수. 0이면 다른 실행이 이미 가져갔으므로 <b>이체를 발행하면 안 된다</b>
@@ -64,12 +67,46 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
     @Query("""
             update Settlement s
                set s.providerRequestStartedAt = :now,
+                   s.linkedAccountId = :linkedAccountId,
                    s.updatedAt = :now
              where s.id = :id
                and s.status = com.getit.settlement.SettlementStatus.REQUESTED
                and s.providerRequestStartedAt is null
             """)
-    int claimForTransfer(@Param("id") Long id, @Param("now") Instant now);
+    int claimForTransfer(
+            @Param("id") Long id, @Param("linkedAccountId") Long linkedAccountId, @Param("now") Instant now);
+
+    /**
+     * 이체를 보내 놓고 결과를 적지 못한 정산. 이체 직후 서버가 죽으면 이 모양으로 남는다.
+     *
+     * <p>{@link #findTransferable}은 발행 표시가 없는 건만, {@link #findUnknownBefore}는
+     * {@code UNKNOWN}만 보므로 여기서 집지 않으면 판매자가 영원히 돈을 받지 못한다.
+     */
+    @Query("""
+            select s from Settlement s
+            where s.status = com.getit.settlement.SettlementStatus.REQUESTED
+              and s.providerRequestStartedAt <= :threshold
+            order by s.providerRequestStartedAt asc, s.id asc
+            """)
+    List<Settlement> findStartedUnsettledBefore(
+            @Param("threshold") Instant threshold, org.springframework.data.domain.Limit limit);
+
+    /**
+     * 결과를 적지 못한 정산을 미확정으로 옮긴다. 그 사이 결과가 적혔으면 아무것도 바꾸지 않는다.
+     *
+     * @return 영향 행 수
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Settlement s
+               set s.status = com.getit.settlement.SettlementStatus.UNKNOWN,
+                   s.updatedAt = :now
+             where s.id = :id
+               and s.status = com.getit.settlement.SettlementStatus.REQUESTED
+               and s.providerRequestStartedAt <= :threshold
+            """)
+    int markStartedUnknown(
+            @Param("id") Long id, @Param("threshold") Instant threshold, @Param("now") Instant now);
 
     /**
      * 대사 대상 — 이체를 발행했는데 결과가 미확정인 정산({@code ix_settlement_recovery}).

@@ -1183,7 +1183,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `type` | 수신자 | 보조 채널 | 언제 | 근거 |
 |---|---|---|---|---|
 | `PURCHASE_DONE` | 구매자 | 켠 채널 | 수동·제안가 결제 승인 성공 | AP-NOTIFY-001 |
-| `PURCHASE_ABANDONED` | 구매자 | 켠 채널 | 멈춘 수동 결제를 정리(청구 없음, 매물 `AVAILABLE` 복귀) | AP-NOTIFY-001 |
+| `PURCHASE_ABANDONED` | 구매자 | 켠 채널 | 수동·제안가 결제가 청구 없이 끝남(거절되었거나 멈춘 결제를 정리, 매물 `AVAILABLE` 복귀) | AP-NOTIFY-001 |
 | `PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 수동 결제 결과 판별 불가로 확인 중 | AP-NOTIFY-003 |
 | `SALE_DONE` | 판매자 | 켠 채널 | 매물이 팔림(수동·제안가·자동구매 승인 성공) | AP-NOTIFY-004 |
 | `AUTO_PURCHASE_PAYMENT_FAILED` | 구매자 | 켠 채널 | 자동구매 카드 승인 거절 | AP-NOTIFY-003 |

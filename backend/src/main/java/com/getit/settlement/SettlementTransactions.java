@@ -5,9 +5,12 @@ import com.getit.finance.FinancialOperation;
 import com.getit.finance.FinancialOperationRepository;
 import com.getit.finance.OperationType;
 import com.getit.finance.OwnerType;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -56,6 +59,10 @@ public class SettlementTransactions {
      * {@link SettlementRepository#claimForTransfer}가 정한다. 작업 행보다 <b>먼저</b> 선점해야
      * 진 쪽이 보내지도 않은 이체의 마커를 남기지 않는다.
      *
+     * <p>보내는 곳은 <b>지금 인증된 계좌</b>다. 정산은 공연 뒤까지 기다리므로 그 사이 판매자가 계좌를
+     * 바꿀 수 있고, 그러면 적어 둔 계좌의 인증이 풀린다({@code ACC-BANK-004}). 보낸 계좌는 선점과
+     * 함께 정산 행에 다시 적어 거래 내역과 맞춰 볼 수 있게 한다.
+     *
      * @return 발행해도 되면 필요한 값들, 아니면 {@code null}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -66,7 +73,7 @@ public class SettlementTransactions {
                 || settlement.getProviderRequestStartedAt() != null) {
             return null;
         }
-        Account account = findAccount(settlement.getLinkedAccountId()).orElse(null);
+        Account account = findVerifiedAccount(settlement.getSellerId()).orElse(null);
         if (account == null) {
             // 매물 등록이 인증 계좌를 전제하므로(LIST-REG-007) 정상 경로에서는 없다.
             log.warn("정산 계좌를 찾을 수 없다. 관리자 확인으로 넘긴다. settlement={}", settlementId);
@@ -75,7 +82,7 @@ public class SettlementTransactions {
         }
 
         Instant now = Instant.now();
-        if (settlementRepository.claimForTransfer(settlementId, now) == 0) {
+        if (settlementRepository.claimForTransfer(settlementId, account.id(), now) == 0) {
             return null;
         }
         FinancialOperation operation = operationRepository.save(FinancialOperation.prepared(
@@ -98,6 +105,8 @@ public class SettlementTransactions {
      *
      * <p>원 작업을 재사용하지 않는 이유는, 재사용하면 감사 기록에서 "이체를 다시 보냈다"와
      * 구별되지 않기 때문이다. 조회는 상태를 바꾸지 않지만 흔적은 남아야 한다.
+     *
+     * <p>계좌는 <b>보냈던 계좌</b>를 쓴다. 그 뒤에 인증이 풀렸어도 거래 내역에는 그 계좌로 남아 있다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Lookup prepareLookup(Long settlementId) {
@@ -105,11 +114,7 @@ public class SettlementTransactions {
         if (settlement == null || settlement.getStatus() != SettlementStatus.UNKNOWN) {
             return null;
         }
-        Account account = findAccount(settlement.getLinkedAccountId()).orElse(null);
-        if (account == null) {
-            settlement.requireReview();
-            return null;
-        }
+        Account account = findAccount(settlement.getLinkedAccountId());
         FinancialOperation lookup = operationRepository.save(FinancialOperation.prepared(
                 OwnerType.SETTLEMENT, settlementId, OperationType.HISTORY_LOOKUP,
                 findTransferOperationId(settlementId)));
@@ -128,12 +133,7 @@ public class SettlementTransactions {
             return;
         }
         settlement.succeed(providerTransactionId);
-        // operationId가 null일 수 있다 — 수취 계좌를 못 찾아 이체를 아예 발행하지 못한 채
-        // REVIEW_REQUIRED로 올라간 정산에는 원 작업이 없다(prepareLookup·escalate 참고).
-        if (operationId != null) {
-            operationRepository.findById(operationId)
-                    .ifPresent(operation -> operation.succeed(providerTransactionId));
-        }
+        resolve(operationId, operation -> operation.succeed(providerTransactionId));
 
         notificationService.notify(settlement.getSellerId(), "SETTLEMENT_PAID", settlement.getOrderId(),
                 "정산이 입금되었습니다",
@@ -150,24 +150,35 @@ public class SettlementTransactions {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void finalizeFailure(Long settlementId, Long operationId) {
         settlementRepository.findById(settlementId).ifPresent(Settlement::fail);
-        if (operationId != null) {
-            operationRepository.findById(operationId).ifPresent(FinancialOperation::fail);
-        }
+        resolve(operationId, FinancialOperation::fail);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void finalizeUnknown(Long settlementId, Long operationId) {
         settlementRepository.findById(settlementId).ifPresent(Settlement::markUnknown);
-        operationRepository.findById(operationId).ifPresent(FinancialOperation::markUnknown);
+        resolve(operationId, FinancialOperation::markUnknown);
+    }
+
+    /**
+     * 이체를 보낸 뒤 결과를 적지 못하고 끊긴 정산을 미확정으로 옮긴다({@code AP-ORDER-008}).
+     *
+     * <p><b>다시 보내지 않는다.</b> 이체가 나갔는지 모르는 상태라 거래 내역 조회로만 판별한다.
+     *
+     * @param startedBefore 이 시각 이전에 보낸 건만. 응답을 기다리는 중인 이체를 건드리지 않기 위해서다
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void markInterrupted(Long settlementId, Instant startedBefore) {
+        if (settlementRepository.markStartedUnknown(settlementId, startedBefore, Instant.now()) == 0) {
+            return;
+        }
+        resolve(findTransferOperationId(settlementId), FinancialOperation::markUnknown);
     }
 
     /** 조회로도 판별하지 못했다. 폴링을 이어 붙이지 않고 사람에게 넘긴다. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void escalate(Long settlementId, Long operationId) {
         settlementRepository.findById(settlementId).ifPresent(Settlement::requireReview);
-        if (operationId != null) {
-            operationRepository.findById(operationId).ifPresent(FinancialOperation::requireReview);
-        }
+        resolve(operationId, FinancialOperation::requireReview);
     }
 
     /**
@@ -201,17 +212,49 @@ public class SettlementTransactions {
         return true;
     }
 
-    // ---- 읽기 -----------------------------------------------------------
+    /**
+     * 작업의 결과를 적는다. <b>조회 작업이면 그것이 판별한 원 이체에도 같은 결과를 적는다</b>(ERD §5.8).
+     *
+     * <p>원 이체가 {@code UNKNOWN}으로 남으면 감사 기록만 보고는 돈이 나갔는지 알 수 없다.
+     *
+     * @param operationId 받는 계좌가 없어 이체를 보내지도 못한 정산이면 {@code null}이다
+     */
+    private void resolve(Long operationId, Consumer<FinancialOperation> outcome) {
+        if (operationId == null) {
+            return;
+        }
+        FinancialOperation operation = operationRepository.findById(operationId).orElseThrow();
+        outcome.accept(operation);
+        if (operation.getOperationType() == OperationType.HISTORY_LOOKUP
+                && operation.getParentOperationId() != null) {
+            outcome.accept(operationRepository.findById(operation.getParentOperationId()).orElseThrow());
+        }
+    }
 
-    /** {@code linked_account}는 BE-1 소유라 읽기만 한다. 엔티티를 만들면 그쪽과 충돌한다. */
-    private Optional<Account> findAccount(Long linkedAccountId) {
+    // ---- 읽기 -----------------------------------------------------------
+    // linked_account는 BE-1 소유라 읽기만 한다. 엔티티를 만들면 그쪽과 충돌한다.
+
+    /** 판매자가 지금 인증해 둔 계좌. 한 사람에 하나뿐이다({@code ACC-BANK-004}). */
+    private Optional<Account> findVerifiedAccount(Long sellerId) {
         return jdbcClient.sql("""
-                        SELECT bank_code, account_no FROM linked_account
-                        WHERE id = :id AND verified_at IS NOT NULL
+                        SELECT id, bank_code, account_no FROM linked_account
+                        WHERE user_id = :seller AND verified_at IS NOT NULL
+                        ORDER BY verified_at DESC, id DESC LIMIT 1
                         """)
-                .param("id", linkedAccountId)
-                .query((rs, n) -> new Account(rs.getString("bank_code"), rs.getString("account_no")))
+                .param("seller", sellerId)
+                .query(SettlementTransactions::mapAccount)
                 .optional();
+    }
+
+    private Account findAccount(Long linkedAccountId) {
+        return jdbcClient.sql("SELECT id, bank_code, account_no FROM linked_account WHERE id = :id")
+                .param("id", linkedAccountId)
+                .query(SettlementTransactions::mapAccount)
+                .single();
+    }
+
+    private static Account mapAccount(ResultSet rs, int rowNumber) throws SQLException {
+        return new Account(rs.getLong("id"), rs.getString("bank_code"), rs.getString("account_no"));
     }
 
     private Long findTransferOperationId(Long settlementId) {
@@ -234,6 +277,6 @@ public class SettlementTransactions {
             Long operationId, String bankCode, String accountNo, String summaryMarker) {
     }
 
-    private record Account(String bankCode, String accountNo) {
+    private record Account(Long id, String bankCode, String accountNo) {
     }
 }

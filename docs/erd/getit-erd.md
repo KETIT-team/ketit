@@ -766,7 +766,7 @@ erDiagram
 | `id` | `BIGINT` | NOT NULL, AI | PK | — | 본인 | 정산 식별자 |
 | `order_id` | `BIGINT` | NOT NULL | FK → `` `order`.id `` | `ux_settlement_order` | 본인 | 대상 주문. 주문과 1:1 |
 | `seller_id` | `BIGINT` | NOT NULL | FK → `user.id` | `ix_settlement_seller (seller_id, status)` | 본인 | 정산 수취 판매자 |
-| `linked_account_id` | `BIGINT` | NOT NULL | FK → `linked_account.id` | — | 본인 | 판매자 인증 계좌. 매물 등록 시점에 이미 인증 계좌가 있어야 하므로(`LIST-REG-007`) 정산 행 생성 시점부터 항상 non-null이다(2026-09-01 개정) |
+| `linked_account_id` | `BIGINT` | NOT NULL | FK → `linked_account.id` | — | 본인 | 판매자 인증 계좌. 매물 등록 시점에 이미 인증 계좌가 있어야 하므로(`LIST-REG-007`) 정산 행 생성 시점부터 항상 non-null이다(2026-09-01 개정). 이체를 보낼 때 그 시점에 인증된 계좌로 다시 적는다(AP-ORDER-004) |
 | `amount` | `INT` | NOT NULL | — | — | 본인 | `order.total_amount` 전액(상품금액 + 배송비, 수수료 0원) |
 | `provider_request_id` | `CHAR(36)` | NOT NULL | — | `ux_settlement_provider_request` | 비노출 | 내부 요청 ID(UUID). 이체 요약 텍스트에 기록해 응답 유실 시 계좌 거래 내역에서 원거래를 찾는 상관 키 |
 | `institution_tx_id` | `VARCHAR(20)` | NOT NULL | — | `ux_settlement_institution` | 비노출 | 이체 호출의 기관거래고유번호(20자리) |
@@ -1381,7 +1381,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `REQUESTED` | `SUCCEEDED` | 결제 결과 서비스 | 토스페이먼츠 응답이 명확한 성공(`status = DONE`), `provider_payment_key` 기록. `order PAID`·`listing SOLD`·`agent DONE`과 원자적 |
 | `REQUESTED` | `FAILED` | 결제 결과 서비스 | 제공자 응답이 명확한 거절. **판정 기준은 API §4.3 분류표가 정본이며, 거기 열거된 업무 거절 코드에 정확히 들어맞는 응답만 이 전이를 쓴다.** 그 밖의 모든 응답은 `UNKNOWN`이다(기본값이 `UNKNOWN`인 이유는 이 전이가 `listing AVAILABLE`·`agent PAYMENT_FAILED`와 원자적이어서 되돌릴 수 없기 때문이다) |
 | `REQUESTED` | `UNKNOWN` | 결제 결과 서비스 | 타임아웃·응답 유실·형식 오류. `unknown_since` 기록, `listing`·`agent`는 `PAYMENT_PENDING` 유지 |
-| `UNKNOWN` | `SUCCEEDED`, `FAILED` | 결제 결과 서비스 | `provider_idempotency_key`로 같은 요청을 재시도해 토스페이먼츠가 재생한 원 응답으로 확정. 두 번째 승인은 발생하지 않는다(토스페이먼츠 자체의 멱등 보장) |
+| `UNKNOWN` | `SUCCEEDED`, `FAILED` | 결제 결과 서비스 | `provider_idempotency_key`로 같은 요청을 재시도해 토스페이먼츠가 재생한 원 응답으로 확정하거나, 다시 보낼 수단이 없으면 주문 조회로 확정. 두 번째 승인은 발생하지 않는다(토스페이먼츠 자체의 멱등 보장) |
 | `UNKNOWN` | `REVIEW_REQUIRED` | 대사 스케줄러 | `Idempotency-Key` 재시도와 `GET /v1/payments/orders/{provider_order_id}` 조회로도 판별 불가한 극히 드문 경우. 폴링 일정 없이 판별 실패가 확인되는 즉시 전이한다. **`listing`·`agent`는 `PAYMENT_PENDING` 유지하고 재승인하지 않는다** |
 | `REVIEW_REQUIRED` | `SUCCEEDED` | 관리자 | 조회 근거로 성공 확정. 결과는 `REQUESTED → SUCCEEDED`와 동일하게 기록 |
 | `REVIEW_REQUIRED` | `FAILED` | 관리자 | 조회 근거로 실패 확정. 결과는 `REQUESTED → FAILED`와 동일하게 기록 |
@@ -1412,11 +1412,12 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | From | To | 주체 | 전이 전 검사 불변식 |
 |---|---|---|---|
 | (신규) | `REQUESTED` | 구매확정·자동확정·`SELLER_WON` 트랜잭션 | `order CONFIRMED`와 원자적, `amount = order.total_amount`, `provider_request_id`·`institution_tx_id` 배정 |
-| `REQUESTED` | `SUCCEEDED` | 정산 이체 서비스 | `linked_account.verified_at` non-null 상태에서 실행한 이체가 명확히 성공 |
+| `REQUESTED` | `SUCCEEDED` | 정산 이체 서비스 | 이체 시점에 `linked_account.verified_at`이 non-null인 계좌로 실행한 이체가 명확히 성공. 그 계좌를 `linked_account_id`에 적는다 |
 | `REQUESTED` | `FAILED` | 정산 이체 서비스 | 명확한 실패. `order CONFIRMED`는 되돌리지 않는다. 원인은 두 갈래다 — **플랫폼측**(`A1014` 잔액 부족, `A1016`/`A1017` 이체 한도 초과)과 **상대 계좌측**(`A1003` 계좌번호 등) |
 | `REQUESTED` | `UNKNOWN` | 정산 이체 서비스 | 응답 유실·타임아웃. 마커가 있으므로 두 번째 이체를 발행하지 않는다 |
-| `UNKNOWN` | `SUCCEEDED`, `FAILED` | 정산 복구 서비스 | 플랫폼 계좌 거래 내역 기간 조회에서 `provider_request_id` 요약으로 원거래 판별 |
-| `UNKNOWN` | `REVIEW_REQUIRED` | 정산 복구 서비스 | 반복 조회로도 판별 불가. 이체 재발행 0회 |
+| `REQUESTED` | `UNKNOWN` | 정산 복구 서비스 | `provider_request_started_at`이 5분 넘게 지났는데 결과가 없음. 이체 직후 서버가 꺼진 건이다. 이체 작업도 `STARTED → UNKNOWN`으로 함께 옮긴다 |
+| `UNKNOWN` | `SUCCEEDED` | 정산 복구 서비스 | 플랫폼 계좌 거래 내역 기간 조회에서 `provider_request_id` 요약으로 원거래를 찾음 |
+| `UNKNOWN` | `REVIEW_REQUIRED` | 정산 복구 서비스 | 내역에서 찾지 못했거나 조회 실패. 내역에 없다는 것은 보내지 않았다는 증거가 아니므로 `FAILED`로 적지 않는다. 이체 재발행 0회 |
 | `REVIEW_REQUIRED` | `SUCCEEDED`, `FAILED` | 관리자 | 거래 내역 근거로 확정 |
 | `FAILED` | `REQUESTED` | 판매자(계좌 수정 후 재시도) | **상대 계좌측 원인**에만 해당. 새 `PREPARED` `financial_operation`(부모 = 실패한 원 작업)과 새 기관거래고유번호로 마커를 커밋하고 행의 마커 3개 컬럼을 갱신. **원래의 실패 작업은 재전송하지 않는다** |
 | `FAILED` | `REQUESTED` | 정산·환불 복구 서비스 | **플랫폼측 원인**(`A1014`·`A1016`·`A1017`)의 자동 재시도. `ix_settlement_recovery`로 `FAILED`를 스캔하고 지수 백오프를 둔 뒤, 위와 같은 규칙(새 `PREPARED` `ACCOUNT_TRANSFER`, 부모 = 실패한 원 작업, 새 기관거래고유번호)으로만 재시도한다. 상대방 개입이 필요 없는 실패에 재시도 주체가 없으면 정산이 영구히 멈추기 때문이다. **자동 재시도는 최대 5회다** |
@@ -1430,9 +1431,9 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 |---|---|---|---|
 | (신규) | `REQUESTED` | 판매자 취소·`BUYER_WON` 판정·승인 보상 복구 | `order REFUND_PENDING`과 원자적(보상 환불은 주문 없음), `amount = payment.total_amount`, `cause` 확정, `provider_idempotency_key` 커밋 |
 | `REQUESTED` | `SUCCEEDED` | 환불 서비스 | `POST /v1/payments/{paymentKey}/cancel`이 명확히 성공, `provider_cancel_key` 기록. 같은 트랜잭션에서 `payment CANCELLED`와 `order CANCELLED`/`REFUNDED`(보상 환불은 `listing AVAILABLE`) |
-| `REQUESTED` | `FAILED` | 환불 서비스 | 명확한 실패(매입 마감 등 취소 거절 정책 — 구현 전 검증 필요). 주문은 `REFUND_PENDING`에 머문다 |
+| `REQUESTED`, `UNKNOWN` | `REVIEW_REQUIRED` | 환불 서비스 | 제공자가 취소를 거절(매입 마감 등). 주문은 `REFUND_PENDING`에 머문다. `FAILED`로 닫으면 관리자 확정 대상에서 빠져 구매자 돈이 묶인다 |
 | `REQUESTED` | `UNKNOWN` | 환불 서비스 | 응답 유실·타임아웃 |
-| `UNKNOWN` | `SUCCEEDED`, `FAILED` | 환불 서비스 | `provider_idempotency_key`로 같은 취소 요청을 재시도해 토스페이먼츠가 재생한 원 응답으로 확정. 두 번째 취소는 발생하지 않는다 |
+| `UNKNOWN` | `SUCCEEDED` | 환불 서비스 | `provider_idempotency_key`로 같은 취소 요청을 재시도해 토스페이먼츠가 재생한 원 응답으로 확정. 두 번째 취소는 발생하지 않는다 |
 | `UNKNOWN` | `REVIEW_REQUIRED` | 환불 복구 서비스 | `Idempotency-Key` 재시도와 결제 조회로도 판별 불가한 극히 드문 경우 |
 | `REVIEW_REQUIRED` | `SUCCEEDED`, `FAILED` | 관리자 | 조회 근거로 확정 |
 | `FAILED` | `REQUESTED` | 관리자 | 명확한 취소 거절 사유가 해소된 뒤(예: 결제사 정책 확인 후 재시도 승인) 새 `provider_idempotency_key`로 재시도. 원 실패 시도는 재전송하지 않는다 |
@@ -1462,7 +1463,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `STARTED` | `SUCCEEDED` | 금융망 연동 서비스 | 명확한 성공 응답 |
 | `STARTED` | `FAILED` | 금융망 연동 서비스 | 명확한 실패 응답 |
 | `STARTED` | `UNKNOWN` | 금융망 연동 서비스 | 타임아웃·응답 유실·형식 오류 |
-| `UNKNOWN` | `SUCCEEDED`, `FAILED` | 복구 서비스 | 자식 `HISTORY_LOOKUP` 작업의 결과로 판별. mutation 재전송 0회 |
+| `UNKNOWN` | `SUCCEEDED`, `FAILED` | 복구 서비스 | 자식 `HISTORY_LOOKUP` 작업의 결과로 판별하고 원 작업과 자식에 같은 결과를 적는다. 정산 이체는 이 경로로 `FAILED`가 되지 않는다(§5.5). mutation 재전송 0회 |
 | `UNKNOWN` | `REVIEW_REQUIRED` | 복구 서비스 | 반복 조회로도 판별 불가 |
 | `REVIEW_REQUIRED` | `SUCCEEDED`, `FAILED` | 관리자 | 제공자 이력·거래 내역 근거로 확정 |
 

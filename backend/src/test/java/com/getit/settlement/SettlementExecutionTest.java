@@ -86,6 +86,9 @@ class SettlementExecutionTest {
     private SettlementExecutor executor;
 
     @Autowired
+    private SettlementTransactions transactions;
+
+    @Autowired
     private PlatformTransactionManager transactionManager;
 
     @MockitoBean
@@ -365,6 +368,130 @@ class SettlementExecutionTest {
                 .isEqualTo(SettlementStatus.FAILED);
     }
 
+    // ---- 이체 뒤에 끊긴 정산 ------------------------------------------------
+
+    @Test
+    @DisplayName("이체를 보낸 직후 서버가 죽은 정산은 다시 보내지 않고 조회로 완성한다")
+    void interruptedTransferIsReconciledNotResent() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow())
+                .orElseThrow().getId();
+        // 발행 표시까지 커밋하고 결과를 적기 전에 죽은 상태다.
+        transactions.prepareAndStart(settlementId);
+        jdbcClient.sql("""
+                        UPDATE settlement
+                        SET provider_request_started_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR),
+                            updated_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR)
+                        WHERE id = :id
+                        """)
+                .param("id", settlementId).update();
+        given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
+                .willReturn(new BankTransferGateway.TransferResult(
+                        ProviderOutcome.SUCCEEDED, "tx-found", false));
+        SettlementScheduler scheduler = new SettlementScheduler(settlementRepository, executor);
+
+        scheduler.transferDue();
+        scheduler.reconcileStartedUnsettled();
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.UNKNOWN);
+        jdbcClient.sql("UPDATE settlement SET updated_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR)").update();
+        scheduler.reconcileUnknown();
+
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+        verify(bankTransferGateway, never())
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    @DisplayName("방금 이체를 보낸 정산은 끊긴 것으로 보지 않는다 — 응답을 기다리는 중일 수 있다")
+    void freshTransferIsLeftAlone() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow())
+                .orElseThrow().getId();
+        transactions.prepareAndStart(settlementId);
+
+        new SettlementScheduler(settlementRepository, executor).reconcileStartedUnsettled();
+
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.REQUESTED);
+    }
+
+    @Test
+    @DisplayName("조회로 판별한 결과는 원래 이체 작업에도 남는다")
+    void lookupResultIsWrittenToTheOriginalTransfer() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow())
+                .orElseThrow().getId();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willThrow(new IllegalStateException("timeout"));
+        executor.execute(settlementId);
+        given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
+                .willReturn(new BankTransferGateway.TransferResult(
+                        ProviderOutcome.SUCCEEDED, "tx-found", false));
+
+        executor.reconcile(settlementId);
+
+        // 원 작업이 UNKNOWN으로 남으면 감사 기록만 보고는 돈이 나갔는지 알 수 없다.
+        assertThat(operationRepository
+                .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.SETTLEMENT, settlementId))
+                .extracting(FinancialOperation::getStatus)
+                .containsExactly(FinancialOperationStatus.SUCCEEDED, FinancialOperationStatus.SUCCEEDED);
+    }
+
+    // ---- 계좌를 바꾼 판매자 --------------------------------------------------
+
+    @Test
+    @DisplayName("정산을 기다리는 동안 판매자가 계좌를 바꾸면 지금 인증된 계좌로 보낸다")
+    void transfersToTheCurrentlyVerifiedAccount() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow())
+                .orElseThrow().getId();
+        long replacement = replaceAccount("9999000011112222");
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willReturn(new BankTransferGateway.TransferResult(
+                        ProviderOutcome.SUCCEEDED, "tx-1", false));
+
+        executor.execute(settlementId);
+
+        verify(bankTransferGateway).transfer(
+                anyString(), eq("088"), eq("9999000011112222"), eq(TOTAL), anyString());
+        Settlement after = settlementRepository.findById(settlementId).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(SettlementStatus.SUCCEEDED);
+        // 어디로 보냈는지가 행에 남아야 나중에 거래 내역과 맞춰 볼 수 있다.
+        assertThat(after.getLinkedAccountId()).isEqualTo(replacement);
+    }
+
+    @Test
+    @DisplayName("인증된 계좌가 하나도 없으면 이체하지 않고 사람에게 넘긴다")
+    void noVerifiedAccountGoesToReview() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow())
+                .orElseThrow().getId();
+        jdbcClient.sql("UPDATE linked_account SET verified_at = NULL").update();
+
+        executor.execute(settlementId);
+
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.REVIEW_REQUIRED);
+        verify(bankTransferGateway, never())
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    @DisplayName("이체를 보낸 뒤 계좌를 바꿔도 조회는 보냈던 계좌로 한다")
+    void looksUpTheAccountItWasSentTo() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow())
+                .orElseThrow().getId();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willThrow(new IllegalStateException("timeout"));
+        executor.execute(settlementId);
+        replaceAccount("9999000011112222");
+        given(bankTransferGateway.lookupHistory(anyString(), eq("1234567890123456"), anyString()))
+                .willReturn(new BankTransferGateway.TransferResult(
+                        ProviderOutcome.SUCCEEDED, "tx-found", false));
+
+        executor.reconcile(settlementId);
+
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+    }
+
     // ---- 도우미 -----------------------------------------------------------
 
     /** 확정까지 끝나고 이체 조건도 만족하는 주문 하나를 만든다. */
@@ -440,6 +567,19 @@ class SettlementExecutionTest {
                         VALUES (:id, :email, 'x', :nickname, NOW(6), NOW(6))
                         """)
                 .param("id", id).param("email", email).param("nickname", nickname).update();
+    }
+
+    /** 판매자가 새 계좌를 인증했다. 앞 계좌는 지워지지 않고 인증만 풀린다({@code ACC-BANK-004}). */
+    private long replaceAccount(String accountNo) {
+        jdbcClient.sql("UPDATE linked_account SET verified_at = NULL WHERE user_id = :id")
+                .param("id", SELLER).update();
+        jdbcClient.sql("""
+                        INSERT INTO linked_account
+                            (user_id, bank_code, account_no, holder_name, verified_at, created_at, updated_at)
+                        VALUES (:id, '088', :no, '판매자', NOW(6), NOW(6), NOW(6))
+                        """)
+                .param("id", SELLER).param("no", accountNo).update();
+        return jdbcClient.sql("SELECT MAX(id) FROM linked_account").query(Long.class).single();
     }
 
     private long insertVerifiedAccount(long userId) {

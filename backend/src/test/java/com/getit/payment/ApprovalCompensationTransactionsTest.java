@@ -16,13 +16,12 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /** 보상 환불 알림이 여는 탭만 본다. 카드 취소 자체는 {@code RefundExecutionTest}가 본다. */
-class ApprovalCompensationServiceTest {
+class ApprovalCompensationTransactionsTest {
 
     @Test
     void 보상_환불은_finishAgent가_이미_종결한_에이전트라_지난_자동구매_탭을_가리킨다() {
         PaymentRepository paymentRepository = mock(PaymentRepository.class);
         RefundRepository refundRepository = mock(RefundRepository.class);
-        PaymentFinalizer finalizer = mock(PaymentFinalizer.class);
         MatchingRepository matchingRepository = mock(MatchingRepository.class);
         NotificationService notificationService = mock(NotificationService.class);
 
@@ -31,8 +30,8 @@ class ApprovalCompensationServiceTest {
         when(refundRepository.findByPaymentId(1L)).thenReturn(Optional.empty());
         when(refundRepository.save(any(Refund.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        new ApprovalCompensationService(
-                paymentRepository, refundRepository, finalizer, matchingRepository, notificationService)
+        new ApprovalCompensationTransactions(
+                paymentRepository, refundRepository, matchingRepository, notificationService)
                 .compensate(1L, "pk-approved");
 
         verify(matchingRepository).finishAgent(eq(7L), eq("PAYMENT_FAILED"));

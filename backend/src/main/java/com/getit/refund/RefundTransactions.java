@@ -143,14 +143,17 @@ public class RefundTransactions {
     }
 
     /**
-     * 명확한 거절. <b>주문을 종결로 표시하지 않는다</b>({@code ESCROW-FLOW-002}).
+     * 관리자의 실패 확정({@code AP-REC-001}). <b>주문을 종결로 표시하지 않는다</b>
+     * ({@code ESCROW-FLOW-002}).
      *
-     * <p>카드사 매입 마감 이후처럼 취소가 거절되는 경우가 있다. 그때 주문을 {@code CANCELLED}로
-     * 적으면 "환불했다고 표시됐는데 돈은 그대로"가 된다. 사람이 풀어야 하므로 그대로 둔다.
+     * <p>주문을 {@code CANCELLED}로 적으면 "환불했다고 표시됐는데 돈은 그대로"가 된다. 제공자의 취소
+     * 거절은 여기로 오지 않는다 — {@link #escalate}로 먼저 사람에게 간다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void finalizeFailure(Long refundId) {
-        refundRepository.findById(refundId).ifPresent(Refund::fail);
+        refundRepository.findById(refundId)
+                .filter(r -> !r.getStatus().isTerminal())
+                .ifPresent(Refund::fail);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -160,10 +163,16 @@ public class RefundTransactions {
                 .ifPresent(Refund::markUnknown);
     }
 
-    /** 재전송·조회로도 판별하지 못했다. 폴링을 이어 붙이지 않고 사람에게 넘긴다. */
+    /**
+     * 취소가 거절됐거나 재전송으로도 판별하지 못했다. 폴링을 이어 붙이지 않고 사람에게 넘긴다.
+     *
+     * <p>주문은 {@code REFUND_PENDING}에 둔다. 돈이 돌아가지 않았는데 종결로 적으면 안 된다.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void escalate(Long refundId) {
-        refundRepository.findById(refundId).ifPresent(Refund::requireReview);
+        refundRepository.findById(refundId)
+                .filter(r -> !r.getStatus().isTerminal())
+                .ifPresent(Refund::requireReview);
     }
 
     /**

@@ -23,7 +23,7 @@ import com.getit.contract.ProviderOutcome;
 import com.getit.order.Order;
 import com.getit.order.OrderRepository;
 import com.getit.order.OrderStatus;
-import com.getit.payment.ApprovalCompensationService;
+import com.getit.payment.ApprovalCompensationTransactions;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 import com.getit.payment.PaymentStatus;
@@ -89,7 +89,7 @@ class RefundExecutionTest {
     private PenaltyExecutor penaltyExecutor;
 
     @Autowired
-    private ApprovalCompensationService compensationService;
+    private ApprovalCompensationTransactions compensationTransactions;
 
     @MockitoBean
     private CardPaymentGateway cardPaymentGateway;
@@ -167,7 +167,7 @@ class RefundExecutionTest {
     }
 
     @Test
-    @DisplayName("취소가 거절되면 주문을 종결로 표시하지 않는다")
+    @DisplayName("취소가 거절되면 주문을 종결로 표시하지 않고 관리자 확인으로 넘긴다")
     void declineDoesNotCloseOrder() {
         long refundId = newRefund(RefundCause.SELLER_CANCEL);
         markOrderRefundPending();
@@ -177,7 +177,7 @@ class RefundExecutionTest {
         refundExecutor.execute(refundId);
 
         assertThat(refundRepository.findById(refundId).orElseThrow().getStatus())
-                .isEqualTo(RefundStatus.FAILED);
+                .isEqualTo(RefundStatus.REVIEW_REQUIRED);
         // 환불했다고 표시됐는데 돈은 그대로인 상태를 만들지 않는다.
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
                 .isEqualTo(OrderStatus.REFUND_PENDING);
@@ -309,7 +309,7 @@ class RefundExecutionTest {
         // 이 결제에는 주문이 없다 — 확정이 끝내 실패한 상황이다.
         jdbcClient.sql("DELETE FROM `order` WHERE id = :id").param("id", orderId).update();
 
-        compensationService.compensate(paymentId, "pk-original");
+        compensationTransactions.compensate(paymentId, "pk-original");
 
         Refund refund = refundRepository.findByPaymentId(paymentId).orElseThrow();
         assertThat(refund.getCause()).isEqualTo(RefundCause.APPROVAL_COMPENSATION);
@@ -328,7 +328,7 @@ class RefundExecutionTest {
         jdbcClient.sql("UPDATE `user` SET seller_status = 'PERMANENTLY_SUSPENDED' WHERE id = :id")
                 .param("id", SELLER).update();
 
-        compensationService.compensate(paymentId, "pk-original");
+        compensationTransactions.compensate(paymentId, "pk-original");
 
         assertThat(listingStatus()).isEqualTo("SUSPENDED_BY_POLICY");
     }
@@ -339,7 +339,7 @@ class RefundExecutionTest {
         jdbcClient.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id")
                 .param("id", listingId).update();
         jdbcClient.sql("DELETE FROM `order` WHERE id = :id").param("id", orderId).update();
-        compensationService.compensate(paymentId, "pk-original");
+        compensationTransactions.compensate(paymentId, "pk-original");
         cancelSucceeds();
 
         refundExecutor.execute(refundRepository.findByPaymentId(paymentId).orElseThrow().getId());

@@ -21,8 +21,8 @@ import org.springframework.web.client.RestClient;
  *
  * <p><b>{@code getit.toss.secret-key}에 기본값을 두지 않는다.</b> 빈 문자열이라도 값이 있으면
  * {@code @ConditionalOnProperty}가 "설정됨"으로 보고 인증이 깨진 클라이언트를 올린다 —
- * 그러면 모든 결제가 401을 받고, §4.3 분류상 그건 {@code FAILED}(명확한 거절)로 읽혀
- * 매물이 즉시 풀린다. 키가 없으면 스텁이 남아 시끄럽게 실패하는 편이 훨씬 낫다.
+ * 그러면 모든 결제가 401을 받고, §4.3 분류상 그건 {@code UNKNOWN}이라 결제마다 관리자 확인
+ * 대기열에 쌓인다. 키가 없으면 스텁이 남아 시끄럽게 실패하는 편이 훨씬 낫다.
  */
 @Configuration
 public class CardGatewayConfig {

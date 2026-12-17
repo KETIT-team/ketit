@@ -142,15 +142,15 @@ class SsafyBankTransferGatewayTest {
     }
 
     @Test
-    @DisplayName("조회는 됐는데 원거래가 없으면 이체가 나가지 않은 것이다 — FAILED")
-    void lookupNotFoundIsFailed() {
+    @DisplayName("조회한 기간에 원거래가 없어도 이체 실패로 단정하지 않는다 — UNKNOWN")
+    void lookupNotFoundIsUnknown() {
         server.expect(requestTo(HISTORY_URL))
                 .andRespond(withSuccess("""
                         {"Header":{"responseCode":"H0000"},"REC":{"totalCount":"0","list":[]}}
                         """, MediaType.APPLICATION_JSON));
 
         assertThat(gateway.lookupHistory("001", SELLER_ACCOUNT, "SETL-77").outcome())
-                .isEqualTo(ProviderOutcome.FAILED);
+                .isEqualTo(ProviderOutcome.UNKNOWN);
     }
 
     @Test

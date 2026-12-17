@@ -38,6 +38,10 @@ public interface BankTransferGateway {
      * 거래 내역에서 원거래를 찾는다({@code inquireTransactionHistoryList}).
      *
      * <p>유실 응답의 <b>유일한</b> 대사 수단이다. 조회 전용이므로 반복해도 이체를 만들지 않는다.
+     *
+     * <p>찾으면 {@link ProviderOutcome#SUCCEEDED}, 찾지 못하거나 조회가 안 되면
+     * {@link ProviderOutcome#UNKNOWN}이다. 내역에 없다는 것은 안 보냈다는 증거가 아니므로
+     * {@link ProviderOutcome#FAILED}를 돌려주지 않는다.
      * 그래도 판별이 안 되면 호출자가 {@code REVIEW_REQUIRED}로 넘긴다.
      *
      * @param summaryMarker 이체 시 실었던 요약 텍스트. 이 값으로 원거래를 식별한다

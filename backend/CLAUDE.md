@@ -79,6 +79,10 @@ V60 ~       BE-3  매물·탐색
 
 토스페이먼츠(카드결제·환불)는 `Idempotency-Key`가 진짜 멱등성을 보장하므로 재시도마다 같은 `provider_idempotency_key`만 재사용하면 된다. SSAFY 금융망(정산·1원 인증)은 이 보장이 없어 `financial_operation` 마커(`PREPARED→STARTED`)를 커밋하고 조회 기반으로 복구한다 — 두 제공자의 마커 규약이 다르다는 점은 루트 `CLAUDE.md`가 이미 적었다.
 
+**같은 빈 안에서 자기 `@Transactional` 메서드를 부르면 경계가 사라진다.** 프록시를 거치지 않기 때문이고, 오류도 나지 않는다. 그래서 순서를 정하는 빈과 트랜잭션을 여는 빈을 나눈다 — `RefundExecutor`/`RefundTransactions`, `SettlementExecutor`/`SettlementTransactions`, `ApprovalCompensationService`/`ApprovalCompensationTransactions`.
+
+**제공자 응답은 믿을 코드만 실패로 본다.** 토스는 이미 승인된 결제도 4xx로 알려 주고, 은행 거래 내역에 없다고 이체가 안 나간 것도 아니다. 실패로 적으면 매물이 다시 팔리거나 돈을 두 번 보내므로, 확실하지 않으면 `UNKNOWN`으로 두고 사람이 확인한다(`TossDeclineCodes`, `SsafyBankTransferGateway.lookupHistory`).
+
 ## 운영 제약
 
 **인스턴스가 하나라는 전제가 네 곳에 박혀 있다.** 늘리려면 넷을 한꺼번에 푼다 — 하나만 고치면 나머지가 조용히 깨진다.
@@ -101,4 +105,4 @@ SMS(솔라피)와 웹 푸시(VAPID) 둘 다 같은 패턴이다 — 필요한 �
 
 ## 테스트
 
-997개 테스트, 108개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(1분 40초) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.
+1050개 테스트, 109개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(1분 40초) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.

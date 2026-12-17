@@ -119,6 +119,8 @@ getit:
     # 정산 이체는 "공연 시작 +24시간 경과"가 조건이라 주기가 짧아도 그 전에는 집어 가지 않는다.
     settlement-interval: PT1M
     settlement-reconcile-interval: PT1M
+    # 이체를 보낸 직후 서버가 죽어 결과를 적지 못한 정산을 대사로 넘긴다(AP-ORDER-008).
+    settlement-interrupted-interval: PT1M
     # 자동인하 매물의 단가가 내려간 뒤 자동구매가 그것을 집기까지의 상한이다. 화면 가격은
     # LIST-DUTCH-001 수식으로 실시간 계산되므로 늘 정확하고, 이 값이 늦추는 것은 매칭뿐이다.
     # 조회 창은 ListingScheduleRepository가 이 값에서 파생한다 — 따로 적지 않는다.
