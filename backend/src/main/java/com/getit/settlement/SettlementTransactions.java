@@ -52,6 +52,10 @@ public class SettlementTransactions {
      * 컬럼으로 판정</b>되기 때문이다({@code SETTLEMENT_ALREADY_TRANSFERRED}). 마커만 적고 정산
      * 행을 안 건드리면, 돈이 나간 뒤에도 분쟁이 접수되는 창이 생긴다.
      *
+     * <p>앞의 상태 검사는 헛일을 줄이는 빠른 탈출일 뿐이고, 발행 여부는
+     * {@link SettlementRepository#claimForTransfer}가 정한다. 작업 행보다 <b>먼저</b> 선점해야
+     * 진 쪽이 보내지도 않은 이체의 마커를 남기지 않는다.
+     *
      * @return 발행해도 되면 필요한 값들, 아니면 {@code null}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -70,14 +74,13 @@ public class SettlementTransactions {
             return null;
         }
 
-        FinancialOperation operation = operationRepository.save(FinancialOperation.prepared(
-                OwnerType.SETTLEMENT, settlementId, OperationType.ACCOUNT_TRANSFER, null));
         Instant now = Instant.now();
-        if (!operation.start(now)) {
+        if (settlementRepository.claimForTransfer(settlementId, now) == 0) {
             return null;
         }
-        settlement.markTransferStarted(now);
-        settlementRepository.flush();
+        FinancialOperation operation = operationRepository.save(FinancialOperation.prepared(
+                OwnerType.SETTLEMENT, settlementId, OperationType.ACCOUNT_TRANSFER, null));
+        operation.start(now);
         operationRepository.flush();
 
         return new Marker(

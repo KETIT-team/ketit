@@ -1,6 +1,7 @@
 package com.getit.settlement;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -24,8 +25,13 @@ import com.getit.order.OrderRepository;
 import com.getit.order.OrderStatus;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +41,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 자동확정과 정산 이체 실행. 정본은 trade-api.md §6.2·order-api.md §6.2와
@@ -76,6 +84,9 @@ class SettlementExecutionTest {
 
     @Autowired
     private SettlementExecutor executor;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @MockitoBean
     private BankTransferGateway bankTransferGateway;
@@ -230,6 +241,45 @@ class SettlementExecutionTest {
                 .isEqualTo(SettlementStatus.UNKNOWN);
     }
 
+    /**
+     * 두 실행이 <b>둘 다 "아직 안 보냈다"를 읽은 뒤에</b> 쓰도록 순서를 고정한다.
+     *
+     * <p>정산 행을 먼저 잠가 두면 두 실행은 잠그지 않는 읽기는 통과하고 UPDATE에서 멈춘다. 둘 다
+     * 멈춘 것을 확인하고 놓아 주므로, 스레드 타이밍에 기대지 않고 매번 같은 경합이 생긴다.
+     */
+    @Test
+    @DisplayName("같은 정산을 두 곳에서 동시에 실행해도 이체는 한 번만 나간다")
+    void concurrentExecutionsTransferOnce() throws Exception {
+        long orderId = confirmedOrderPastWindow();
+        long settlementId = settlementRepository.findByOrderId(orderId).orElseThrow().getId();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willReturn(new BankTransferGateway.TransferResult(
+                        ProviderOutcome.SUCCEEDED, "tx-1", false));
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            List<Future<?>> racers = new TransactionTemplate(transactionManager).execute(tx -> {
+                jdbcClient.sql("SELECT id FROM settlement WHERE id = :id FOR UPDATE")
+                        .param("id", settlementId).query(Long.class).single();
+                List<Future<?>> started = List.of(
+                        pool.submit(() -> executor.execute(settlementId)),
+                        pool.submit(() -> executor.execute(settlementId)));
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnSettlementRow() == 2);
+                return started;
+            });
+            for (Future<?> racer : racers) {
+                racer.get(30, TimeUnit.SECONDS);
+            }
+        }
+
+        verify(bankTransferGateway, times(1))
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+        // 진 쪽은 마커도 남기지 않는다. 남으면 감사 기록이 "두 번 보냈다"로 읽힌다.
+        assertThat(operationRepository
+                .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.SETTLEMENT, settlementId)).hasSize(1);
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+    }
+
     @Test
     @DisplayName("응답이 유실되면 재이체하지 않고 거래 내역 조회로 대사한다")
     void reconcilesByHistoryLookup() {
@@ -362,6 +412,18 @@ class SettlementExecutionTest {
                     .param("status", status.name()).param("id", orderId).update();
         }
         return orderId;
+    }
+
+    /** 정산 행의 잠금을 기다리며 멈춰 있는 트랜잭션 수. */
+    private int waitingOnSettlementRow() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'settlement'
+                        """)
+                .query(Integer.class).single();
     }
 
     private void openDispute(long orderId) {
