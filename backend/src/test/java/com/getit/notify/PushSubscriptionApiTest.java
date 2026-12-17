@@ -58,6 +58,9 @@ class PushSubscriptionApiTest {
     @Autowired
     private JwtTokenService tokenService;
 
+    @Autowired
+    private PushSubscriptionRepository subscriptions;
+
     private String ownerToken;
     private String otherToken;
 
@@ -67,6 +70,16 @@ class PushSubscriptionApiTest {
         insertUser(OTHER, "other" + DOMAIN);
         ownerToken = tokenService.issueAccessToken(OWNER, Role.USER);
         otherToken = tokenService.issueAccessToken(OTHER, Role.USER);
+    }
+
+    @Test
+    @DisplayName("이미 지워진 구독을 또 지워도 예외가 나지 않는다(푸시 소비자 둘이 같은 죽은 구독을 만난 경우)")
+    void deletingAlreadyDeletedSubscriptionIsHarmless() {
+        Long id = subscriptions.save(PushSubscription.create(OWNER, ENDPOINT, "p256dh", "auth")).getId();
+
+        assertThat(subscriptions.deleteIfPresent(id)).isEqualTo(1);
+        assertThat(subscriptions.deleteIfPresent(id)).isZero();
+        assertThat(subscriptions.existsByUserId(OWNER)).isFalse();
     }
 
     @AfterEach

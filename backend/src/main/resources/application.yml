@@ -146,6 +146,9 @@ getit:
     # 소비자가 DB 같은 기반 장애로 처리하지 못한 메시지를 큐로 돌려보내기 전 대기. 연속 실패마다 다음 값,
     # 마지막 값에서 멈춘다. nack이라 쿼럼 큐 배달 횟수를 올리지 않는다(ConsumerBackoff).
     consumer-backoff: PT1S,PT2S,PT5S
+    # 웹 푸시를 동시에 보내는 수. 한 건의 시간은 거의 푸시 서비스 응답 대기(중앙값 약 125ms)라 수를 늘린 만큼
+    # 빨라진다. 문자는 같은 문자를 둘이 동시에 처리하면 이중 과금이 되므로 항상 1이다.
+    push-concurrency: ${GETIT_NOTIFICATION_PUSH_CONCURRENCY:5}
 
   scheduling:
     # 대사·만료·복구 스캔. 끄면 UNKNOWN 결제가 영원히 미확정으로 남으므로 운영에서는 켜 둔다.

@@ -11,7 +11,10 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
 /**
- * 웹 푸시 큐 소비자(설계 §6.2). 한 번에 한 건을 받아(prefetch 1) 수동으로 확인한다.
+ * 웹 푸시 큐 소비자(설계 §6.2). 소비자 스레드마다 한 건씩 받아(prefetch 1) 수동으로 확인한다.
+ *
+ * <p>{@code getit.notification.push-concurrency}개 스레드가 이 빈 하나를 함께 쓴다. 그래서 필드에 메시지별
+ * 상태를 두지 않는다. 같은 회원의 알림 두 건이 동시에 나갈 수 있고 도착 순서는 보장하지 않는다.
  *
  * <ul>
  *   <li>보낼 수 없다(구독 없음): 지울 줄이 이미 없으므로 그대로 ACK한다.
@@ -49,7 +52,7 @@ public class PushConsumer {
         this.backoff = new ConsumerBackoff(properties.consumerBackoff());
     }
 
-    @RabbitListener(queues = NotificationRabbitConfig.PUSH_QUEUE, containerFactory = "notifyListenerFactory")
+    @RabbitListener(queues = NotificationRabbitConfig.PUSH_QUEUE, containerFactory = "notifyPushListenerFactory")
     void onMessage(Message message, Channel channel) throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
         try {

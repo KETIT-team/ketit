@@ -46,7 +46,7 @@ import org.springframework.test.web.servlet.MockMvc;
  *   <li>control: 거절 대상 없이 수락 1건</li>
  *   <li>same: 같은 매물에서 수락 1건 + 나머지 300명 거절이 동시에 쏟아짐</li>
  *   <li>cross: same 직후 1초 뒤 다른 매물의 수락 1건</li>
- *   <li>mid: cross와 같지만 두 번째 수락을 20초 뒤에 해서 거절 알림을 보내는 도중에 새 수락이 들어오게 함</li>
+ *   <li>mid: cross와 같지만 두 번째 수락을 4초 뒤에 해서 거절 알림을 보내는 도중에 새 수락이 들어오게 함</li>
  * </ul>
  *
  * <p>운영 발송 경로를 그대로 쓰고 외부 푸시 사업자 {@link WebPushSender}만 목이다. 목은 실측 FCM 응답 시간
@@ -127,7 +127,7 @@ abstract class NotificationLatencyComparisonTest implements PerfPushSenderMock {
         long[] first = accept(LISTING_1, ACCEPTED_1);
         long[] second = null;
         if (scene.equals("cross") || scene.equals("mid")) {
-            long target = first[1] + TimeUnit.SECONDS.toNanos(scene.equals("mid") ? 20 : 1);
+            long target = first[1] + TimeUnit.SECONDS.toNanos(scene.equals("mid") ? 4 : 1);
             while (System.nanoTime() < target) {
                 Thread.sleep(5);
             }

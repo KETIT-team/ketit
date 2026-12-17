@@ -42,7 +42,7 @@ class OutboxRelayTest {
 
     private final NotificationTransportProperties props = new NotificationTransportProperties(
             NotificationTransportProperties.Transport.RABBIT, 20, Duration.ofSeconds(1),
-            Duration.ofSeconds(3), Duration.ofSeconds(10), List.of(Duration.ofSeconds(1)));
+            Duration.ofSeconds(3), Duration.ofSeconds(10), List.of(Duration.ofSeconds(1)), 5);
 
     @BeforeEach
     void setUp() {

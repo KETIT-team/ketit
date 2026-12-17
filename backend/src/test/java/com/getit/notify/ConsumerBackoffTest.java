@@ -87,4 +87,34 @@ class ConsumerBackoffTest {
         assertThat(waited[3]).isGreaterThanOrEqualTo(200L);
         assertThat(waited[4]).isLessThan(100L);
     }
+
+    @Test
+    @DisplayName("연속 장애는 소비자(스레드)마다 따로 센다 — 여럿이 한꺼번에 실패해도 첫 대기부터 시작한다")
+    void countsConsecutiveFailuresPerConsumerThread() throws Exception {
+        ConsumerBackoff backoff = new ConsumerBackoff(List.of(Duration.ofMillis(5), Duration.ofMillis(400)));
+        Channel channel = mock(Channel.class);
+        var log = LoggerFactory.getLogger(ConsumerBackoffTest.class);
+        RuntimeException down = new CannotGetJdbcConnectionException("down");
+        backoff.requeue(channel, 1, down, log, "q"); // 이 스레드의 다음 대기는 400ms다
+
+        long[] other = new long[1];
+        Thread second = new Thread(() -> {
+            long start = System.nanoTime();
+            try {
+                backoff.requeue(channel, 2, down, log, "q");
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            other[0] = Duration.ofNanos(System.nanoTime() - start).toMillis();
+            backoff.succeeded(); // 다른 소비자의 성공이 이 스레드의 횟수를 지우지 않는다
+        });
+        second.start();
+        second.join();
+        long start = System.nanoTime();
+        backoff.requeue(channel, 3, down, log, "q");
+        long mine = Duration.ofNanos(System.nanoTime() - start).toMillis();
+
+        assertThat(other[0]).isLessThan(400L);
+        assertThat(mine).isGreaterThanOrEqualTo(400L);
+    }
 }

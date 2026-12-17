@@ -40,6 +40,7 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.core.MessageListenerContainer;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
+import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -85,6 +86,8 @@ class NotificationMqReliabilityTest {
     private static final long BUYER_BASE = 593100;
     private static final long CHAT_USER = 593001;
     private static final long WAIT_SECONDS = 60;
+    /** application.yml의 {@code getit.notification.push-concurrency} 기본값. */
+    private static final int PUSH_CONCURRENCY = 5;
 
     @MockitoBean WebPushSender sender;
     @MockitoBean ListingMatchingService matching;
@@ -168,8 +171,36 @@ class NotificationMqReliabilityTest {
         System.out.println("[T9] priority: acceptedSeq=" + accepted.seq() + " earliestRejectedSeq="
                 + earliestRejected + " total=" + snapshot.size());
         assertThat(accepted.title()).isEqualTo("가격제안이 수락되었습니다");
-        assertThat(accepted.seq()).isLessThan(earliestRejected);
+        // 소비자가 여럿이라 첫 메시지들은 거의 동시에 발송기에 닿는다. 순서의 보장은 "첫 묶음 안"까지다.
+        assertThat(accepted.seq()).isLessThan(PUSH_CONCURRENCY);
         assertThat(snapshot.stream().filter(s -> s.title().equals("가격제안이 수락되었습니다")).count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("푸시는 설정한 수만큼 동시에 보내고 문자 소비자는 하나다")
+    void pushRunsConcurrentlyAndSmsStaysSingle() {
+        insertUser(CHAT_USER);
+        subscribe(CHAT_USER);
+        AtomicInteger inFlight = new AtomicInteger();
+        AtomicInteger peak = new AtomicInteger();
+        afterSend = () -> {
+            peak.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+            pause(Duration.ofMillis(100));
+            inFlight.decrementAndGet();
+        };
+        Set<String> expected = seedOutbox(CHAT_USER, 60, "concurrency");
+
+        awaitAllSeen(expected, Duration.ofSeconds(WAIT_SECONDS));
+        settleAfterOutboxEmpty();
+
+        Result result = result(expected);
+        System.out.println("[T9] concurrency: peak=" + peak.get() + " loss=" + result.loss()
+                + " duplicates=" + result.duplicates());
+        assertThat(peak.get()).isEqualTo(PUSH_CONCURRENCY);
+        assertThat(result.loss()).isZero();
+        assertThat(result.duplicates()).isZero();
+        assertThat(activeConsumers(NotificationRabbitConfig.PUSH_QUEUE)).isEqualTo(PUSH_CONCURRENCY);
+        assertThat(activeConsumers(NotificationRabbitConfig.SMS_QUEUE)).isEqualTo(1);
     }
 
     // ---- 2. 채팅 합치기 ------------------------------------------------------
@@ -231,8 +262,8 @@ class NotificationMqReliabilityTest {
     // ---- 4. 소비자 장애 --------------------------------------------------------
 
     @Test
-    @DisplayName("소비자가 발송 직후 ACK 전에 연결이 끊겨도 중복은 한 건뿐이다")
-    void consumerCrashAfterSendDuplicatesOne() {
+    @DisplayName("소비자가 발송 직후 ACK 전에 연결이 끊겨도 중복은 발송 중이던 건까지다")
+    void consumerCrashAfterSendDuplicatesOnlyInFlight() {
         int total = 20;
         insertUser(CHAT_USER);
         subscribe(CHAT_USER);
@@ -256,7 +287,7 @@ class NotificationMqReliabilityTest {
                 + " crashes=" + crashes.get());
         assertThat(crashes.get()).as("연결을 실제로 한 번 끊었다").isEqualTo(1);
         assertThat(result.loss()).isZero();
-        assertThat(result.duplicates()).isLessThanOrEqualTo(1);
+        assertThat(result.duplicates()).isLessThanOrEqualTo(PUSH_CONCURRENCY);
     }
 
     // ---- 5. 독 메시지 ----------------------------------------------------------
@@ -434,6 +465,13 @@ class NotificationMqReliabilityTest {
                 container.start();
             }
         }
+    }
+
+    private int activeConsumers(String queue) {
+        return registry.getListenerContainers().stream()
+                .map(SimpleMessageListenerContainer.class::cast)
+                .filter(c -> List.of(c.getQueueNames()).contains(queue))
+                .mapToInt(SimpleMessageListenerContainer::getActiveConsumerCount).sum();
     }
 
     private boolean brokerQueueReachable() {

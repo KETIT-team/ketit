@@ -143,16 +143,35 @@ public class NotificationRabbitConfig {
         return template -> template.setUsePublisherConnection(true);
     }
 
-    /** 수동 ACK, prefetch 1, 동시성 1. 같은 큐의 메시지를 한 번에 하나씩 처리한다. */
+    /**
+     * 웹 푸시: 소비자 {@code push-concurrency}개. 한 건의 시간이 거의 푸시 서비스 응답 대기라 여럿이 나눠
+     * 기다린다. prefetch는 1로 둔다 — 소비자가 미리 쥔 메시지에는 우선순위가 듣지 않는다.
+     */
     @Bean
-    SimpleRabbitListenerContainerFactory notifyListenerFactory(ConnectionFactory connectionFactory,
+    SimpleRabbitListenerContainerFactory notifyPushListenerFactory(ConnectionFactory connectionFactory,
+            NotificationTransportProperties properties,
             @Value("${getit.scheduling.enabled:true}") boolean schedulingEnabled) {
+        return listenerFactory(connectionFactory, properties.pushConcurrency(), schedulingEnabled);
+    }
+
+    /**
+     * 문자: 소비자 1개. 솔라피에 멱등키가 없어 같은 {@code delivery_key}를 둘이 동시에 처리하면 이중 과금이
+     * 된다(설계 §6.3). 설정으로 열어 두지 않는다.
+     */
+    @Bean
+    SimpleRabbitListenerContainerFactory notifySmsListenerFactory(ConnectionFactory connectionFactory,
+            @Value("${getit.scheduling.enabled:true}") boolean schedulingEnabled) {
+        return listenerFactory(connectionFactory, 1, schedulingEnabled);
+    }
+
+    /** 수동 ACK, prefetch 1, 고정 소비자 수. */
+    private static SimpleRabbitListenerContainerFactory listenerFactory(ConnectionFactory connectionFactory,
+            int consumers, boolean schedulingEnabled) {
         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
         factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         factory.setPrefetchCount(1);
-        factory.setConcurrentConsumers(1);
-        factory.setMaxConcurrentConsumers(1);
+        factory.setConcurrentConsumers(consumers);
         factory.setAutoStartup(schedulingEnabled);
         return factory;
     }

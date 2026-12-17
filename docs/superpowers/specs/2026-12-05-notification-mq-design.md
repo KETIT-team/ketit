@@ -71,8 +71,8 @@
   (깨움이 없어도 1초마다 1~4를 한다)
                          │
 RabbitMQ
-  notify.push  (quorum)  ──▶ 웹 푸시 소비자(prefetch 1, 발송 뒤 ACK)
-  notify.sms   (quorum)  ──▶ 문자 소비자(prefetch 1, §6.3의 기록·조회 뒤 ACK)
+  notify.push  (quorum)  ──▶ 웹 푸시 소비자 5개(각 prefetch 1, 발송 뒤 ACK)
+  notify.sms   (quorum)  ──▶ 문자 소비자 1개(prefetch 1, §6.3의 기록·조회 뒤 ACK)
   재시도 한도 초과 ──DLX(at-least-once)──▶ notify.dlq (quorum)
 ```
 
@@ -130,6 +130,10 @@ RabbitMQ
 ### 6.2 웹 푸시 소비자
 
 - `prefetch 1`, 수동 ACK. 발송한 **뒤에** ACK한다.
+- 소비자는 `getit.notification.push-concurrency`개다(기본 5, 2026-12-17에 1에서 올림). 한 건의 시간이 거의 푸시 서비스 응답 대기라 소비자 하나로는 초당 7건에서 멈춘다.
+  - 같은 회원의 알림 두 건이 동시에 나갈 수 있다. 도착 순서는 보장하지 않는다.
+  - 발송 뒤 ACK 전에 연결이 끊기면 중복은 그때 발송 중이던 건(최대 소비자 수)까지 생긴다.
+  - 같은 죽은 구독을 둘이 동시에 만날 수 있어 구독 삭제는 이미 없어도 실패하지 않는 쿼리로 한다.
 - 결과 처리는 지금 `NotificationDeliveryService`(§5.3 of 2026-09-09)와 같다.
 
 | 결과 | 처리 |
@@ -225,7 +229,7 @@ RabbitMQ
 | 큐 인자 | `x-overflow=reject-publish`, `x-delivery-limit=3`, `x-dead-letter-exchange=notify.dlx`, `x-dead-letter-strategy=at-least-once` | at-least-once DLQ 이동은 quorum 큐 + `reject-publish`일 때만 된다. DLX 없이 한도를 넘으면 버려진다(실험 1건 유실) |
 | DLQ | `notify.dlq`: quorum. 다시 보내기는 수동이다(관리 화면 또는 운영 절차) | |
 | 메시지 | 영속, 우선순위 0 또는 5 | 4.3 quorum 큐는 0~31 범위, 우선순위가 없는 메시지는 4로 취급하므로 0을 명시한다 |
-| 소비자 | 큐마다 1개, `prefetch 1`, 수동 ACK | 우선순위는 큐에서 기다리는 메시지 사이에서만 작동한다. prefetch가 크면 그만큼 먼저 넘어간다 |
+| 소비자 | 푸시 5개(설정값), 문자 1개. 모두 `prefetch 1`, 수동 ACK | 우선순위는 큐에서 기다리는 메시지 사이에서만 작동한다. prefetch가 크면 그만큼 먼저 넘어간다. 문자는 같은 `delivery_key`를 둘이 처리하면 이중 과금이라 1개로 고정한다(§6.3) |
 | 클라이언트 | `spring-boot-starter-amqp`. 릴레이는 publisher confirm, 소비자는 `@RabbitListener`(MANUAL ack) | 실험은 `amqp-client` 직접 호출이었다. 동작 차이는 빌더가 통합 테스트로 확인한다 |
 | 배포 | `deploy/docker-compose.yml`과 `backend/docker-compose.yml`에 `rabbitmq` 서비스. 볼륨, 메모리 상한, 관리 화면은 로컬 바인딩만 | |
 | 설정 | `spring.rabbitmq.*`는 환경 변수, `backend/.env.example`에 추가 | 정본은 `.env.example`(루트 `CLAUDE.md`) |

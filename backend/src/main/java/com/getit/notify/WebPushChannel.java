@@ -88,7 +88,7 @@ class WebPushChannel implements NotificationChannel {
         for (PushSubscription subscription : subscriptions.findByUserId(userId)) {
             int status = sender.send(subscription, payload);
             if (status == GONE || status == NOT_FOUND) {
-                subscriptions.delete(subscription);
+                subscriptions.deleteIfPresent(subscription.getId());
                 log.info("죽은 푸시 구독을 지웠다. user={}, status={}", userId, status);
                 continue;
             }

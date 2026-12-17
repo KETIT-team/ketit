@@ -72,7 +72,7 @@ public class SmsConsumer {
         this.backoff = new ConsumerBackoff(properties.consumerBackoff());
     }
 
-    @RabbitListener(queues = NotificationRabbitConfig.SMS_QUEUE, containerFactory = "notifyListenerFactory")
+    @RabbitListener(queues = NotificationRabbitConfig.SMS_QUEUE, containerFactory = "notifySmsListenerFactory")
     void onMessage(Message message, Channel channel) throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
         try {

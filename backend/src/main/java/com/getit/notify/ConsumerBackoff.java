@@ -28,13 +28,14 @@ import org.springframework.transaction.CannotCreateTransactionException;
  *       막지 않게 하려는 것이다.
  * </ul>
  *
- * <p>소비자마다 하나씩 두고 리스너 스레드에서만 쓴다(큐마다 소비자 1개, prefetch 1). 그래서 잠을
- * 자도 다른 메시지를 붙잡지 않고, 연속 횟수에 동기화가 필요 없다.
+ * <p>리스너 스레드에서만 쓴다. 소비자 하나가 스레드 하나이고 prefetch가 1이라 잠을 자도 다른 메시지를
+ * 붙잡지 않는다. 푸시는 소비자가 여럿이라 연속 횟수를 <b>스레드마다 따로</b> 센다 — 함께 세면 DB가 한 번
+ * 끊길 때 소비자 다섯이 한 칸씩 올려 곧바로 가장 긴 대기로 뛰고, 하나의 성공이 나머지의 횟수를 지운다.
  */
 final class ConsumerBackoff {
 
     private final List<Duration> steps;
-    private int consecutive;
+    private final ThreadLocal<Integer> consecutive = ThreadLocal.withInitial(() -> 0);
 
     ConsumerBackoff(List<Duration> steps) {
         if (steps == null || steps.isEmpty()) {
@@ -61,7 +62,7 @@ final class ConsumerBackoff {
 
     /** 처리에 성공했다. 다음 장애는 첫 대기부터 다시 센다. */
     void succeeded() {
-        consecutive = 0;
+        consecutive.remove();
     }
 
     /**
@@ -73,17 +74,18 @@ final class ConsumerBackoff {
     void requeue(Channel channel, long tag, RuntimeException failure, Logger log, String queue)
             throws IOException {
         if (!isTransient(failure)) {
-            consecutive = 0;
+            consecutive.remove();
             log.error("메시지를 처리하지 못해 큐로 돌려보낸다. 배달 한도를 넘으면 DLQ로 간다. queue={}, tag={}",
                     queue, tag, failure);
             channel.basicReject(tag, true);
             return;
         }
-        Duration wait = steps.get(Math.min(consecutive, steps.size() - 1));
-        consecutive++;
+        int failures = consecutive.get();
+        Duration wait = steps.get(Math.min(failures, steps.size() - 1));
+        consecutive.set(failures + 1);
         log.warn("기반 장애로 메시지를 처리하지 못했다. {}ms 뒤 배달 횟수를 올리지 않고 큐로 돌려보낸다."
                         + " queue={}, tag={}, 연속={}, cause={}",
-                wait.toMillis(), queue, tag, consecutive, describe(failure));
+                wait.toMillis(), queue, tag, failures + 1, describe(failure));
         pause(wait);
         channel.basicNack(tag, false, true);
     }

@@ -84,7 +84,7 @@ V60 ~       BE-3  매물·탐색
 
 | 전제 | 어디 | 늘릴 때 필요한 것 |
 |---|---|---|
-| 알림 발송 대기줄 | `OutboxRelay`·`PushConsumer`·`SmsConsumer`(기본 `rabbit`), `NotificationDeliveryWorker`(`db`), 공통으로 `NotificationDeliveryRepository.findDue` (설계 2026-12-05 §10) | 아웃박스 조회에 잠금도 리스도 없다. `FOR UPDATE SKIP LOCKED`나 `locked_until` 리스 컬럼. 소비자는 큐마다 1개·prefetch 1이 수락 알림 새치기의 전제라, 늘리면 그만큼 새치기가 약해진다 |
+| 알림 발송 대기줄 | `OutboxRelay`·`PushConsumer`·`SmsConsumer`(기본 `rabbit`), `NotificationDeliveryWorker`(`db`), 공통으로 `NotificationDeliveryRepository.findDue` (설계 2026-12-05 §10) | 아웃박스 조회에 잠금도 리스도 없다. `FOR UPDATE SKIP LOCKED`나 `locked_until` 리스 컬럼. 푸시 소비자는 `getit.notification.push-concurrency`(기본 5)로 늘려도 되지만 prefetch 1은 지킨다 — 미리 쥔 메시지에는 우선순위가 듣지 않는다. 문자 소비자는 1개로 고정한다(둘이면 이중 과금) |
 | 채팅 브로커 | `ChatWebSocketConfig` — STOMP `/ws-chat`, `enableSimpleBroker("/sub")` | 인메모리 브로커라 인스턴스끼리 메시지가 건너가지 않는다. 외부 브로커(Relay) |
 | 분쟁 증빙 | `getit.evidence.root` (앱 서버 로컬 디스크) | 오브젝트 스토리지. 교체 지점은 `EvidenceStorage` 하나다 |
 | 채팅 이미지 원본 | `app.chat.image-dir` | 같음 |
