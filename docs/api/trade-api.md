@@ -1549,7 +1549,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 422 | `AMOUNT_MISMATCH` | 요청의 `amount`가 서버 계산 `totalAmount - pointsUsed`와 다름 |
 | 422 | `VALIDATION_FAILED`(`PAYMENT_SOURCE_INVALID`) | 카드 청구액이 0보다 큰데 `paymentKey`·`paymentMethodId`가 둘 다 왔거나 둘 다 없음. `field = "paymentMethodId"`. **`AMOUNT_MISMATCH`가 먼저 판정된다** — 결제수단 없이 `amount`도 빠진 요청은 이 코드가 아니라 `AMOUNT_MISMATCH`다 |
 | 422 | `PAYMENT_DECLINED` | 제공자의 명확한 거절(§4.3 분류표). 그 밖의 응답은 거절이 아니라 `UNKNOWN`이다. `payment FAILED`, `listing AVAILABLE`로 복귀 |
-| 422 | `POINTS_INSUFFICIENT` | `pointsUsed`가 `totalAmount` 또는 보유 잔액을 초과 |
+| 422 | `POINTS_INSUFFICIENT` | `pointsUsed`가 `totalAmount` 또는 보유 잔액을 초과. 카드 청구액이 0원인 결제는 선점 뒤 확정 시점에 잔액이 모자라도 이 코드이며, 그때 `payment FAILED`, `listing AVAILABLE`로 복귀한다 |
 | 422 | `VALIDATION_FAILED` | 값 검증 실패 |
 | 503 | `PROVIDER_UNAVAILABLE` | 원 요청 미도달이 확인된 연결 실패. `payment FAILED`, `listing AVAILABLE` |
 
@@ -1887,9 +1887,9 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 부수 효과와 순서
 
 1. 한 트랜잭션에서 `order REFUND_PENDING`(`version + 1`)과 `refund REQUESTED`(`cause = SELLER_CANCEL`, `amount = payment.total_amount`, 배송비 포함 전액, `provider_idempotency_key` 커밋)를 원자적으로 기록한다. **구매자의 계좌 연결 여부는 무관하다** — 환불은 원 결제의 `payment.provider_payment_key`를 대상으로 한 카드 결제 취소이며 보류 개념이 없다(AP-PAY-011).
-2. 커밋 이후 DB 트랜잭션 밖에서 `POST /v1/payments/{paymentKey}/cancel(cancelReason)`을 한 번 호출한다(`cancelAmount` 생략 = 전액 취소). **`linked_account`는 필요 없다.**
-3. 취소 성공 시 같은 트랜잭션에서 `refund SUCCEEDED`(`provider_cancel_key` 기록) + `payment CANCELLED` + `order CANCELLED`를 기록한다(AP-ORDER-007).
-4. **환불과 별개로, 같은 요청 처리 안에서 `cancellation_penalty` 청구를 시작한다(2026-09-01 신설, `ESCROW-PT-001`).** `amount = floor(payment.total_amount × 0.1)`로 행을 커밋하고, 판매자의 활성 결제수단으로 `POST /v1/billing/{billingKey}`를 호출한다. **이 청구의 성패는 위 1~3단계의 환불 실행을 절대 막지 않는다** — 환불이 먼저 확정된 뒤 별도로 진행된다. 청구가 `SUCCEEDED`로 확정되는 순간 그 전액이 `point_transaction`(`PENALTY_COMPENSATION`)으로 구매자에게 적립되고 `user.point_balance`가 갱신된다(`ESCROW-PT-003`). 유실·실패 복구는 자동구매 카드 승인과 같은 사다리를 쓴다 — 같은 `provider_idempotency_key` 재시도(1차) → 판별 불가 시 `REVIEW_REQUIRED`(`ESCROW-PT-002`). 새 복구 메커니즘을 만들지 않는다.
+2. 커밋 이후 DB 트랜잭션 밖에서 `POST /v1/payments/{paymentKey}/cancel(cancelReason)`을 한 번 호출한다(`cancelAmount` 생략 = 전액 취소). **`linked_account`는 필요 없다.** 전액을 포인트로 낸 주문은 취소할 카드가 없으므로 이 호출을 건너뛴다.
+3. 취소 성공 시 같은 트랜잭션에서 `refund SUCCEEDED`(`provider_cancel_key` 기록, 전액 포인트면 NULL) + `payment CANCELLED` + `order CANCELLED`를 기록하고 쓴 포인트를 복원한다(AP-ORDER-007, `ESCROW-PT-005`).
+4. **환불과 별개로, 같은 요청 처리 안에서 `cancellation_penalty` 청구를 시작한다(2026-09-01 신설, `ESCROW-PT-001`).** `amount = floor(payment.total_amount × 0.1)`로 행을 커밋하고, 판매자의 활성 결제수단으로 `POST /v1/billing/{billingKey}`를 호출한다. 제공자 `orderId`에는 커밋해 둔 `provider_idempotency_key`를 그대로 써서 재시도마다 같은 값을 보낸다. **이 청구의 성패는 위 1~3단계의 환불 실행을 절대 막지 않는다** — 환불이 먼저 확정된 뒤 별도로 진행된다. 청구가 `SUCCEEDED`로 확정되는 순간 그 전액이 `point_transaction`(`PENALTY_COMPENSATION`)으로 구매자에게 적립되고 `user.point_balance`가 갱신된다(`ESCROW-PT-003`). 유실·실패 복구는 자동구매 카드 승인과 같은 사다리를 쓴다 — 같은 `provider_idempotency_key` 재시도(1차) → 판별 불가 시 `REVIEW_REQUIRED`(`ESCROW-PT-002`). 새 복구 메커니즘을 만들지 않는다.
 5. 판매자 취소는 신뢰도 불이익 대상으로 기록한다. `review_score` 계산은 리뷰·신뢰도 서비스의 책임이다.
 6. 구매자 알림을 저장하고, 발송은 트랜잭션 밖 스케줄러가 수행한다(AP-NOTIFY-001).
 

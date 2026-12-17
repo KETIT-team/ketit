@@ -31,6 +31,7 @@ import com.getit.payment.ProviderOrderIds;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -253,6 +254,30 @@ class RefundExecutionTest {
         verify(pointService, never()).award(anyLong(), anyInt(), anyLong());
     }
 
+    /**
+     * 응답을 잃은 청구는 다음 주기에 다시 나간다. 멱등키만 같고 주문번호가 바뀌면 제공자에게는
+     * "같은 키의 다른 요청"이고, 키 보관 기간(15일)이 지나면 새 주문으로 한 번 더 청구된다.
+     */
+    @Test
+    @DisplayName("응답을 잃은 페널티는 같은 키와 같은 주문번호로 다시 청구한다")
+    void penaltyRetriesWithSameOrderId() {
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new IllegalStateException("timeout"));
+
+        penaltyExecutor.execute(penaltyId);
+        penaltyExecutor.execute(penaltyId);
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> orderIds = ArgumentCaptor.forClass(String.class);
+        verify(cardPaymentGateway, times(2))
+                .approve(keys.capture(), orderIds.capture(), anyString(), anyString(), anyInt());
+        assertThat(keys.getAllValues().get(1)).isEqualTo(keys.getAllValues().get(0));
+        assertThat(orderIds.getAllValues().get(1)).isEqualTo(orderIds.getAllValues().get(0));
+        // 토스 orderId 제약: 6~64자, 영문·숫자·하이픈·밑줄.
+        assertThat(orderIds.getAllValues().get(0)).matches("[A-Za-z0-9_-]{6,64}");
+    }
+
     @Test
     @DisplayName("페널티 실패가 환불을 막지 않는다 — 둘은 독립이다")
     void penaltyFailureDoesNotBlockRefund() {
@@ -292,6 +317,20 @@ class RefundExecutionTest {
         assertThat(refund.getOrderId()).isNull();
         assertThat(refund.getAmount()).isEqualTo(TOTAL);
         assertThat(listingStatus()).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    @DisplayName("판매자가 정지 중이면 보상으로 풀린 매물은 판매 중이 아니라 정지로 간다")
+    void compensationRespectsSellerSuspension() {
+        jdbcClient.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id")
+                .param("id", listingId).update();
+        jdbcClient.sql("DELETE FROM `order` WHERE id = :id").param("id", orderId).update();
+        jdbcClient.sql("UPDATE `user` SET seller_status = 'PERMANENTLY_SUSPENDED' WHERE id = :id")
+                .param("id", SELLER).update();
+
+        compensationService.compensate(paymentId, "pk-original");
+
+        assertThat(listingStatus()).isEqualTo("SUSPENDED_BY_POLICY");
     }
 
     @Test

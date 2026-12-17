@@ -8,7 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 /**
- * {@code point_transaction} 저장소. 조회 전용이다 — 원장 쓰기는 주문 경로가 소유한다.
+ * {@code point_transaction} 저장소. 조회 전용이다 — 쓰기는 {@link PointLedgerService}가 소유한다.
  */
 public interface PointTransactionRepository extends JpaRepository<PointTransaction, Long> {
 

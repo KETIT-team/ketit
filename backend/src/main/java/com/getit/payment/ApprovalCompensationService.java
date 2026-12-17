@@ -126,7 +126,7 @@ public class ApprovalCompensationService {
                         RefundCause.APPROVAL_COMPENSATION,
                         ProviderOrderIds.nextIdempotencyKey())));
 
-        matchingRepository.transitionListing(payment.getListingId(), "PAYMENT_PENDING", "AVAILABLE");
+        matchingRepository.returnToSale(payment.getListingId());
         if (payment.getAgentId() != null) {
             // 이 전이가 없으면 에이전트가 영원히 PAYMENT_PENDING에 갇히고 지연 해지도
             // 끝나지 않는다(ERD §5.2).

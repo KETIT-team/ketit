@@ -129,8 +129,7 @@ public class PurchaseService {
             String deliveryMethod, Instant now) {
 
         if (claim.isFullyPaidByPoints()) {
-            Long orderId = finalizer.finalizeSuccess(claim.paymentId(), null, now, claim.priceOfferId());
-            return snapshot(claim, orderId, deliveryMethod);
+            return snapshot(claim, payWithPoints(claim, now), deliveryMethod);
         }
 
         // 이건 클라이언트 멱등키가 아니라 서버가 채번한 제공자 호출용 키다. 둘은 다른 값이다.
@@ -171,6 +170,22 @@ public class PurchaseService {
         }
         finalizer.markUnderReview(claim.paymentId(), now);
         return snapshot(claim, null, deliveryMethod);
+    }
+
+    /**
+     * 포인트만으로 낸 결제의 확정.
+     *
+     * <p>선점과 확정 사이에 다른 주문이 같은 포인트를 쓰면 여기서 잔액이 모자란다. 카드가 긁히지 않았으니
+     * 보상할 것은 없지만, 그대로 두면 매물이 멈춘 결제 정리({@code releaseStalledHuman})가 올 때까지 아무에게도
+     * 팔리지 않는다. 곧바로 풀고 예외는 그대로 돌려준다.
+     */
+    private Long payWithPoints(PurchaseClaimService.Claim claim, Instant now) {
+        try {
+            return finalizer.finalizeSuccess(claim.paymentId(), null, now, claim.priceOfferId());
+        } catch (RuntimeException e) {
+            finalizer.releaseStalledHumanPayment(claim.paymentId());
+            throw e;
+        }
     }
 
     /**

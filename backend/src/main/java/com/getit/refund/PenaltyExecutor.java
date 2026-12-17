@@ -71,13 +71,15 @@ public class PenaltyExecutor {
             return;
         }
         String idempotencyKey = transactions.commitIdempotencyKey(penaltyId);
-        String orderId = ProviderOrderIds.next();
 
         CardPaymentGateway.CardApproval approval;
         try {
             // ---- 외부 호출 구간. 트랜잭션 밖이며 재시도는 같은 키로 온다 ----
             approval = cardPaymentGateway.approve(
-                    idempotencyKey, orderId, billingKey,
+                    // 주문번호도 같은 값을 쓴다. 시도마다 새로 만들면 제공자에게는 같은 키의 다른 주문이고, 키 보관
+                    // 기간(15일)이 지난 뒤의 재시도는 새 주문으로 한 번 더 청구된다. 키는 이미 커밋돼 있고
+                    // 토스 주문번호 형식(6~64자, 영문·숫자·-·_)에도 맞는다.
+                    idempotencyKey, idempotencyKey, billingKey,
                     // 페널티는 판매자 카드로 청구한다. 그 사람의 빌링키에 대응하는 값이다.
                     com.getit.contract.CustomerKeys.of(penalty.getSellerId()),
                     penalty.getAmount());

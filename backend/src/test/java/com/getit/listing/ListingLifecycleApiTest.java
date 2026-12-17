@@ -115,8 +115,10 @@ class ListingLifecycleApiTest {
 
     @Test void reactivationChecksSellerAndSessionWithoutChangingState() throws Exception {
         mvc.perform(action(53501,"hide",0)).andExpect(status().isOk());
-        jdbc.sql("UPDATE `user` SET seller_status='TEMPORARILY_SUSPENDED' WHERE id=53501").update();
-        mvc.perform(action(53501,"reactivate",1)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SELLER_SUSPENDED"));
+        jdbc.sql("UPDATE `user` SET seller_status='TEMPORARILY_SUSPENDED', sell_suspended_until='2099-01-02 03:04:05' WHERE id=53501").update();
+        mvc.perform(action(53501,"reactivate",1)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SELLER_SUSPENDED"))
+                .andExpect(jsonPath("$.sellerStatus").value("TEMPORARILY_SUSPENDED"))
+                .andExpect(jsonPath("$.sellSuspendedUntil").value("2099-01-02T12:04:05+09:00"));
         jdbc.sql("UPDATE `user` SET seller_status='ACTIVE' WHERE id=53501").update();
         jdbc.sql("UPDATE performance_session SET starts_at='2020-01-01 00:00:00' WHERE id=53501").update();
         mvc.perform(action(53501,"reactivate",1)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SESSION_ALREADY_STARTED"));

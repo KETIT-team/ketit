@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.getit.TestcontainersConfiguration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -68,10 +69,19 @@ class ContractStubTest {
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessageContaining("BE-1");
 
-        // ListingStateService·PriceOfferService는 구현이 들어와 스텁이 물러났다. 아직 스텁인 접점으로 확인한다.
-        assertThatThrownBy(() -> pointService.award(1L, 1, 1L))
-                .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessageContaining("BE-1");
+    }
+
+    /**
+     * 스텁이 남아 있으면 앱은 정상으로 뜨고 <b>그 경로를 처음 부르는 순간에만</b> 500이 난다. 실제로
+     * 포인트와 제재가 그 상태로 배포돼 있었다 — 이 단언이 있었다면 그때 걸렸다.
+     *
+     * <p>결제·은행 접점은 여기 없다. 키가 없는 환경에서 스텁으로 남는 것이 의도다.
+     */
+    @Test
+    @DisplayName("포인트와 판매자 제재에는 스텁이 남아 있지 않다")
+    void pointsAndSanctionsAreImplemented() {
+        assertThat(AopUtils.getTargetClass(pointService).getPackageName()).isEqualTo("com.getit.account");
+        assertThat(AopUtils.getTargetClass(sellerSanctionService).getPackageName()).isEqualTo("com.getit.account");
     }
 
     @Test

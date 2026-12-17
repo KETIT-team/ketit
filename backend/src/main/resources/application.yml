@@ -112,6 +112,8 @@ getit:
     expiry-interval: PT1M
     recovery-scan-interval: PT1M
     auto-confirm-interval: PT1M
+    # 판매자 임시 정지 만료(ACC-SANCT-006).
+    seller-suspension-interval: PT1M
     # 가격제안 10분 예약 만료. 창이 10분이라 1분보다 촘촘히 본다(OFFER-RESV-003).
     offer-expiry-interval: PT30S
     # 정산 이체는 "공연 시작 +24시간 경과"가 조건이라 주기가 짧아도 그 전에는 집어 가지 않는다.
