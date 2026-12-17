@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -47,6 +48,28 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
             LIMIT :limit
             """, nativeQuery = true)
     List<Settlement> findTransferable(@Param("now") Instant now, @Param("limit") int limit);
+
+    /**
+     * 이체 발행을 선점한다({@code AP-ORDER-008}). <b>이 한 문장이 이중 이체의 방어선이다.</b>
+     *
+     * <p>읽어서 검사하고 엔티티로 쓰면, 동시에 들어온 두 실행이 둘 다 "아직 안 보냈다"를 읽고
+     * 둘 다 이체를 발행한다. 조건을 {@code WHERE}에 두면 행 잠금을 먼저 얻은 쪽만 1을 받고,
+     * 기다리던 쪽은 커밋된 최신 값으로 조건을 다시 평가해 0을 받는다.
+     *
+     * <p>벌크 갱신은 {@code @LastModifiedDate}를 거치지 않으므로 {@code updatedAt}을 직접 적는다.
+     *
+     * @return 영향 행 수. 0이면 다른 실행이 이미 가져갔으므로 <b>이체를 발행하면 안 된다</b>
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Settlement s
+               set s.providerRequestStartedAt = :now,
+                   s.updatedAt = :now
+             where s.id = :id
+               and s.status = com.getit.settlement.SettlementStatus.REQUESTED
+               and s.providerRequestStartedAt is null
+            """)
+    int claimForTransfer(@Param("id") Long id, @Param("now") Instant now);
 
     /**
      * 대사 대상 — 이체를 발행했는데 결과가 미확정인 정산({@code ix_settlement_recovery}).

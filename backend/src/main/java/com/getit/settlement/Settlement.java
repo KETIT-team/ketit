@@ -69,7 +69,11 @@ public class Settlement extends BaseTimeEntity {
      * 이체를 실제로 발행한 시각.
      *
      * <p><b>non-null이면 두 번째 이체를 발행하지 않는다.</b> SSAFY 경계에는 토스 같은 멱등
-     * 보장이 없으므로, 이 마커가 이중 이체를 막는 유일한 장치다.
+     * 보장이 없으므로, 이 마커가 이중 이체를 막는 유일한 장치다. 그래서 세터를 두지 않고
+     * {@link SettlementRepository#claimForTransfer}의 조건부 UPDATE로만 적는다.
+     *
+     * <p>이 값이 non-null이면 분쟁 접수도 막힌다({@code SETTLEMENT_ALREADY_TRANSFERRED}) —
+     * 판매자에게 나간 돈을 되찾을 수단이 없기 때문이다.
      */
     @Column(name = "provider_request_started_at")
     private java.time.Instant providerRequestStartedAt;
@@ -95,16 +99,6 @@ public class Settlement extends BaseTimeEntity {
         settlement.institutionTxId = institutionTxId;
         settlement.status = SettlementStatus.REQUESTED;
         return settlement;
-    }
-
-    /**
-     * 이체를 발행했다는 표시. {@code financial_operation} 마커와 <b>같은 트랜잭션</b>에서 적는다.
-     *
-     * <p>이 값이 non-null이면 분쟁 접수가 막힌다({@code SETTLEMENT_ALREADY_TRANSFERRED}) —
-     * 판매자에게 나간 돈을 되찾을 수단이 없기 때문이다. 그래서 "보냈다"의 기준이 이 컬럼이다.
-     */
-    public void markTransferStarted(java.time.Instant now) {
-        this.providerRequestStartedAt = now;
     }
 
     public void succeed(String providerTransactionId) {

@@ -1029,9 +1029,10 @@ sequenceDiagram
     Note over ST,FIN: 3단계 — 정산 이체. AP-ORDER-004, AP-ORDER-008
     rect rgb(226, 240, 255)
         Note over ST,DB: durable 시작 마커. settlement 행에 이미 있는 마커 값을 확인하고 이체 시작 시각을 커밋한다
+        ST->>DB: 조건부 UPDATE settlement.provider_request_started_at=now WHERE status=REQUESTED AND provider_request_started_at IS NULL. 영향 행 0이면 다른 실행이 이미 선점했으므로 여기서 끝내고 이체를 발행하지 않는다
         ST->>DB: INSERT financial_operation owner=SETTLEMENT type=ACCOUNT_TRANSFER parent=NULL status=PREPARED. settlement 의 provider_request_id·institution_tx_id 를 그대로 쓴다
         Note right of DB: 마커 3개 컬럼은 현재 유효한 이체 시도를 가리킨다. 첫 시도는 확정 트랜잭션이 배정한 값을 그대로 쓰고, FAILED 재시도만 새 PREPARED 작업의 새 기관거래고유번호로 이 컬럼을 갱신한다. ERD 3.12
-        ST->>DB: UPDATE financial_operation status=STARTED, settlement.provider_request_started_at=now
+        ST->>DB: UPDATE financial_operation status=STARTED
         DB-->>ST: commit
     end
     rect rgb(255, 244, 229)
