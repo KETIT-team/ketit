@@ -67,6 +67,11 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
   tomcat:
+    remoteip:
+      # nginx 뒤에서는 모든 요청이 nginx 주소로 들어온다. 실제 접속자 주소는 nginx가 이 헤더의 맨 뒤에
+      # 덧붙인다. 톰캣은 내부망에서 온 요청일 때만 이 헤더를 보고 뒤에서부터 읽으므로, 접속자가 헤더를
+      # 꾸며 보내도 속지 않는다. 로그인 시도 제한(ACC-AUTH-009)이 이 주소로 센다.
+      remote-ip-header: X-Forwarded-For
     # 업로드 거절 후 남은 본문을 제한적으로 소비해 클라이언트가 연결 리셋 대신 413을 받게 한다.
     max-swallow-size: 40MB
   error:
@@ -94,8 +99,9 @@ getit:
     allowed-origins: ${GETIT_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
 
   jwt:
-    # 운영에서는 반드시 환경 변수로 주입한다. 이 기본값은 로컬 개발 전용이다.
-    secret: ${JWT_SECRET:getit-local-development-secret-key-change-me}
+    # 기본값을 두지 않는다. 저장소에 적힌 키로 서명하면 누구나 관리자 토큰을 만들 수 있는데, 환경 변수를
+    # 빠뜨린 서버가 그 상태로 조용히 떠 버린다. 비어 있으면 JwtProperties가 기동을 멈춘다.
+    secret: ${JWT_SECRET:}
     issuer: getit
     # 24시간과 14일은 ACC-AUTH-005·ACC-AUTH-006이 고정한 값이다. 짧게 줄이면
     # account-api.md §2가 응답에 적는 expiresAt과 어긋난다.

@@ -665,7 +665,116 @@ class AuthApiTest {
         mockMvc.perform(login(EMAIL, PASSWORD)).andExpect(status().isOk());
     }
 
+    // ---- 로그인 시도 제한 -------------------------------------------------
+
+    @Test
+    @DisplayName("한 주소에서 같은 계정을 10번 틀리면 맞는 비밀번호도 429이고 다른 주소의 주인은 로그인된다 (AC-ACC-AUTH-009)")
+    void repeatedFailuresAreBlockedPerAddress() throws Exception {
+        long userId = signUpAndGetId();
+        String attacker = "198.51.100.1";
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(login(EMAIL, "wrong-" + i).with(from(attacker))).andExpect(status().isUnauthorized());
+        }
+
+        mockMvc.perform(login(EMAIL, PASSWORD).with(from(attacker)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+        assertThat(countLiveSessions(userId)).isZero();
+
+        mockMvc.perform(login(EMAIL, PASSWORD).with(from("198.51.100.2"))).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("없는 이메일도 똑같이 막혀 제한으로 가입 여부를 알 수 없다 (ACC-AUTH-003)")
+    void unknownEmailIsBlockedTheSameWay() throws Exception {
+        String attacker = "198.51.100.3";
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(login("nobody" + DOMAIN, "wrong-" + i).with(from(attacker)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        mockMvc.perform(login("nobody" + DOMAIN, PASSWORD).with(from(attacker)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+    }
+
+    /** MySQL은 이메일의 대소문자와 악센트를 구분하지 않는다. 적힌 글자로 세면 표기만 바꿔 계속 시도할 수 있다. */
+    @Test
+    @DisplayName("이메일 표기를 바꿔도 같은 계정의 시도로 센다 (ACC-AUTH-009)")
+    void emailSpellingDoesNotResetTheCount() throws Exception {
+        signUpAndGetId();
+        String attacker = "198.51.100.4";
+        String[] spellings = {EMAIL, EMAIL.toUpperCase(java.util.Locale.ROOT), EMAIL.replace('u', 'ú')};
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(login(spellings[i % 3], "wrong-" + i).with(from(attacker)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        for (String spelling : spellings) {
+            mockMvc.perform(login(spelling, PASSWORD).with(from(attacker))).andExpect(status().isTooManyRequests());
+        }
+    }
+
+    @Test
+    @DisplayName("로그인에 성공하면 그때까지 틀린 횟수를 지운다 (ACC-AUTH-009)")
+    void successClearsFailures() throws Exception {
+        signUpAndGetId();
+        for (int round = 0; round < 2; round++) {
+            for (int i = 0; i < 9; i++) {
+                mockMvc.perform(login(EMAIL, "wrong-" + i).with(from("198.51.100.5")))
+                        .andExpect(status().isUnauthorized());
+            }
+            mockMvc.perform(login(EMAIL, PASSWORD).with(from("198.51.100.5"))).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    @DisplayName("한꺼번에 30번 시도해도 비밀번호를 대조하는 것은 10번뿐이다 (ACC-AUTH-009)")
+    void concurrentAttemptsShareOneLimit() throws Exception {
+        signUpAndGetId();
+        var statuses = java.util.Collections.synchronizedList(new java.util.ArrayList<Integer>());
+        var go = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(30)) {
+            for (int i = 0; i < 30; i++) {
+                String password = "wrong-" + i;
+                pool.submit(() -> {
+                    go.await();
+                    return statuses.add(mockMvc.perform(login(EMAIL, password).with(from("198.51.100.6")))
+                            .andReturn().getResponse().getStatus());
+                });
+            }
+            go.countDown();
+        }
+
+        assertThat(statuses).hasSize(30);
+        assertThat(statuses.stream().filter(status -> status == 401)).hasSize(10);
+        assertThat(statuses.stream().filter(status -> status == 429)).hasSize(20);
+    }
+
+    @Test
+    @DisplayName("막힌 회원이 비밀번호를 재설정하면 바로 로그인된다 (ACC-AUTH-009)")
+    void passwordResetLiftsTheBlock() throws Exception {
+        String phone = "01020000019";
+        signUpWith(EMAIL, PASSWORD, NICKNAME, phone);
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(login(EMAIL, "wrong-" + i).with(from("198.51.100.7")))
+                    .andExpect(status().isUnauthorized());
+        }
+        mockMvc.perform(login(EMAIL, PASSWORD).with(from("198.51.100.7"))).andExpect(status().isTooManyRequests());
+
+        mockMvc.perform(resetRequest(verifiedResetTicket(phone), "newpassword1")).andExpect(status().isOk());
+
+        mockMvc.perform(login(EMAIL, "newpassword1").with(from("198.51.100.7"))).andExpect(status().isOk());
+    }
+
     // ---- 도우미 ---------------------------------------------------------
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor from(String address) {
+        return request -> {
+            request.setRemoteAddr(address);
+            return request;
+        };
+    }
 
     /** 코드는 티켓의 소유 증표다 — 정상 요청은 그 티켓의 코드를 함께 싣는다. */
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder signup(

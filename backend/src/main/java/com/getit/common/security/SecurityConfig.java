@@ -127,6 +127,9 @@ public class SecurityConfig {
         return http
                 // 토큰을 헤더로 싣고 세션·쿠키를 쓰지 않으므로 CSRF 대상이 없다.
                 .csrf(csrf -> csrf.disable())
+                // HSTS는 도메인 전체에 걸린다. 같은 도메인의 Jenkins가 http(8080)라 켜면 거기 들어갈 수 없다.
+                // Jenkins를 https 뒤로 옮긴 다음 켠다(deploy/jenkins/README.md "남은 위험").
+                .headers(headers -> headers.httpStrictTransportSecurity(hsts -> hsts.disable()))
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())

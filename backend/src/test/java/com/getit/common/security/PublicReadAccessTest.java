@@ -2,6 +2,7 @@ package com.getit.common.security;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -40,6 +41,16 @@ class PublicReadAccessTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.info.title").value("GETIT API"))
                 .andExpect(jsonPath("$.paths['/api/performances']").exists());
+    }
+
+    /** 같은 도메인의 Jenkins(8080)가 아직 http다. 이 헤더가 나가면 다녀간 브라우저는 1년 동안 거기 들어가지 못한다. */
+    @Test
+    @DisplayName("https 응답에 Strict-Transport-Security를 싣지 않는다")
+    void doesNotForceHttpsOnTheWholeHost() throws Exception {
+        mockMvc.perform(get("/api/search/filter-options").secure(true))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Strict-Transport-Security"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"));
     }
 
     @Test
