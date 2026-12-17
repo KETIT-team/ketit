@@ -203,6 +203,8 @@ app:
   chat:
     # 단일 앱 서버 로컬 원본 저장소. 다중 인스턴스는 공유 디스크가 필요하다.
     image-dir: ${CHAT_IMAGE_DIR:./data/chat-images}
+    # 채팅 연결이 살아 있는지 확인하는 신호의 간격. 세 배(30초) 동안 조용하면 끊긴 것으로 보고 푸시를 다시 보낸다.
+    heartbeat: PT10S
   user:
     # 단일 앱 서버 로컬 저장소. 다중 인스턴스는 공유 디스크가 필요하다(chat.image-dir과 같은 제약).
     image-dir: ${USER_IMAGE_DIR:./data/user-images}

@@ -62,6 +62,45 @@ describe('STOMP chat transport', () => {
     stop(); window.dispatchEvent(new Event('online'))
     expect(client.activate).toHaveBeenCalledTimes(1)
   })
+  it('reconnects when the server closed the session because heartbeats stopped', () => {
+    const state = vi.fn(); const stop = connectChat('token', 7781, { connected: vi.fn(), message: vi.fn(), state })
+    const client = vi.mocked(Client).mock.instances[0]
+    client.onConnect({} as never)
+    client.onStompError({ headers: { message: 'Session closed.' } } as never); client.onWebSocketClose({} as never)
+    expect(state).toHaveBeenLastCalledWith('disconnected'); expect(client.reconnectDelay).toBe(3000)
+    expect(client.deactivate).not.toHaveBeenCalled(); stop()
+  })
+  it('leaves the room while the page is hidden so pushes are sent, and catches up when it is shown', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const show = (value: DocumentVisibilityState) => { visibility.mockReturnValue(value); document.dispatchEvent(new Event('visibilitychange')) }
+    const callbacks = { connected: vi.fn(), message: vi.fn(), state: vi.fn() }
+    const stop = connectChat('token', 7781, callbacks)
+    const client = vi.mocked(Client).mock.instances[0]
+    client.onConnect({} as never)
+    const subscription = vi.mocked(client.subscribe).mock.results[0].value
+    show('hidden')
+    expect(subscription.unsubscribe).toHaveBeenCalledTimes(1)
+    expect(client.deactivate).not.toHaveBeenCalled()
+    show('visible'); show('visible')
+    expect(client.subscribe).toHaveBeenCalledTimes(2)
+    expect(callbacks.connected).toHaveBeenCalledTimes(2)
+    visibility.mockRestore(); stop()
+  })
+  it('does not join or reconnect while hidden, and starts again when shown', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const callbacks = { connected: vi.fn(), message: vi.fn(), state: vi.fn() }
+    const stop = connectChat('token', 7781, callbacks)
+    const client = vi.mocked(Client).mock.instances[0]
+    client.onConnect({} as never)
+    expect(client.subscribe).not.toHaveBeenCalled()
+    client.onWebSocketClose({} as never)
+    expect(client.reconnectDelay).toBe(0)
+    visibility.mockReturnValue('visible'); document.dispatchEvent(new Event('visibilitychange'))
+    expect(client.reconnectDelay).toBe(3000); expect(client.activate).toHaveBeenCalledTimes(2)
+    client.onConnect({} as never)
+    expect(client.subscribe).toHaveBeenCalledTimes(1)
+    visibility.mockRestore(); stop()
+  })
   it('does not loop on an authorization ERROR frame', () => {
     const state = vi.fn(); const stop = connectChat('token', 7781, { connected: vi.fn(), message: vi.fn(), state })
     const client = vi.mocked(Client).mock.instances[0]; client.onStompError({} as never)

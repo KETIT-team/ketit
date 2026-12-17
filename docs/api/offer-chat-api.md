@@ -837,6 +837,7 @@ Content-Type: image/png
 | 프로토콜 | STOMP over WebSocket (Spring `@EnableWebSocketMessageBroker`) |
 | 핸드셰이크 경로 | `/ws-chat` |
 | 인증 | STOMP `CONNECT` 프레임의 `Authorization: Bearer <access-token>` 헤더. 없거나 유효하지 않으면 `ERROR` 프레임 후 연결 종료 |
+| 확인 신호 | STOMP `heart-beat` 양방향 10초(`app.chat.heartbeat`). 서버가 간격의 세 배(30초) 동안 아무것도 받지 못하면 `message:Session closed.`인 `ERROR` 프레임을 보내고 닫는다(OFFER-CHAT-012) |
 | 발행 주체 | 서버 전용 (`SimpMessagingTemplate`) |
 
 | 구독 경로 | 용도 | 구독 인가 |
@@ -846,6 +847,8 @@ Content-Type: image/png
 | `/sub/price-offers/{priceOfferId}` | `PRICE_OFFER_EVENT` 중 그 제안 하나의 `ACCEPTED`·`REJECTED`·`EXPIRED`·`PAID` — 자기 제안의 결과 알림(구매자용) | `price_offer.buyer_id = 인증 사용자` |
 
 불일치면 `ERROR` 프레임을 보내고 구독을 거부한다. 참여자·소유자가 아닌 구독으로 남의 대화·제안을 받는 경로는 없다.
+
+클라이언트는 `ERROR`를 받으면 다시 연결하지 않는다. 같은 거절이 되풀이되기 때문이다. **`message:Session closed.`만 예외다** — 권한 거절이 아니라 확인 신호가 늦은 것이므로 다시 연결한다. 가려진 탭은 브라우저가 타이머를 늦춰 이 경로로 자주 끊긴다.
 
 ### 5.2 이벤트 페이로드
 
@@ -894,7 +897,7 @@ Content-Type: image/png
 
 메시지 복구
 
-1. 클라이언트가 `/ws-chat`에 다시 연결하고 `/sub/chat-rooms/{roomId}`를 다시 구독한다.
+1. 클라이언트가 `/ws-chat`에 다시 연결하고 `/sub/chat-rooms/{roomId}`를 다시 구독한다. 화면을 가렸다가 다시 열면 연결이 남아 있어도 구독부터 다시 한다(OFFER-CHAT-012).
 2. 구독 직후 `GET /api/chat-rooms/{roomId}/messages?afterMessageId=<로컬에 남은 마지막 messageId>`를 `hasNext = false`가 될 때까지 호출한다. 로컬 값이 없으면 `GET /api/chat-rooms/{roomId}`의 `myLastReadMessageId`를 기준으로 삼는다.
 3. 복구 중 도착한 실시간 이벤트는 `messageId` 기준으로 중복 제거한다. 조회가 초과(exclusive) 조건이고 `id`가 단조 증가하므로 유실도 중복도 남지 않는다.
 
