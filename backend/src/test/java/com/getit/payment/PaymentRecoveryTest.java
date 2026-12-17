@@ -1,0 +1,355 @@
+package com.getit.payment;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+import com.getit.TestcontainersConfiguration;
+import com.getit.agent.Agent;
+import com.getit.agent.AgentRepository;
+import com.getit.contract.CardPaymentGateway;
+import com.getit.contract.ChatRoomService;
+import com.getit.contract.NotificationService;
+import com.getit.contract.ProviderOutcome;
+import com.getit.order.OrderRepository;
+import com.getit.refund.RefundCause;
+import com.getit.refund.RefundRepository;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
+/**
+ * 카드가 긁힌 <b>뒤에</b> 결과를 잃은 결제의 복구({@code AP-PAY-006~008}·{@code AP-REC-002}).
+ *
+ * <p>여기서 지키는 것은 하나다 — <b>승인을 이미 보낸 결제는, 승인되지 않았다는 근거 없이 실패로
+ * 적지 않는다.</b> 실패로 적으면 매물이 다시 팔리고 구매자의 돈은 아무 기록 없이 남는다.
+ */
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
+@TestPropertySource(properties = "getit.scheduling.enabled=false")
+class PaymentRecoveryTest {
+
+    private static final long BUYER = 97001L;
+    private static final long SELLER = 97002L;
+    private static final long CARD = 97011L;
+    private static final long PERFORMANCE = 97021L;
+    private static final long SESSION = 97031L;
+    private static final int PRICE = 100_000;
+
+    @Autowired private JdbcClient jdbc;
+    @Autowired private PaymentRepository payments;
+    @Autowired private PaymentFinalizer finalizer;
+    @Autowired private PaymentOrchestrator orchestrator;
+    @Autowired private ApprovalCompensationService compensation;
+    @Autowired private AgentRepository agents;
+    @Autowired private OrderRepository orders;
+    @Autowired private RefundRepository refunds;
+
+    @MockitoBean private CardPaymentGateway gateway;
+    @MockitoBean private ChatRoomService chat;
+    @MockitoSpyBean private NotificationService notifications;
+
+    @BeforeEach
+    void seed() {
+        jdbc.sql("SET FOREIGN_KEY_CHECKS = 0").update();
+        for (String table : List.of("refund", "`order`", "price_offer", "payment", "agent", "listing",
+                "payment_method", "performance_session", "performance", "notification", "`user`")) {
+            jdbc.sql("DELETE FROM " + table).update();
+        }
+        jdbc.sql("SET FOREIGN_KEY_CHECKS = 1").update();
+        insertUser(BUYER, "buyer");
+        insertUser(SELLER, "seller");
+        jdbc.sql("""
+                INSERT INTO payment_method
+                    (id, user_id, billing_key, issuer_code, masked_number, alias, status, created_at, updated_at)
+                VALUES (:id, :user, 'bk-recovery', 'SHINHAN', '100576******8098', '카드', 'ACTIVE', NOW(6), NOW(6))
+                """).param("id", CARD).param("user", BUYER).update();
+        jdbc.sql("""
+                INSERT INTO performance (id, kopis_id, title, starts_on, ends_on, created_at, updated_at)
+                VALUES (:id, 'PF-RECOVERY', '복구 공연', '2026-09-01', '2027-12-31', NOW(6), NOW(6))
+                """).param("id", PERFORMANCE).update();
+        jdbc.sql("""
+                INSERT INTO performance_session (id, performance_id, starts_at, created_at)
+                VALUES (:id, :performance, DATE_ADD(NOW(6), INTERVAL 30 DAY), NOW(6))
+                """).param("id", SESSION).param("performance", PERFORMANCE).update();
+    }
+
+    // ---- 같은 키로 다시 보낼 수 없는 결제 -------------------------------------
+
+    @Test
+    @DisplayName("위젯 결제가 승인 직후 끊겨도 실패로 적지 않고 주문 조회로 완성한다")
+    void widgetPaymentLostAfterApprovalIsCompletedByLookup() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-widget");
+        interruptAfterApproval(payment);
+        lookupAnswers(ProviderOutcome.SUCCEEDED, "pk-real");
+
+        reconcile();
+
+        Payment after = payments.findById(payment).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(after.getProviderPaymentKey()).isEqualTo("pk-real");
+        assertThat(orders.findByPaymentId(payment)).isPresent();
+        assertThat(listingStatus(listing)).isEqualTo("SOLD");
+    }
+
+    @Test
+    @DisplayName("위젯 결제를 조회로도 판별하지 못하면 매물을 풀지 않고 사람에게 넘긴다")
+    void widgetPaymentUndeterminedGoesToReview() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-widget-unknown");
+        interruptAfterApproval(payment);
+        // 문서 상점 테스트 키는 주문 조회를 지원하지 않아 언제나 판별 불가다.
+        lookupAnswers(ProviderOutcome.UNKNOWN, null);
+
+        reconcile();
+
+        assertThat(payments.findById(payment).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.REVIEW_REQUIRED);
+        assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
+        // 사람이 산 결제다. 등록한 적 없는 자동구매 이야기를 하지 않고 그 매물을 연다.
+        verify(notifications).notify(eq(BUYER), eq("PURCHASE_REVIEW_REQUIRED"), eq(listing),
+                anyString(), anyString(), eq("/tickets/" + listing));
+    }
+
+    @Test
+    @DisplayName("조회 결과 승인된 적이 없으면 매물을 풀고, 자동구매가 아니라 그 구매가 끝났다고 알린다")
+    void widgetPaymentNeverApprovedIsReleased() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-widget-expired");
+        interruptAfterApproval(payment);
+        lookupAnswers(ProviderOutcome.FAILED, null);
+
+        reconcile();
+
+        assertThat(payments.findById(payment).orElseThrow().getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(listingStatus(listing)).isEqualTo("AVAILABLE");
+        verify(notifications).notify(eq(BUYER), eq("PURCHASE_ABANDONED"), eq(listing),
+                anyString(), anyString(), eq("/tickets/" + listing));
+    }
+
+    @Test
+    @DisplayName("승인을 보낸 뒤 카드가 해지돼 빌링키가 사라져도 실패로 적지 않는다")
+    void revokedCardAfterApprovalIsLookedUp() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = agentPayment(listing);
+        interruptAfterApproval(payment);
+        revokeCard();
+        lookupAnswers(ProviderOutcome.SUCCEEDED, "pk-agent");
+
+        reconcile();
+
+        assertThat(payments.findById(payment).orElseThrow().getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(orders.findByPaymentId(payment)).isPresent();
+        assertThat(listingStatus(listing)).isEqualTo("SOLD");
+        verify(gateway, never()).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("승인을 보내기 전에 빌링키가 없으면 발행 표시도 남기지 않고 실패로 끝낸다")
+    void missingBillingKeyBeforeApprovalFailsWithoutMarker() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = agentPayment(listing);
+        revokeCard();
+
+        orchestrator.authorize(payment);
+
+        Payment after = payments.findById(payment).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        // 멱등키가 있다는 것은 "승인을 보냈다"는 뜻이다. 보내지 않았으면 남기지 않는다.
+        assertThat(after.getProviderIdempotencyKey()).isNull();
+        assertThat(listingStatus(listing)).isEqualTo("AVAILABLE");
+        verify(gateway, never()).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("이미 승인을 보낸 결제는 재개 스캔과 겹쳐도 빌링키가 없다는 이유로 실패시키지 않는다")
+    void alreadyIssuedPaymentIsNotFailedByResume() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = agentPayment(listing);
+        finalizer.commitIdempotencyMarker(payment);
+        revokeCard();
+
+        orchestrator.authorize(payment);
+
+        assertThat(payments.findById(payment).orElseThrow().getStatus()).isEqualTo(PaymentStatus.REQUESTED);
+        assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
+    }
+
+    @Test
+    @DisplayName("조회로 승인을 확인했는데 주문을 못 만들면 보상 환불로 넘어간다")
+    void lookupSuccessThatCannotBeFinalizedIsCompensated() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-widget-broken");
+        interruptAfterApproval(payment);
+        lookupAnswers(ProviderOutcome.SUCCEEDED, "pk-charged");
+        orderCreationFails();
+
+        reconcile();
+
+        assertThat(refunds.findByPaymentId(payment)).get()
+                .satisfies(refund -> assertThat(refund.getCause()).isEqualTo(RefundCause.APPROVAL_COMPENSATION));
+        assertThat(payments.findById(payment).orElseThrow().getProviderPaymentKey()).isEqualTo("pk-charged");
+        assertThat(listingStatus(listing)).isEqualTo("AVAILABLE");
+    }
+
+    // ---- 보상의 원자성 -------------------------------------------------------
+
+    @Test
+    @DisplayName("보상 도중 하나라도 실패하면 환불·매물·결제가 함께 되돌아간다")
+    void compensationIsAtomic() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-atomic");
+        interruptAfterApproval(payment);
+        orderCreationFails();
+        willThrow(new IllegalStateException("알림 저장 실패")).given(notifications).notify(
+                anyLong(), eq("AUTO_PURCHASE_COMPENSATED"), any(), anyString(), anyString(), any());
+
+        assertThatThrownBy(() -> compensation.recover(payment, "pk-charged", Instant.now(), null))
+                .isInstanceOf(IllegalStateException.class);
+
+        // 절반만 남으면 "환불은 잡혔는데 매물은 잠긴" 결제가 된다. 전부 남거나 전부 없어야
+        // 다음 대사가 처음부터 다시 할 수 있다.
+        assertThat(refunds.findByPaymentId(payment)).isEmpty();
+        assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
+        assertThat(payments.findById(payment).orElseThrow().getStatus()).isEqualTo(PaymentStatus.REQUESTED);
+    }
+
+    // ---- 가격제안 결제 -------------------------------------------------------
+
+    @Test
+    @DisplayName("제안가 결제를 나중에 성공으로 확정해도 그 제안은 PAID가 된다")
+    void lateConfirmationMarksTheOfferPaid() {
+        long listing = listing("PAYMENT_PENDING");
+        long offer = acceptedOffer(listing, 90_000);
+        long payment = humanPayment(listing, 90_000, "order-offer");
+        finalizer.commitIdempotencyMarker(payment);
+        finalizer.markUnderReview(payment, Instant.now());
+
+        // 관리자 대사가 부르는 것과 같은 호출이다. 제안 번호를 알지 못한다.
+        finalizer.finalizeSuccess(payment, null, Instant.now());
+
+        assertThat(orders.findByPaymentId(payment)).isPresent();
+        assertThat(offerStatus(offer)).isEqualTo("PAID");
+    }
+
+    @Test
+    @DisplayName("제안가와 다른 금액으로 낸 결제는 그 제안을 PAID로 만들지 않는다")
+    void differentPriceDoesNotTouchTheOffer() {
+        long listing = listing("PAYMENT_PENDING");
+        long offer = acceptedOffer(listing, 90_000);
+        long payment = humanPayment(listing, PRICE, "order-list-price");
+        finalizer.commitIdempotencyMarker(payment);
+
+        finalizer.finalizeSuccess(payment, "pk-list-price", Instant.now());
+
+        assertThat(offerStatus(offer)).isEqualTo("ACCEPTED");
+    }
+
+    // ---- 도우미 -------------------------------------------------------------
+
+    /** 발행 표시를 커밋하고 승인을 보낸 직후 프로세스가 죽은 상태를 만든다. */
+    private void interruptAfterApproval(long payment) {
+        finalizer.commitIdempotencyMarker(payment);
+        jdbc.sql("""
+                UPDATE payment SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR),
+                                   updated_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR)
+                WHERE id = :id
+                """).param("id", payment).update();
+    }
+
+    /** 재기동 뒤 대사가 도는 순서 그대로다 — 미확정으로 옮기고, 유예가 지나면 판별한다. */
+    private void reconcile() {
+        ReconciliationScheduler scheduler =
+                new ReconciliationScheduler(payments, finalizer, orchestrator, gateway);
+        scheduler.reconcileIssuedUnsettled();
+        jdbc.sql("UPDATE payment SET unknown_since = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 10 MINUTE)").update();
+        scheduler.reconcileUnknown();
+    }
+
+    private void lookupAnswers(ProviderOutcome outcome, String paymentKey) {
+        given(gateway.lookupByOrderId(anyString(), any()))
+                .willReturn(new CardPaymentGateway.CardApproval(outcome, paymentKey));
+    }
+
+    private void orderCreationFails() {
+        willThrow(new IllegalStateException("채팅방 개설 실패"))
+                .given(chat).openForOrder(anyLong(), anyLong(), anyLong());
+    }
+
+    private void revokeCard() {
+        jdbc.sql("UPDATE payment_method SET status = 'REVOKED', billing_key = NULL WHERE id = :id")
+                .param("id", CARD).update();
+    }
+
+    private long humanPayment(long listing, int unitPrice, String orderId) {
+        return payments.saveAndFlush(Payment.forHuman(
+                listing, BUYER, null, unitPrice, 1, 0, 0, orderId, null, null)).getId();
+    }
+
+    private long agentPayment(long listing) {
+        long agent = agents.saveAndFlush(Agent.register(
+                BUYER, CARD, PERFORMANCE, null, PRICE, 1, null, List.of(), null, null, List.of(),
+                null, null, null, null, false, List.of(), null,
+                Instant.now().plus(3, ChronoUnit.HOURS))).getId();
+        jdbc.sql("UPDATE agent SET status = 'PAYMENT_PENDING' WHERE id = :id").param("id", agent).update();
+        return payments.saveAndFlush(Payment.forAgent(
+                listing, agent, BUYER, CARD, PRICE, 1, 0, "order-agent-" + agent)).getId();
+    }
+
+    private long acceptedOffer(long listing, int price) {
+        jdbc.sql("""
+                INSERT INTO price_offer (listing_id, buyer_id, offered_price, status, expires_at, created_at, updated_at)
+                VALUES (:listing, :buyer, :price, 'ACCEPTED',
+                        DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE), NOW(6), NOW(6))
+                """).param("listing", listing).param("buyer", BUYER).param("price", price).update();
+        return jdbc.sql("SELECT MAX(id) FROM price_offer").query(Long.class).single();
+    }
+
+    private String offerStatus(long offer) {
+        return jdbc.sql("SELECT status FROM price_offer WHERE id = :id").param("id", offer)
+                .query(String.class).single();
+    }
+
+    private String listingStatus(long listing) {
+        return jdbc.sql("SELECT status FROM listing WHERE id = :id").param("id", listing)
+                .query(String.class).single();
+    }
+
+    private long listing(String status) {
+        jdbc.sql("""
+                INSERT INTO listing
+                    (seller_id, session_id, type, quantity, seat_type, seat_grade, floor, row_no, seat_numbers,
+                     seller_attested_adjacent, delivery, price, face_value, status, created_at, updated_at)
+                VALUES (:seller, :session, 'FIXED', 1, 'RESERVED', 'VIP', 1, '12', '[5]', TRUE,
+                        '["PIN","ONSITE"]', :price, :price, :status, NOW(6), NOW(6))
+                """).param("seller", SELLER).param("session", SESSION)
+                .param("price", PRICE).param("status", status).update();
+        return jdbc.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
+    }
+
+    private void insertUser(long id, String name) {
+        jdbc.sql("""
+                INSERT INTO `user` (id, email, password_hash, nickname, created_at, updated_at)
+                VALUES (:id, :email, 'x', :name, NOW(6), NOW(6))
+                """).param("id", id).param("email", name + "@recovery.test").param("name", name).update();
+    }
+}

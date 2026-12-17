@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -299,6 +300,14 @@ public class OfferService {
             throw OfferErrors.reservationExpired();
         }
         return new PriceOfferService.PayableOffer(row.id(), row.listingId(), row.buyerId(), row.price());
+    }
+
+    /** 수락은 매물을 예약하므로 한 매물에 {@code ACCEPTED}는 하나뿐이다. 남의 제안·다른 단가는 거른다. */
+    public Optional<Long> findAccepted(Long listingId, Long buyerId, int unitPrice) {
+        return offers.byStatus(listingId, OfferStatus.ACCEPTED).stream()
+                .filter(row -> row.buyerId() == buyerId && row.price() == unitPrice)
+                .map(OfferRepository.Row::id)
+                .findFirst();
     }
 
     /** 호출자의 주문 생성 트랜잭션 안이다. 대사로 늦게 확정된 결제도 여기 오므로 {@code expires_at}은 보지 않는다(OFFER-RESV-007). */

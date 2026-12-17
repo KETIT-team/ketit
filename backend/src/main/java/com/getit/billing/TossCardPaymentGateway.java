@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.ParameterizedTypeReference;
@@ -17,15 +19,15 @@ import org.springframework.web.client.RestClient;
  * 토스페이먼츠 카드 승인·확정·취소·조회. 계약은
  * docs/integrations/toss-payments-contract.md이고 분류 규칙은 trade-api.md §4.3이다.
  *
- * <p>{@link TossBillingKeyGateway}와 같은 패턴이다 — 같은 Basic 인증, 같은 {@code baseUrl},
- * 같은 상태코드 분류. 빌링키 발급·삭제는 그쪽, 돈이 움직이는 네 호출은 여기다.
+ * <p>{@link TossBillingKeyGateway}와 같은 Basic 인증, 같은 {@code baseUrl}을 쓴다. 빌링키 발급·삭제는
+ * 그쪽, 돈이 움직이는 네 호출은 여기다.
  *
  * <h2>분류는 구현 재량이 아니다</h2>
  * §4.3의 표를 그대로 옮긴다.
  * <ul>
- *   <li><b>2xx</b> → {@link ProviderOutcome#SUCCEEDED}</li>
- *   <li><b>4xx</b> → {@link ProviderOutcome#FAILED}. 문서화된 업무 거절이다</li>
- *   <li><b>그 밖 전부</b>(5xx·타임아웃·연결 실패·본문 파싱 실패) →
+ *   <li><b>2xx이고 {@code status = DONE}</b> → {@link ProviderOutcome#SUCCEEDED}</li>
+ *   <li><b>{@link TossDeclineCodes}에 적힌 거절 코드</b> → {@link ProviderOutcome#FAILED}</li>
+ *   <li><b>그 밖 전부</b>(목록에 없는 4xx·5xx·타임아웃·연결 실패·본문 파싱 실패) →
  *       {@link ProviderOutcome#UNKNOWN}</li>
  * </ul>
  *
@@ -48,6 +50,9 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
 
     /** 주문명은 제공자 화면과 카드 명세서에 찍힌다. 좌석·공연 정보를 넣지 않는다. */
     private static final String ORDER_NAME = "GETIT 티켓 거래";
+
+    /** 조회한 결제가 이 상태면 승인된 적이 없다. 돈이 빠지지 않았으므로 실패로 확정해도 된다. */
+    private static final Set<String> NEVER_APPROVED = Set.of("ABORTED", "EXPIRED");
 
     private static final ParameterizedTypeReference<Map<String, Object>> RESPONSE_TYPE =
             new ParameterizedTypeReference<>() {
@@ -79,7 +84,7 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
             String providerIdempotencyKey, String providerOrderId, String billingKey,
             String customerKey, int amount) {
 
-        return toApproval("빌링 승인", () -> restClient.post()
+        return toApproval("빌링 승인", call("빌링 승인", () -> restClient.post()
                 .uri(BILLING_APPROVE_PATH, billingKey)
                 .header("Authorization", authorization(Merchant.BILLING))
                 .header("Idempotency-Key", providerIdempotencyKey)
@@ -89,7 +94,7 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
                         "amount", amount,
                         "orderId", providerOrderId,
                         "orderName", ORDER_NAME))
-                .exchange(this::classify));
+                .exchange((request, answer) -> classify(answer, TossDeclineCodes.APPROVAL))));
     }
 
     /**
@@ -102,7 +107,7 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
     public CardApproval confirm(
             String providerIdempotencyKey, String paymentKey, String providerOrderId, int amount) {
 
-        return toApproval("결제 확정", () -> restClient.post()
+        return toApproval("결제 확정", call("결제 확정", () -> restClient.post()
                 .uri(CONFIRM_PATH)
                 .header("Authorization", authorization(Merchant.WIDGET))
                 .header("Idempotency-Key", providerIdempotencyKey)
@@ -111,7 +116,7 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
                         "paymentKey", paymentKey,
                         "orderId", providerOrderId,
                         "amount", amount))
-                .exchange(this::classify));
+                .exchange((request, answer) -> classify(answer, TossDeclineCodes.APPROVAL))));
     }
 
     /**
@@ -123,93 +128,81 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
     public CardCancellation cancel(
             String providerIdempotencyKey, String providerPaymentKey, Merchant merchant) {
 
-        Map<String, Object> response = call("결제 취소", () -> restClient.post()
+        Answer response = call("결제 취소", () -> restClient.post()
                 .uri(CANCEL_PATH, providerPaymentKey)
                 .header("Authorization", authorization(merchant))
                 .header("Idempotency-Key", providerIdempotencyKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("cancelReason", "GETIT 환불"))
-                .exchange(this::classify));
+                .exchange((request, answer) -> classify(answer, TossDeclineCodes.CANCEL)));
 
-        if (response == null) {
-            return new CardCancellation(ProviderOutcome.FAILED, null);
+        if (response.outcome() != ProviderOutcome.SUCCEEDED) {
+            return new CardCancellation(response.outcome(), null);
         }
-        if (response.isEmpty()) {
-            return new CardCancellation(ProviderOutcome.UNKNOWN, null);
-        }
-        return new CardCancellation(ProviderOutcome.SUCCEEDED, transactionKeyOf(response));
+        return new CardCancellation(ProviderOutcome.SUCCEEDED, transactionKeyOf(response.body()));
     }
 
     /**
      * 유실 복구의 <b>2차</b> 수단. 조회 전용이라 멱등키를 싣지 않는다.
      *
-     * <p>없는 주문은 404 → {@code FAILED}가 아니라 <b>승인된 적이 없다</b>는 뜻이므로 그대로
-     * {@code FAILED}로 본다. 승인이 실제로 있었다면 토스가 그 주문을 갖고 있다.
+     * <p><b>결제가 있다는 사실만으로 성공으로 보지 않는다.</b> 승인에 실패했거나 인증만 하고 만료된
+     * 결제도 조회에는 나온다. {@code CANCELED}는 승인됐다가 취소된 것이라 성공도 실패도 아니며 사람이
+     * 확인한다.
      */
     @Override
     public CardApproval lookupByOrderId(String providerOrderId, Merchant merchant) {
-        return toApproval("주문 조회", () -> restClient.get()
+        Answer response = call("주문 조회", () -> restClient.get()
                 .uri(LOOKUP_BY_ORDER_PATH, providerOrderId)
                 .header("Authorization", authorization(merchant))
-                .exchange(this::classify));
+                .exchange((request, answer) -> classify(answer, TossDeclineCodes.LOOKUP)));
+
+        if (response.outcome() == ProviderOutcome.SUCCEEDED
+                && NEVER_APPROVED.contains(String.valueOf(response.body().get("status")))) {
+            return new CardApproval(ProviderOutcome.FAILED, null);
+        }
+        return toApproval("주문 조회", response);
     }
 
     // ---- 공통 -----------------------------------------------------------
 
     /**
-     * §4.3의 분류표를 상태코드에 적용한다.
+     * §4.3의 분류표를 응답 하나에 적용한다.
      *
-     * @return 2xx면 본문, 4xx면 {@code null}(명확한 거절). 그 밖에는 예외를 던져 UNKNOWN으로 간다
+     * @param declines 이 호출에서 "돈이 움직이지 않았다"고 믿어도 되는 코드. 없는 코드는 판별 불가다
      */
-    private Map<String, Object> classify(
-            org.springframework.http.HttpRequest request,
-            RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse response)
+    private static Answer classify(
+            RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse response, Set<String> declines)
             throws java.io.IOException {
 
         HttpStatusCode status = response.getStatusCode();
         if (status.is2xxSuccessful()) {
             Map<String, Object> body = response.bodyTo(RESPONSE_TYPE);
             // 2xx인데 본문을 못 읽으면 결과를 모른다. 성공으로 치면 안 된다.
-            return body == null ? Map.of() : body;
+            return body == null || body.isEmpty()
+                    ? Answer.UNKNOWN : new Answer(ProviderOutcome.SUCCEEDED, body);
         }
         // 오류 본문은 여기서만 읽는다. 2xx는 위에서 이미 돌아갔으므로 성공 경로를 건드리지 않는다.
         TossErrorReason reason = TossErrorReason.of(response);
-        if (status.is4xxClientError() && !isMisconfiguration(reason)) {
+        if (status.is4xxClientError() && reason.code() != null && declines.contains(reason.code())) {
             log.info("토스 카드 호출 거절. status={}, code={}, message={}",
                     status.value(), reason.code(), reason.message());
-            return null;
+            return Answer.DECLINED;
         }
         log.warn("토스 카드 호출 판별 불가. status={}, code={}, message={}",
                 status.value(), reason.code(), reason.message());
-        throw new ProviderUnknownException();
+        return Answer.UNKNOWN;
     }
 
-    /**
-     * 우리 쪽 설정 결함을 업무 거절과 갈라낸다.
-     *
-     * <p>4xx는 원칙적으로 {@code FAILED}지만 이 둘은 <b>제공자가 우리 요청을 판정한 결과가
-     * 아니다.</b> 상점·키를 잘못 골랐다는 뜻이므로 결제의 성패에 대해 아무것도 말해 주지
-     * 않는다. {@code FAILED}로 적으면 실제로 승인된 건이 실패로 확정돼 매물이 풀린다 —
-     * 되돌릴 수 없는 쪽이다.
-     *
-     * <p>실측으로 걸린 경로다. 위젯 상점(문서 상점 테스트 키)은
-     * {@code GET /v1/payments/orders/}를 아예 지원하지 않아 언제나
-     * {@code 404 NOT_FOUND_MERCHANT}를 준다. 그대로 두면 대사 2차 수단이 위젯 결제를 전부
-     * "승인된 적 없음"으로 확정한다.
-     */
-    private static boolean isMisconfiguration(TossErrorReason reason) {
-        return "NOT_FOUND_MERCHANT".equals(reason.code()) || "UNAUTHORIZED_KEY".equals(reason.code());
-    }
-
-    private CardApproval toApproval(String what, java.util.function.Supplier<Map<String, Object>> call) {
-        Map<String, Object> response = call(what, call);
-        if (response == null) {
-            return new CardApproval(ProviderOutcome.FAILED, null);
+    private static CardApproval toApproval(String what, Answer response) {
+        if (response.outcome() != ProviderOutcome.SUCCEEDED) {
+            return new CardApproval(response.outcome(), null);
         }
-        if (response.isEmpty()) {
+        Object status = response.body().get("status");
+        if (!"DONE".equals(status)) {
+            log.warn("토스 {} 응답이 승인 완료가 아니다. 미확정으로 다룬다. status={}", what, status);
             return new CardApproval(ProviderOutcome.UNKNOWN, null);
         }
-        Object paymentKey = response.get("paymentKey");
+        Object paymentKey = response.body().get("paymentKey");
         if (paymentKey == null) {
             // 승인 응답에 취소 대상 식별자가 없다. 성공으로 확정하면 환불할 방법이 없어진다.
             log.warn("토스 {} 응답에 paymentKey가 없다. 미확정으로 다룬다.", what);
@@ -218,33 +211,21 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
         return new CardApproval(ProviderOutcome.SUCCEEDED, String.valueOf(paymentKey));
     }
 
-    /**
-     * @return 2xx 본문, 명확한 거절이면 {@code null}, 판별 불가면 빈 맵
-     */
-    private Map<String, Object> call(String what, java.util.function.Supplier<Map<String, Object>> call) {
+    private static Answer call(String what, Supplier<Answer> call) {
         try {
             return call.get();
-        } catch (ProviderUnknownException e) {
-            return Map.of();
         } catch (RuntimeException e) {
             // 연결 실패·타임아웃. 도달했는지 알 수 없으므로 UNKNOWN이다(§4.3).
             log.warn("토스 {} 호출 실패: {}", what, e.toString());
-            return Map.of();
+            return Answer.UNKNOWN;
         }
     }
 
-    /**
-     * 5xx를 UNKNOWN으로 옮기기 위한 내부 신호. 밖으로 나가지 않는다.
-     *
-     * <p>{@link TossBillingKeyGateway}에도 같은 것이 있지만 그쪽은 {@code private}이다.
-     * 공용으로 빼면 두 게이트웨이가 한 파일을 공유하게 되는데, 지금은 각자 독립적으로
-     * 손대는 편이 낫다 — 다섯 줄짜리 신호 클래스라 중복 비용이 거의 없다.
-     */
-    private static final class ProviderUnknownException extends RuntimeException {
+    /** 응답 하나의 판정. 본문은 2xx일 때만 채워진다. */
+    private record Answer(ProviderOutcome outcome, Map<String, Object> body) {
 
-        private ProviderUnknownException() {
-            super(null, null, false, false);
-        }
+        private static final Answer DECLINED = new Answer(ProviderOutcome.FAILED, Map.of());
+        private static final Answer UNKNOWN = new Answer(ProviderOutcome.UNKNOWN, Map.of());
     }
 
     /** 취소 응답은 {@code cancels[]} 배열이고 각 항목에 {@code transactionKey}가 있다. */

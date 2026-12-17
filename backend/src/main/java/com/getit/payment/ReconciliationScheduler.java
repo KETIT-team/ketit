@@ -173,7 +173,8 @@ public class ReconciliationScheduler {
             return;
         }
 
-        // 1차 수단 — 같은 키로 재전송. 제공자가 원 응답을 재생한다.
+        // 1차 수단 — 같은 키로 재전송. 제공자가 원 응답을 재생한다. 위젯 결제처럼 다시 보낼
+        // 수단이 없는 건은 여기서 아무 일도 하지 않고 2차 수단으로 넘어간다.
         orchestrator.issueAndFinalize(payment.getId(), idempotencyKey);
 
         Payment after = paymentRepository.findById(payment.getId()).orElseThrow();
@@ -197,13 +198,11 @@ public class ReconciliationScheduler {
             return;
         }
 
-        if (looked.outcome() == ProviderOutcome.SUCCEEDED) {
-            finalizer.finalizeSuccess(after.getId(), looked.providerPaymentKey(), Instant.now());
-        } else if (looked.outcome() == ProviderOutcome.FAILED) {
-            finalizer.finalizeFailure(after.getId());
-        } else {
+        if (looked.outcome() == ProviderOutcome.UNKNOWN) {
             // 두 수단이 다 판별하지 못했다. 폴링을 이어 붙이지 않고 즉시 사람에게 넘긴다.
             finalizer.markReviewRequired(after.getId());
+            return;
         }
+        orchestrator.apply(after.getId(), looked);
     }
 }

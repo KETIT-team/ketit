@@ -95,8 +95,10 @@ public class PaymentFinalizer {
     }
 
     /**
-     * 성공 확정. {@code priceOfferId}가 있으면 같은 트랜잭션에서 그 제안을 {@code PAID}로 옮긴다.
+     * 성공 확정. 제안가 결제면 같은 트랜잭션에서 그 제안을 {@code PAID}로 옮긴다.
      *
+     * @param priceOfferId 호출자가 아는 제안 번호. 대사·관리자 확정처럼 모르면 {@code null}이고,
+     *                     그때는 {@link #payableOffer}가 찾는다
      * @return 생성된(또는 이미 있던) 주문 id
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -123,9 +125,7 @@ public class PaymentFinalizer {
         if (payment.getAgentId() != null) {
             matchingRepository.finishAgent(payment.getAgentId(), "DONE");
         }
-        if (priceOfferId != null) {
-            priceOfferService.markPaid(priceOfferId);
-        }
+        payableOffer(payment, priceOfferId).ifPresent(priceOfferService::markPaid);
         // 포인트 차감은 성공 확정 시점이다. 실패·미확정에서는 건드리지 않는다(ESCROW-PT-005).
         if (payment.getPointsUsed() > 0) {
             pointService.redeem(payment.getBuyerId(), payment.getPointsUsed(), order.getId());
@@ -142,6 +142,24 @@ public class PaymentFinalizer {
                         paymentId, payment.getListingId()));
         log.info("승인 확정. payment={}, order={}, listing={}", paymentId, order.getId(), payment.getListingId());
         return order.getId();
+    }
+
+    /**
+     * 이 결제로 체결된 가격제안({@code OFFER-RESV-007}).
+     *
+     * <p>결제 행에는 제안 번호가 없다. 결제 요청 안에서 확정하면 호출자가 알려 주지만, 응답을 잃어
+     * 나중에 대사나 관리자가 확정하면 아무도 모른다. 찾지 않고 넘어가면 주문은 생겼는데 제안은
+     * {@code ACCEPTED}로 남고, 만료 정리가 그것을 {@code EXPIRED}로 닫아 버린다.
+     */
+    private Optional<Long> payableOffer(Payment payment, Long priceOfferId) {
+        if (priceOfferId != null) {
+            return Optional.of(priceOfferId);
+        }
+        if (payment.getAgentId() != null) {
+            return Optional.empty();
+        }
+        return priceOfferService.findAccepted(
+                payment.getListingId(), payment.getBuyerId(), payment.getUnitPrice());
     }
 
     /**
@@ -212,6 +230,11 @@ public class PaymentFinalizer {
             matchingRepository.finishAgent(payment.getAgentId(), "PAYMENT_FAILED");
         }
 
+        if (payment.getAgentId() == null) {
+            // 사람이 산 결제다. 등록한 적 없는 자동구매가 끝났다고 알리지 않는다.
+            notifyPurchaseAbandoned(payment, "결제가 승인되지 않아 취소했습니다.", resold);
+            return resold ? payment.getListingId() : null;
+        }
         // 상태와 다음 행동만 담는다. 제공자 코드는 노출하지 않는다(AP-NOTIFY-003).
         notificationService.notify(
                 payment.getBuyerId(), "AUTO_PURCHASE_PAYMENT_FAILED", payment.getAgentId(),
@@ -245,15 +268,20 @@ public class PaymentFinalizer {
         payment.fail();
         boolean resold = matchingRepository.returnToSale(payment.getListingId());
 
+        notifyPurchaseAbandoned(payment, "결제가 중단되어 취소했습니다.", resold);
+        log.info("멈춘 수동 결제를 정리했다. payment={}, listing={}", paymentId, payment.getListingId());
+        return payment.getListingId();
+    }
+
+    /** 청구 없이 끝난 수동·제안 결제. 구매자가 다시 시도할 자리는 그 매물이다. */
+    private void notifyPurchaseAbandoned(Payment payment, String reason, boolean resold) {
         notificationService.notify(
                 payment.getBuyerId(), "PURCHASE_ABANDONED", payment.getListingId(),
                 "결제가 완료되지 않았습니다",
-                resold
-                        ? "결제가 중단되어 취소했습니다. 청구된 금액은 없으며 같은 매물을 다시 구매할 수 있습니다."
-                        : "결제가 중단되어 취소했습니다. 청구된 금액은 없습니다.",
+                reason + (resold
+                        ? " 청구된 금액은 없으며 같은 매물을 다시 구매할 수 있습니다."
+                        : " 청구된 금액은 없습니다."),
                 "/tickets/" + payment.getListingId());
-        log.info("멈춘 수동 결제를 정리했다. payment={}, listing={}", paymentId, payment.getListingId());
-        return payment.getListingId();
     }
 
     /**
@@ -290,6 +318,10 @@ public class PaymentFinalizer {
         }
         payment.markUnknown(now);
         payment.requireReview();
+        notifyPurchaseUnderReview(payment);
+    }
+
+    private void notifyPurchaseUnderReview(Payment payment) {
         notificationService.notify(
                 payment.getBuyerId(), "PURCHASE_REVIEW_REQUIRED", payment.getListingId(),
                 "결제 결과를 확인하고 있습니다",
@@ -310,6 +342,10 @@ public class PaymentFinalizer {
             return;
         }
         payment.requireReview();
+        if (payment.getAgentId() == null) {
+            notifyPurchaseUnderReview(payment);
+            return;
+        }
         notificationService.notify(
                 payment.getBuyerId(), "AUTO_PURCHASE_REVIEW_REQUIRED", payment.getAgentId(),
                 "결제 결과를 확인하고 있습니다",

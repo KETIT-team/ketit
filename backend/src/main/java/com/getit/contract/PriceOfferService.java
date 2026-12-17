@@ -1,10 +1,12 @@
 package com.getit.contract;
 
+import java.util.Optional;
+
 /**
  * 가격제안의 결제 연계. <b>구현은 BE-3(가격제안), 호출은 BE-2(제안가 결제)다.</b>
  *
  * <p>제안의 상태 어휘와 전이 규칙은 전부 BE-3이 소유한다. BE-2가 하는 일은 두 가지뿐이다 —
- * 결제해도 되는 제안인지 확인하고, 결제가 끝나면 {@code PAID}로 넘기는 것.
+ * 결제해도 되는 제안인지 확인하고, 결제가 끝나면 그 제안을 {@code PAID}로 넘기는 것.
  */
 public interface PriceOfferService {
 
@@ -21,6 +23,17 @@ public interface PriceOfferService {
      *                                            지났으면 409
      */
     PayableOffer requirePayable(Long priceOfferId, Long buyerId);
+
+    /**
+     * 이 결제로 체결된 제안을 찾는다. 결제 요청이 끝난 뒤 대사·관리자가 늦게 확정할 때 쓴다
+     * ({@code OFFER-RESV-007}).
+     *
+     * <p>단가까지 맞춰 보는 이유는, 제안가 결제가 실패한 직후 같은 구매자가 정가로 다시 사면
+     * {@code ACCEPTED} 제안이 잠시 남아 있기 때문이다. 정가로 산 결제가 그 제안을 가져가면 안 된다.
+     *
+     * @return {@code ACCEPTED}인 제안의 식별자. 제안가 결제가 아니면 비어 있다
+     */
+    Optional<Long> findAccepted(Long listingId, Long buyerId, int unitPrice);
 
     /**
      * 결제가 확정된 제안을 {@code ACCEPTED → PAID}로 넘긴다.

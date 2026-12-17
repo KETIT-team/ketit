@@ -21,6 +21,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -95,7 +98,7 @@ class TossCardPaymentGatewayTest {
     }
 
     @Test
-    @DisplayName("4xx는 FAILED다 — 문서화된 업무 거절이다")
+    @DisplayName("문서에 적힌 거절 코드는 FAILED다")
     void clientErrorIsDecline() {
         server.expect(requestTo(BASE_URL + "/v1/billing/bk-1"))
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST)
@@ -155,7 +158,7 @@ class TossCardPaymentGatewayTest {
                 .andExpect(jsonPath("$.orderId").value("order-1"))
                 .andExpect(jsonPath("$.amount").value(10_000))
                 .andExpect(jsonPath("$.orderName").exists())
-                .andRespond(withSuccess("{\"paymentKey\":\"pk-1\"}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"paymentKey\":\"pk-1\",\"status\":\"DONE\"}", MediaType.APPLICATION_JSON));
 
         gateway.approve("idem-1", "order-1", "bk-1", "getit-user-7", 10_000);
         server.verify();
@@ -171,7 +174,7 @@ class TossCardPaymentGatewayTest {
                 .andExpect(jsonPath("$.paymentKey").value("pk-widget"))
                 .andExpect(jsonPath("$.orderId").value("order-1"))
                 .andExpect(jsonPath("$.amount").value(5_000))
-                .andRespond(withSuccess("{\"paymentKey\":\"pk-widget\"}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"paymentKey\":\"pk-widget\",\"status\":\"DONE\"}", MediaType.APPLICATION_JSON));
 
         assertThat(gateway.confirm("idem-1", "pk-widget", "order-1", 5_000).outcome())
                 .isEqualTo(ProviderOutcome.SUCCEEDED);
@@ -186,7 +189,7 @@ class TossCardPaymentGatewayTest {
                 .andExpect(jsonPath("$.cancelReason").exists())
                 .andExpect(jsonPath("$.cancelAmount").doesNotExist())
                 .andRespond(withSuccess("""
-                        {"cancels":[{"transactionKey":"ck-1","cancelAmount":10000}]}
+                        {"status":"CANCELED","cancels":[{"transactionKey":"ck-1","cancelAmount":10000}]}
                         """, MediaType.APPLICATION_JSON));
 
         CardPaymentGateway.CardCancellation result = gateway.cancel("idem-1", "pk-1", CardPaymentGateway.Merchant.BILLING);
@@ -202,7 +205,7 @@ class TossCardPaymentGatewayTest {
         server.expect(requestTo(BASE_URL + "/v1/payments/orders/order-1"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(content().string(""))
-                .andRespond(withSuccess("{\"paymentKey\":\"pk-1\"}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"paymentKey\":\"pk-1\",\"status\":\"DONE\"}", MediaType.APPLICATION_JSON));
 
         assertThat(gateway.lookupByOrderId("order-1", CardPaymentGateway.Merchant.BILLING).outcome())
                 .isEqualTo(ProviderOutcome.SUCCEEDED);
@@ -255,7 +258,7 @@ class TossCardPaymentGatewayTest {
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST).body(""));
 
         assertThat(gateway.approve("idem-1", "order-1", "bk-1", "getit-user-1", 10_000).outcome())
-                .isEqualTo(ProviderOutcome.FAILED);
+                .isEqualTo(ProviderOutcome.UNKNOWN);
         assertThat(loggedLines()).contains("status=400").contains("code=null");
 
         logs.list.clear();
@@ -266,7 +269,7 @@ class TossCardPaymentGatewayTest {
                         .contentType(MediaType.TEXT_HTML));
 
         assertThat(gateway.approve("idem-1", "order-1", "bk-1", "getit-user-1", 10_000).outcome())
-                .isEqualTo(ProviderOutcome.FAILED);
+                .isEqualTo(ProviderOutcome.UNKNOWN);
         assertThat(loggedLines()).contains("status=400").contains("code=null");
     }
 
@@ -289,7 +292,7 @@ class TossCardPaymentGatewayTest {
     void cancelUsesOriginatingMerchantKey() {
         server.expect(requestTo(BASE_URL + "/v1/payments/pk-1/cancel"))
                 .andExpect(header("Authorization", basicOf(WIDGET_SECRET)))
-                .andRespond(withSuccess("{\"cancels\":[{\"transactionKey\":\"ck-1\"}]}",
+                .andRespond(withSuccess("{\"status\":\"CANCELED\",\"cancels\":[{\"transactionKey\":\"ck-1\"}]}",
                         MediaType.APPLICATION_JSON));
 
         assertThat(gateway.cancel("idem-1", "pk-1", CardPaymentGateway.Merchant.WIDGET).outcome())
@@ -302,7 +305,7 @@ class TossCardPaymentGatewayTest {
     void lookupUsesOriginatingMerchantKey() {
         server.expect(requestTo(BASE_URL + "/v1/payments/orders/order-1"))
                 .andExpect(header("Authorization", basicOf(WIDGET_SECRET)))
-                .andRespond(withSuccess("{\"paymentKey\":\"pk-1\"}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"paymentKey\":\"pk-1\",\"status\":\"DONE\"}", MediaType.APPLICATION_JSON));
 
         assertThat(gateway.lookupByOrderId("order-1", CardPaymentGateway.Merchant.WIDGET).outcome())
                 .isEqualTo(ProviderOutcome.SUCCEEDED);
@@ -330,6 +333,120 @@ class TossCardPaymentGatewayTest {
         // agent_id로 가르면 그 결제의 환불이 위젯 상점을 찾아가 실패한다.
         assertThat(CardPaymentGateway.Merchant.of(5L)).isEqualTo(CardPaymentGateway.Merchant.BILLING);
         assertThat(CardPaymentGateway.Merchant.of(null)).isEqualTo(CardPaymentGateway.Merchant.WIDGET);
+    }
+
+    // ---- 거절과 판별 불가 -------------------------------------------------
+    // 4xx라고 전부 거절이 아니다. "이미 승인된 결제"·"같은 요청이 아직 처리 중"도 4xx로 온다.
+    // 그걸 FAILED로 적으면 돈이 빠진 결제의 매물이 다시 팔린다(trade-api.md §4.3).
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({
+            "400, ALREADY_PROCESSED_PAYMENT",
+            "400, ALREADY_PROCESSING_REQUEST",
+            "400, DUPLICATED_ORDER_ID",
+            "400, PROVIDER_ERROR",
+            "400, CARD_PROCESSING_ERROR",
+            "400, INVALID_REQUEST",
+            "401, UNAUTHORIZED_KEY",
+            "403, FORBIDDEN_REQUEST",
+            "404, NOT_FOUND_MERCHANT",
+            "409, IDEMPOTENT_REQUEST_PROCESSING",
+            "429, TOO_MANY_REQUESTS",
+            "400, SOME_CODE_ADDED_LATER"})
+    @DisplayName("거절 목록에 없는 4xx는 승인·확정 모두 UNKNOWN이다")
+    void undocumentedClientErrorIsUnknown(int status, String code) {
+        errorFrom("/v1/billing/bk-1", status, code);
+        errorFrom("/v1/payments/confirm", status, code);
+
+        assertThat(gateway.approve("idem-1", "order-1", "bk-1", "getit-user-1", 10_000).outcome())
+                .isEqualTo(ProviderOutcome.UNKNOWN);
+        assertThat(gateway.confirm("idem-1", "pk-1", "order-1", 10_000).outcome())
+                .isEqualTo(ProviderOutcome.UNKNOWN);
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({
+            "403, REJECT_CARD_PAYMENT",
+            "403, REJECT_CARD_COMPANY",
+            "400, INVALID_STOPPED_CARD",
+            "400, EXCEED_MAX_DAILY_PAYMENT_COUNT",
+            "403, EXCEED_MAX_ONE_DAY_AMOUNT"})
+    @DisplayName("카드사 거절·한도 초과는 승인·확정 모두 FAILED다")
+    void documentedDeclineIsFailed(int status, String code) {
+        errorFrom("/v1/billing/bk-1", status, code);
+        errorFrom("/v1/payments/confirm", status, code);
+
+        assertThat(gateway.approve("idem-1", "order-1", "bk-1", "getit-user-1", 10_000).outcome())
+                .isEqualTo(ProviderOutcome.FAILED);
+        assertThat(gateway.confirm("idem-1", "pk-1", "order-1", 10_000).outcome())
+                .isEqualTo(ProviderOutcome.FAILED);
+    }
+
+    @ParameterizedTest(name = "{0} {1} → {2}")
+    @CsvSource({
+            "403, NOT_CANCELABLE_PAYMENT, FAILED",
+            "403, EXCEED_MAX_REFUND_DUE, FAILED",
+            // 이미 취소됐다 = 돈이 벌써 돌아갔다. 실패로 적으면 환불된 거래를 안 된 것으로 안다.
+            "400, ALREADY_CANCELED_PAYMENT, UNKNOWN",
+            "400, ALREADY_REFUND_PAYMENT, UNKNOWN",
+            "409, IDEMPOTENT_REQUEST_PROCESSING, UNKNOWN",
+            // 승인 거절 코드는 취소의 거절이 아니다.
+            "403, REJECT_CARD_PAYMENT, UNKNOWN"})
+    @DisplayName("취소는 취소용 거절 코드만 FAILED다")
+    void cancelRefusals(int status, String code, ProviderOutcome expected) {
+        errorFrom("/v1/payments/pk-1/cancel", status, code);
+
+        assertThat(gateway.cancel("idem-1", "pk-1", CardPaymentGateway.Merchant.BILLING).outcome())
+                .isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "승인 응답 {0}")
+    @ValueSource(strings = {"READY", "IN_PROGRESS", "WAITING_FOR_DEPOSIT", "CANCELED", "ABORTED", "EXPIRED"})
+    @DisplayName("2xx라도 status가 DONE이 아니면 승인 성공으로 치지 않는다")
+    void approvalRequiresDone(String paymentStatus) {
+        server.expect(requestTo(BASE_URL + "/v1/billing/bk-1"))
+                .andRespond(withSuccess(
+                        "{\"paymentKey\":\"pk-1\",\"status\":\"" + paymentStatus + "\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.approve("idem-1", "order-1", "bk-1", "getit-user-1", 10_000).outcome())
+                .isNotEqualTo(ProviderOutcome.SUCCEEDED);
+    }
+
+    @ParameterizedTest(name = "조회 {0} → {1}")
+    @CsvSource({
+            "DONE, SUCCEEDED",
+            "ABORTED, FAILED",
+            "EXPIRED, FAILED",
+            "IN_PROGRESS, UNKNOWN",
+            "READY, UNKNOWN",
+            "CANCELED, UNKNOWN",
+            "PARTIAL_CANCELED, UNKNOWN"})
+    @DisplayName("주문 조회는 결제가 있다는 사실이 아니라 그 상태를 본다")
+    void lookupReadsPaymentStatus(String paymentStatus, ProviderOutcome expected) {
+        server.expect(requestTo(BASE_URL + "/v1/payments/orders/order-1"))
+                .andRespond(withSuccess(
+                        "{\"paymentKey\":\"pk-1\",\"status\":\"" + paymentStatus + "\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.lookupByOrderId("order-1", CardPaymentGateway.Merchant.BILLING).outcome())
+                .isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("조회에서 그런 결제가 없다고 하면 승인된 적이 없는 것이다 — FAILED")
+    void lookupNotFoundPaymentIsFailed() {
+        errorFrom("/v1/payments/orders/order-1", 404, "NOT_FOUND_PAYMENT");
+
+        assertThat(gateway.lookupByOrderId("order-1", CardPaymentGateway.Merchant.BILLING).outcome())
+                .isEqualTo(ProviderOutcome.FAILED);
+    }
+
+    private void errorFrom(String path, int status, String code) {
+        server.expect(requestTo(BASE_URL + path))
+                .andRespond(withStatus(HttpStatus.valueOf(status))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"" + code + "\",\"message\":\"사유\"}"));
     }
 
     private static String basicOf(String secret) {

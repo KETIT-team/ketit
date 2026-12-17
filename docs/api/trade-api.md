@@ -1407,8 +1407,8 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 관측한 것 | 분류 | 후속 |
 |---|---|---|
 | 토스페이먼츠 응답이 명확한 성공(`status = DONE`) | `SUCCEEDED` | AP-PAY-003 |
-| 문서화된 업무 거절 코드(카드 정보 불일치, 한도 초과 등 토스페이먼츠가 명확히 거절로 응답한 에러코드) | `FAILED`(명확한 거절) | AP-PAY-004. 엔드포인트 14·15의 `422 PAYMENT_DECLINED`가 이 경로로 도달 가능한 유일한 근거다 |
-| **그 밖의 모든 것** — 타임아웃, 연결 실패·전송 오류, HTTP 5xx, 본문 파싱 실패·필드 누락, 목록에 없는 미지의 코드 | `UNKNOWN` | AP-PAY-005 → 아래 (2)의 대사 |
+| 문서화된 업무 거절 코드(카드 정보 불일치, 한도 초과 등 토스페이먼츠가 명확히 거절로 응답한 에러코드). 목록은 `docs/integrations/toss-payments-contract.md` "오류 코드 분류" | `FAILED`(명확한 거절) | AP-PAY-004. 엔드포인트 14·15의 `422 PAYMENT_DECLINED`가 이 경로로 도달 가능한 유일한 근거다 |
+| **그 밖의 모든 것** — 타임아웃, 연결 실패·전송 오류, HTTP 5xx, 본문 파싱 실패·필드 누락, `status`가 `DONE`이 아닌 2xx, 목록에 없는 4xx 코드 | `UNKNOWN` | AP-PAY-005 → 아래 (2)의 대사 |
 
 **기본값은 `UNKNOWN`이며 `FAILED`가 아니다.** 위 `FAILED` 목록에 정확히 들어맞지 않는 응답은 예외 없이 `UNKNOWN`으로 떨어진다.
 
@@ -1420,8 +1420,8 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 | 순서 | 수단 | 결과 |
 |---|---|---|
-| 1차 | 같은 `provider_idempotency_key`로 즉시 재시도 | 토스페이먼츠가 원 응답을 재생 → 성공·실패 확정 |
-| 2차(1차로도 판별 불가한 극히 드문 경우) | `GET /v1/payments/orders/{provider_order_id}` 조회(조회 전용, 재승인 없음) | 판별되면 성공·실패 확정 |
+| 1차 | 같은 `provider_idempotency_key`로 즉시 재시도. 위젯 결제와 빌링키가 사라진 결제는 다시 보낼 수단이 없어 건너뛴다 | 토스페이먼츠가 원 응답을 재생 → 성공·실패 확정 |
+| 2차(1차로 판별하지 못한 경우) | `GET /v1/payments/orders/{provider_order_id}` 조회(조회 전용, 재승인 없음) | `DONE`이면 성공, `ABORTED`·`EXPIRED`이거나 404 `NOT_FOUND_PAYMENT`면 실패. 그 밖의 상태는 판별 불가 |
 | 1·2차 모두 실패 | 즉시 `payment`만 `REVIEW_REQUIRED` | 관리자 대사로만 확정 |
 
 - **고정된 폴링 일정은 없다.** SSAFY 시절의 5·15·30·60·120초 스케줄과 (구독, 결제일, 금액) 이력 대사, 1원 센티널 배제 규칙은 토스페이먼츠의 멱등 보장이 그 문제 자체를 없애 더 이상 필요 없다.
@@ -1831,7 +1831,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 부수 효과와 순서
 
 1. 한 트랜잭션에서 `order CONFIRMED`(`version + 1`)와 `settlement REQUESTED`를 원자적으로 기록한다. `amount = order.total_amount`(상품금액 + 배송비, 수수료 0원)다(AP-ORDER-002). 판매자는 매물 등록 시점에 이미 인증 계좌를 갖고 있으므로(`LIST-REG-007`) `settlement.linked_account_id`는 이 시점에 바로 채워진다 — 계좌를 기다리며 보류되는 경우가 없다(2026-09-01 개정).
-2. 커밋 이후 §1.7의 마커 절차로 `financial_operation(SETTLEMENT, ACCOUNT_TRANSFER)`를 만들고 **DB 트랜잭션 밖에서** 플랫폼 정산 계좌 → 판매자 인증 계좌 이체를 한 번 실행한다. 이체 요약 텍스트에 `settlement.provider_request_id`를 기록해 유실 응답을 거래 내역으로 대사한다(AP-ORDER-004·AP-ORDER-008).
+2. 커밋 이후 §1.7의 마커 절차로 `financial_operation(SETTLEMENT, ACCOUNT_TRANSFER)`를 만들고 **DB 트랜잭션 밖에서** 플랫폼 정산 계좌 → 판매자 인증 계좌 이체를 한 번 실행한다. 받는 계좌는 이체 시점에 인증된 계좌이며 `settlement.linked_account_id`를 그 계좌로 다시 적는다. 이체 요약 텍스트에 `settlement.provider_request_id`를 기록해 유실 응답을 거래 내역으로 대사한다(AP-ORDER-004·AP-ORDER-008).
 3. 이체 실패는 `order CONFIRMED`를 되돌리지 않는다.
 4. 구매자·판매자 각각에게 알림과 발송 대기 항목을 저장하고, 발송은 트랜잭션 밖 스케줄러가 수행한다(AP-NOTIFY-001).
 
@@ -2319,7 +2319,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 `payment = CANCELLED`는 **환불 완료로 결제가 상쇄되었음**을 뜻하며 카드 거래 취소가 아니다.
 
-부수 효과 — `outcome = FAILED`: `refund FAILED`를 기록하고 주문은 `REFUND_PENDING`에 머문다. 환불은 토스페이먼츠 카드 결제 취소이므로 정산과 달리 상대 계좌측/플랫폼측 원인 구분이나 자동 재시도 스캐줄이 없다(AP-ORDER-008) — 명확한 취소 거절 사유(매입 마감 등)가 해소된 뒤 **관리자**가 새 `provider_idempotency_key`로 재시도를 승인해야 하며, 원 실패 시도는 재전송하지 않는다.
+부수 효과 — `outcome = FAILED`: `refund FAILED`를 기록하고 주문은 `REFUND_PENDING`에 머문다. 제공자의 취소 거절은 자동으로 `FAILED`가 되지 않고 `REVIEW_REQUIRED`로 이 엔드포인트에 온다. 환불은 토스페이먼츠 카드 결제 취소이므로 정산과 달리 상대 계좌측/플랫폼측 원인 구분이나 자동 재시도 스캐줄이 없다(AP-ORDER-008) — 명확한 취소 거절 사유(매입 마감 등)가 해소된 뒤 **관리자**가 새 `provider_idempotency_key`로 재시도를 승인해야 하며, 원 실패 시도는 재전송하지 않는다.
 
 **이 명령 자체는 새 카드 취소를 발행하지 않는다.** `refund`는 `financial_operation`을 쓰지 않으므로(§1.7) 확정 근거는 결제 조회나 제공자 콘솔의 out-of-band 증빙에서 확보한다. 구매자 알림을 저장한 뒤, 발송은 트랜잭션 밖 스케줄러가 수행한다(AP-NOTIFY-001).
 
@@ -2379,7 +2379,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 서버 재시작 복구 | 부팅 후 | `provider_idempotency_key` 없는 `REQUESTED`는 커밋 후 승인 1회, 있는 건은 같은 키로 재시도·조회만. 중복 결제 0건 | AP-REC-002 |
 | 승인 후 확정 실패 복구 | 확정 실패 감지 시 | 주문 완성을 먼저 재시도하고, 끝내 불가하면 `refund(order_id NULL, cause = APPROVAL_COMPENSATION)`로 카드 취소 보상 후 매물 재공개 | AP-PAY-008 |
 | 자동 구매확정 | `ix_order_autoconfirm` 스캔, `session.starts_at + 24h` | `PAID`·`TICKET_SENT`를 `CONFIRMED`로 전이하고 같은 트랜잭션에서 `settlement REQUESTED` 생성. `DISPUTED`는 제외 | AP-ORDER-003, AP-ORDER-002 |
-| 정산 이체 실행·복구(SSAFY) | **공연 시작 +24시간이 지난 뒤**(`ESCROW-STATE-009`), 그리고 `ix_settlement_recovery` 스캔 | 정산 생성 커밋만으로 이체하지 않는다. 공연 시작 +24시간이 지났고 그 주문에 `OPEN` 분쟁이 없을 때에만 집어 간다 — 그 시각 전까지는 `CONFIRMED` 주문도 분쟁을 받을 수 있기 때문이다(`ESCROW-STATE-006`). 조건을 만족하면 `financial_operation` 마커 커밋 후 DB 트랜잭션 밖에서 이체 1회. `UNKNOWN`은 거래 내역 요약 조회로만 대사하고 두 번째 이체를 발행하지 않으며 판별 불가 시 `REVIEW_REQUIRED` | AP-ORDER-004, AP-ORDER-008 |
+| 정산 이체 실행·복구(SSAFY) | **공연 시작 +24시간이 지난 뒤**(`ESCROW-STATE-009`), 그리고 `ix_settlement_recovery` 스캔 | 정산 생성 커밋만으로 이체하지 않는다. 공연 시작 +24시간이 지났고 그 주문에 `OPEN` 분쟁이 없을 때에만 집어 간다 — 그 시각 전까지는 `CONFIRMED` 주문도 분쟁을 받을 수 있기 때문이다(`ESCROW-STATE-006`). 조건을 만족하면 `financial_operation` 마커 커밋 후 DB 트랜잭션 밖에서 이체 1회. `UNKNOWN`은 거래 내역 요약 조회로만 대사하고 두 번째 이체를 발행하지 않으며, 원거래를 찾지 못하면 `FAILED`가 아니라 `REVIEW_REQUIRED`다. 이체를 보낸 뒤 5분이 지나도 결과가 없는 `REQUESTED`는 `UNKNOWN`으로 옮겨 같은 대사를 탄다 | AP-ORDER-004, AP-ORDER-008 |
 | 환불 카드 취소 실행·복구(토스페이먼츠) | 환불 생성 커밋 이후 | `POST /v1/payments/{paymentKey}/cancel` 1회 호출. 유실 시 같은 `provider_idempotency_key`로 재시도(1차), 결제 조회(보조). `financial_operation` 마커를 쓰지 않는다 | AP-ORDER-007, AP-ORDER-008, AP-PAY-011 |
 | 실패 이체 재시도(상대 계좌측 원인, 정산 전용) | 판매자의 계좌 수정·재연결 이후 | 원 실패 작업을 부모로 하는 **새 `PREPARED` `ACCOUNT_TRANSFER`** 와 새 기관거래고유번호로만 재시도. 원 작업 재전송 0회. **환불은 카드 취소이므로 이 경로가 없다**(관리자가 재시도를 승인) | AP-ORDER-008 |
 | 실패 이체 재시도(플랫폼측 원인, 정산 전용) | `ix_settlement_recovery`로 `FAILED` 스캔, 지수 백오프 | `A1014` 잔액 부족·`A1016`/`A1017` 한도 초과처럼 **상대방 개입이 필요 없는 실패**를 정산 복구 서비스가 자동 재시도한다. 새 `PREPARED` `ACCOUNT_TRANSFER`(부모 = 실패한 원 작업), 새 기관거래고유번호. **최대 5회이며 연속 5회 실패로 한도에 도달하면 `settlement`를 `REVIEW_REQUIRED`로 에스컬레이션**해 관리자 대사 경로(25)로 넘긴다. 무한 재시도를 두지 않기 위한 상한이다 | AP-ORDER-008, AP-ORDER-004 |
@@ -2470,7 +2470,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 자동구매 승인(내부, 매칭 서비스) | `payment` | `POST /v1/billing/{billingKey}`(빌링 승인) | 같은 `provider_idempotency_key` 재시도(1차), `GET /v1/payments/orders/{orderId}` 조회(보조) | AP-PAY-002, AP-PAY-010 | SEQ-04(성공), SEQ-05(명확한 거절) |
 | 14 `POST /api/listings/{listingId}/purchase` | `payment` | `paymentKey`면 `POST /v1/payments/confirm`(결제 승인), `paymentMethodId`면 `POST /v1/billing/{billingKey}`(빌링 승인). 카드 청구액 0원이면 호출 없음 | 동일 | AP-PAY-010, AP-PAY-009 | SEQ-09 |
 | 15 `POST /api/price-offers/{priceOfferId}/purchase` | `payment` | 14와 동일한 두 갈래 | 동일 | AP-PAY-010, AP-PAY-009 | SEQ-09 |
-| 결제 대사(내부, 세 경로 공통) | `payment` | `GET /v1/payments/orders/{orderId}`(조회 전용) | 재시도로도 판별 안 되면 즉시 `REVIEW_REQUIRED`. 고정 폴링 일정 없음 | AP-PAY-006, AP-PAY-007 | SEQ-06 |
+| 결제 대사(내부, 세 경로 공통) | `payment` | `GET /v1/payments/orders/{orderId}`(조회 전용) | 조회로도 판별 안 되면 즉시 `REVIEW_REQUIRED`. 고정 폴링 일정 없음 | AP-PAY-006, AP-PAY-007 | SEQ-06 |
 | 19 `POST /api/admin/payments/{paymentId}/reconcile` | `payment` | `GET /v1/payments/orders/{orderId}`(근거 조회만, 새 승인 없음) | — | AP-REC-001 | SEQ-07 |
 | 22 `POST /api/orders/{orderId}/cancel` 이후 취소(내부) | `refund` | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 같은 `provider_idempotency_key` 재시도(1차), 결제 조회(보조) | AP-ORDER-005, AP-ORDER-007, AP-PAY-011 | SEQ-15 |
 | 22 `POST /api/orders/{orderId}/cancel` 이후 페널티 청구(내부, 2026-09-01 신설) | `cancellation_penalty` | `POST /v1/billing/{billingKey}`(빌링 승인, 자동구매 승인과 같은 API) | 같은 `provider_idempotency_key` 재시도(1차), `GET /v1/payments/orders/{orderId}` 조회(보조) | ESCROW-PT-001, ESCROW-PT-002, ESCROW-PT-003 | — |
@@ -2491,10 +2491,10 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 21 `POST /api/orders/{orderId}/confirm` 이후 이체(내부) | `settlement` | `SETTLEMENT` | `ACCOUNT_TRANSFER` | 원 mutation, `parent = NULL` | `PREPARED → STARTED → SUCCEEDED\|FAILED\|UNKNOWN` | AP-ORDER-004, AP-ORDER-008 | SEQ-14 |
 | 자동 구매확정 이후 이체(내부) | `settlement` | `SETTLEMENT` | `ACCOUNT_TRANSFER` | 원 mutation, `parent = NULL` | 동일 | AP-ORDER-003, AP-ORDER-004 | SEQ-14 |
 | 24 `SELLER_WON` 이후 이체(내부) | `settlement` | `SETTLEMENT` | `ACCOUNT_TRANSFER` | 원 mutation, `parent = NULL` | 동일 | AP-ORDER-006, AP-ORDER-004 | SEQ-14(정산 이체 다이어그램. SEQ-15는 환불 전용) |
-| 정산 `UNKNOWN` 복구(내부) | `settlement` | `SETTLEMENT` | `HISTORY_LOOKUP` | 자식, `parent = ACCOUNT_TRANSFER` | `UNKNOWN → SUCCEEDED\|FAILED\|REVIEW_REQUIRED` | AP-ORDER-008 | SEQ-14 |
+| 정산 `UNKNOWN` 복구(내부) | `settlement` | `SETTLEMENT` | `HISTORY_LOOKUP` | 자식, `parent = ACCOUNT_TRANSFER` | `UNKNOWN → SUCCEEDED\|REVIEW_REQUIRED`. 원 작업에도 같은 결과를 적는다 | AP-ORDER-008 | SEQ-14 |
 | 정산 `FAILED` 재시도(계좌 수정 후 또는 자동) | `settlement` | `SETTLEMENT` | `ACCOUNT_TRANSFER` | 자식, `parent = 실패한 원 이체`, 새 기관거래고유번호 | `PREPARED → STARTED → SUCCEEDED\|FAILED\|UNKNOWN` | AP-ORDER-008 | — |
 | 25 `POST /api/admin/settlements/{settlementId}/reconcile` | `settlement` | `SETTLEMENT` | `HISTORY_LOOKUP`(근거 조회만) | 자식, `parent = ACCOUNT_TRANSFER` | 소유 작업 `REVIEW_REQUIRED → SUCCEEDED\|FAILED` | AP-REC-001, AP-ORDER-008 | SEQ-14 |
-| 서버 재시작 복구(내부, `settlement`만) | `settlement` | `SETTLEMENT` | `HISTORY_LOOKUP` | 자식, `parent = 원 작업` | `UNKNOWN → SUCCEEDED\|FAILED\|REVIEW_REQUIRED` | AP-REC-002, AP-ORDER-008 | SEQ-14 |
+| 서버 재시작 복구(내부, `settlement`만) | `settlement` | `SETTLEMENT` | `HISTORY_LOOKUP` | 자식, `parent = 원 작업` | `STARTED → UNKNOWN`(5분 뒤) → `SUCCEEDED\|REVIEW_REQUIRED` | AP-REC-002, AP-ORDER-008 | SEQ-14 |
 
 **카드 취소에 대응하는 `financial_operation`은 없다.** 환불의 카드 취소(위 (1))는 `refund.provider_idempotency_key`로만 관리하며, `financial_operation`은 이제 `LINKED_ACCOUNT`·`SETTLEMENT` 두 owner_type에만 쓰인다(§1.7).
 

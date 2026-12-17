@@ -73,15 +73,17 @@ public class RefundExecutor {
         if (result.outcome() == ProviderOutcome.SUCCEEDED) {
             transactions.finalizeSuccess(refundId, result.providerCancelKey());
         } else if (result.outcome() == ProviderOutcome.FAILED) {
-            // 매입 마감 이후 거절 등. 주문은 종결로 표시하지 않고 사람이 푼다.
-            transactions.finalizeFailure(refundId);
+            // 매입 마감 이후 거절 등. 같은 요청을 다시 보내도 답은 같으므로 사람이 푼다.
+            // FAILED로 닫지 않는다 — 그러면 관리자 확정 API도 받지 않아 구매자 돈이 그대로 묶인다.
+            log.error("카드 취소가 거절됐다. 관리자 확인으로 넘긴다. refund={}", refundId);
+            transactions.escalate(refundId);
         } else {
             transactions.markUnknown(refundId);
         }
     }
 
     /**
-     * 재전송으로도 판별되지 않은 건을 관리자에게 넘긴다({@code AP-ORDER-008}).
+     * 재전송으로도 풀리지 않은 건을 관리자에게 넘긴다({@code AP-ORDER-008}).
      *
      * <p>재전송을 몇 번이나 할지는 스케줄러가 정한다. 여기서는 "이제 그만하고 사람에게
      * 넘긴다"만 한다 — 폴링 일정을 코드에 박아 두지 않기 위해서다.

@@ -8,6 +8,7 @@ import com.getit.contract.ListingStateService;
 import com.getit.contract.NotificationService;
 import com.getit.contract.PriceOfferService;
 import java.time.Instant;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -67,6 +68,11 @@ public class ContractStubConfig {
             @Override
             public PayableOffer requirePayable(Long priceOfferId, Long buyerId) {
                 throw notImplemented("PriceOfferService.requirePayable", "BE-3");
+            }
+
+            @Override
+            public Optional<Long> findAccepted(Long listingId, Long buyerId, int unitPrice) {
+                throw notImplemented("PriceOfferService.findAccepted", "BE-3");
             }
 
             @Override

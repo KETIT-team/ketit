@@ -292,7 +292,7 @@ class AdminReconciliationApiTest {
     @DisplayName("이체 작업이 없는 정산도 대사된다 — 수취 계좌를 못 찾아 올라온 건이 그렇다")
     void reconcileSettlementWithoutTransferOperation() throws Exception {
         Fixture f = reviewRequiredSettlement();
-        // prepareLookup은 수취 계좌를 못 찾으면 작업을 만들지 않고 REVIEW_REQUIRED로 올린다.
+        // prepareAndStart는 수취 계좌를 못 찾으면 작업을 만들지 않고 REVIEW_REQUIRED로 올린다.
         jdbcClient.sql("DELETE FROM financial_operation WHERE owner_type = 'SETTLEMENT' AND owner_id = :id")
                 .param("id", f.settlementId).update();
 

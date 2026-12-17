@@ -5,6 +5,7 @@ import com.getit.contract.CardPaymentGateway;
 import com.getit.contract.ProviderOutcome;
 import com.getit.matching.ListingMatchingService;
 import java.time.Instant;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -76,6 +77,14 @@ public class PaymentOrchestrator {
         if (!isReadyToAuthorize(paymentId)) {
             return;
         }
+        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        if (payment.getProviderIdempotencyKey() == null && findBillingKey(payment).isEmpty()) {
+            // 멱등키가 없으면 아직 아무것도 보내지 않은 것이라 청구가 있을 수 없다. 명확한 실패로
+            // 끝낸다. 키가 이미 있으면 다른 실행이 보낸 결제이므로 여기서 판정하지 않는다.
+            log.warn("빌링키가 없어 승인할 수 없다. payment={}", paymentId);
+            rematchAfter(finalizer.finalizeFailure(paymentId));
+            return;
+        }
         String idempotencyKey = finalizer.commitIdempotencyMarker(paymentId);
         issueAndFinalize(paymentId, idempotencyKey);
     }
@@ -110,14 +119,16 @@ public class PaymentOrchestrator {
      *
      * <p>대사 스케줄러가 같은 멱등키로 재시도할 때도 이 경로를 쓴다. 키를 넘겨받는 형태인 것이
      * 중요하다 — 여기서 채번하면 재시도가 새 키를 쓰게 되고 두 번째 청구가 일어난다.
+     *
+     * <p><b>빌링키가 없으면 아무것도 바꾸지 않고 돌아간다.</b> 위젯으로 낸 결제와 승인 뒤에 카드가
+     * 해지된 결제가 그렇다. 다시 보낼 수 없을 뿐이지 처음 보낸 승인이 실패한 것은 아니다. 여기서
+     * 실패로 적으면 돈이 빠진 결제의 매물이 다시 팔린다. 호출자가 주문 조회로 판별한다.
      */
     public void issueAndFinalize(Long paymentId, String idempotencyKey) {
         Payment payment = paymentRepository.findById(paymentId).orElseThrow();
-        String billingKey = paymentMethodReader.findBillingKey(payment.getPaymentMethodId()).orElse(null);
+        String billingKey = findBillingKey(payment).orElse(null);
         if (billingKey == null) {
-            // 빌링키가 없는 결제수단으로는 승인 자체가 불가능하다. 명확한 실패로 끝낸다.
-            log.warn("빌링키가 없어 승인할 수 없다. payment={}", paymentId);
-            rematchAfter(finalizer.finalizeFailure(paymentId));
+            log.info("같은 키로 다시 보낼 수 없는 결제다. 주문 조회로 판별한다. payment={}", paymentId);
             return;
         }
 
@@ -145,8 +156,17 @@ public class PaymentOrchestrator {
         apply(paymentId, approval);
     }
 
-    /** 제공자 결과 세 갈래를 각자의 확정 경로로 보낸다. */
-    private void apply(Long paymentId, CardPaymentGateway.CardApproval approval) {
+    private Optional<String> findBillingKey(Payment payment) {
+        return Optional.ofNullable(payment.getPaymentMethodId()).flatMap(paymentMethodReader::findBillingKey);
+    }
+
+    /**
+     * 제공자 결과 세 갈래를 각자의 확정 경로로 보낸다.
+     *
+     * <p>대사의 주문 조회 결과도 여기로 온다. 조회로 확인한 승인도 똑같이 돈이 나간 상태라, 확정에
+     * 실패하면 보상까지 가야 한다.
+     */
+    void apply(Long paymentId, CardPaymentGateway.CardApproval approval) {
         ProviderOutcome outcome = approval.outcome();
         if (outcome == ProviderOutcome.SUCCEEDED) {
             try {

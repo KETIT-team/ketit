@@ -1,16 +1,9 @@
 package com.getit.payment;
 
-import com.getit.contract.NotificationService;
-import com.getit.matching.MatchingRepository;
-import com.getit.refund.Refund;
-import com.getit.refund.RefundCause;
-import com.getit.refund.RefundRepository;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 승인은 성공했는데 로컬 확정이 끝내 실패했을 때의 보상. 정본은 SEQ-08과 {@code AP-PAY-008}이다.
@@ -30,6 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>매물 재공개와 에이전트 종결은 여기서 한다. 그 둘을 하지 않으면 매물이 영원히
  * {@code PAYMENT_PENDING}에 갇히고 에이전트도 빠져나오지 못한다(ERD §5.2).
+ *
+ * <p><b>이 클래스에는 트랜잭션이 없다.</b> 확정 재시도와 보상은 각자 자기 트랜잭션에서 돈다
+ * ({@link PaymentFinalizer}·{@link ApprovalCompensationTransactions}).
  */
 @Service
 public class ApprovalCompensationService {
@@ -45,24 +41,14 @@ public class ApprovalCompensationService {
      */
     private static final int FINALIZE_ATTEMPTS = 3;
 
-    private final PaymentRepository paymentRepository;
-    private final RefundRepository refundRepository;
     private final PaymentFinalizer finalizer;
-    private final MatchingRepository matchingRepository;
-    private final NotificationService notificationService;
+    private final ApprovalCompensationTransactions transactions;
 
     public ApprovalCompensationService(
-            PaymentRepository paymentRepository,
-            RefundRepository refundRepository,
-            PaymentFinalizer finalizer,
-            MatchingRepository matchingRepository,
-            NotificationService notificationService) {
+            PaymentFinalizer finalizer, ApprovalCompensationTransactions transactions) {
 
-        this.paymentRepository = paymentRepository;
-        this.refundRepository = refundRepository;
         this.finalizer = finalizer;
-        this.matchingRepository = matchingRepository;
-        this.notificationService = notificationService;
+        this.transactions = transactions;
     }
 
     /**
@@ -90,56 +76,6 @@ public class ApprovalCompensationService {
             }
         }
         log.error("확정을 완성하지 못해 보상 환불로 넘어간다. payment={}", paymentId);
-        compensate(paymentId, providerPaymentKey);
-    }
-
-    /**
-     * 보상 환불을 만들고 매물·에이전트를 풀어 준다.
-     *
-     * <p>카드 취소 자체는 여기서 하지 않는다 — {@code RefundExecutor}가 집어 간다. 이 트랜잭션
-     * 안에서 외부 호출을 하지 않기 위해서다.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void compensate(Long paymentId, String providerPaymentKey) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
-
-        // 승인은 실제로 성공했다. 그런데 그 사실을 적은 트랜잭션이 롤백되면서 상태와 승인 키가
-        // 함께 사라졌으므로 여기서 다시 적는다. 이 키가 없으면 RefundExecutor가 취소할 대상을
-        // 찾지 못해 보상 환불이 그 자리에서 REVIEW_REQUIRED로 죽고, 결제는 UNKNOWN에 남아
-        // 대사 스케줄러가 30초마다 같은 실패를 영원히 반복한다(실측: 개발서버 payment=12).
-        // AC-AP-PAY-008의 "승인은 성공 상태로 유지되고 카드 취소로 상쇄"가 이 뜻이다.
-        //
-        // 저장을 명시적으로 부른다. recover()가 같은 빈 안에서 이 메서드를 부르면 프록시를
-        // 거치지 않아 아래 REQUIRES_NEW가 걸리지 않고, 그러면 이 엔티티가 detached라
-        // 더티 체킹만으로는 값이 남지 않는다.
-        if (payment.getProviderPaymentKey() == null && providerPaymentKey != null) {
-            payment.succeed(providerPaymentKey);
-            paymentRepository.save(payment);
-        }
-
-        refundRepository.findByPaymentId(paymentId).orElseGet(() -> refundRepository.save(
-                Refund.requested(
-                        // 주문이 없다. 보상 환불만 order_id가 NULL이다(ERD §4.5).
-                        null,
-                        paymentId,
-                        payment.getTotalAmount(),
-                        RefundCause.APPROVAL_COMPENSATION,
-                        ProviderOrderIds.nextIdempotencyKey())));
-
-        matchingRepository.returnToSale(payment.getListingId());
-        if (payment.getAgentId() != null) {
-            // 이 전이가 없으면 에이전트가 영원히 PAYMENT_PENDING에 갇히고 지연 해지도
-            // 끝나지 않는다(ERD §5.2).
-            matchingRepository.finishAgent(payment.getAgentId(), "PAYMENT_FAILED");
-        }
-
-        // AC-AP-PAY-008이 요구하는 보상 환불 알림. 문구가 카드 거절과 달라야 한다 —
-        // 카드는 정상 승인됐고 사용자가 카드에 대해 할 일이 없다(AP-NOTIFY-003).
-        notificationService.notify(
-                payment.getBuyerId(), "AUTO_PURCHASE_COMPENSATED", payment.getAgentId(),
-                "결제가 취소되어 환불 처리 중입니다",
-                "승인은 됐지만 주문을 만들지 못해 결제를 취소했습니다. 결제하신 카드로 환불됩니다.",
-                // finishAgent가 위에서 이미 에이전트를 종결시켰다 — 지난 자동구매 탭이다.
-                payment.getAgentId() == null ? null : "/my/purchases?tab=agents&sub=ended");
+        transactions.compensate(paymentId, providerPaymentKey);
     }
 }

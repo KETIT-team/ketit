@@ -95,8 +95,9 @@ class SsafyBankTransferGateway implements BankTransferGateway {
      * <p><b>판매자 계좌가 아니라 플랫폼 계좌를 조회한다.</b> 조회할 수 있는 것은 우리 계좌의
      * 내역이고, 판매자 계좌는 상대 계좌({@code transactionAccountNo})로 대조한다.
      *
-     * <p>조회가 성립했는데 원거래가 없으면 <b>이체가 나가지 않았다</b>는 뜻이므로
-     * {@code FAILED}다. 조회 자체가 실패하면 판별 불가라 {@code UNKNOWN}이고, 호출자가
+     * <p><b>내역에 없다고 이체가 안 나갔다고 단정하지 않는다.</b> 조회 기간 밖에 있거나 아직 내역에
+     * 오르지 않았을 수 있다. 실패로 적으면 "보내지 않았다"가 사실로 굳어 다시 보내게 되고, 실제로는
+     * 나간 돈이면 두 번 지급한다. 찾았을 때만 성공이고 나머지는 전부 {@code UNKNOWN}이며, 호출자가
      * {@code REVIEW_REQUIRED}로 올린다.
      */
     @Override
@@ -125,7 +126,8 @@ class SsafyBankTransferGateway implements BankTransferGateway {
                         ProviderOutcome.SUCCEEDED, stringOf(row, "transactionUniqueNo"), false);
             }
         }
-        return new TransferResult(ProviderOutcome.FAILED, null, false);
+        log.warn("최근 {}일 거래 내역에서 원거래를 찾지 못했다. 실패로 단정하지 않는다.", LOOKUP_DAYS);
+        return new TransferResult(ProviderOutcome.UNKNOWN, null, false);
     }
 
     /**

@@ -2,6 +2,7 @@ package com.getit.settlement;
 
 import com.getit.contract.BankTransferGateway;
 import com.getit.contract.ProviderOutcome;
+import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -83,11 +84,16 @@ public class SettlementExecutor {
         }
     }
 
+    /** 이체를 보낸 뒤 결과를 적지 못하고 끊긴 정산을 {@link #reconcile}이 집을 수 있게 옮긴다. */
+    public void markInterrupted(Long settlementId, Instant startedBefore) {
+        transactions.markInterrupted(settlementId, startedBefore);
+    }
+
     /**
      * 유실 응답을 거래 내역으로 대사한다({@code AP-ORDER-008}).
      *
-     * <p>조회는 {@code HISTORY_LOOKUP} 자식 작업으로 남긴다. 판별되지 않으면
-     * {@code REVIEW_REQUIRED}이며 폴링을 이어 붙이지 않는다.
+     * <p>조회는 {@code HISTORY_LOOKUP} 자식 작업으로 남긴다. 원거래를 찾으면 성공이고, 찾지 못하면
+     * {@code REVIEW_REQUIRED}다. 폴링을 이어 붙이지 않는다.
      */
     public void reconcile(Long settlementId) {
         SettlementTransactions.Lookup lookup = transactions.prepareLookup(settlementId);
@@ -109,9 +115,8 @@ public class SettlementExecutor {
         if (result.outcome() == ProviderOutcome.SUCCEEDED) {
             transactions.finalizeSuccess(
                     settlementId, lookup.operationId(), result.providerTransactionId());
-        } else if (result.outcome() == ProviderOutcome.FAILED) {
-            transactions.finalizeFailure(settlementId, lookup.operationId());
         } else {
+            // 내역에서 찾지 못한 것은 이체가 안 나갔다는 증거가 아니다. 실패로 적지 않는다.
             transactions.escalate(settlementId, lookup.operationId());
         }
     }

@@ -432,13 +432,13 @@ sequenceDiagram
     end
     alt 재시도로 판별됨
         RC->>RC: 재생된 원 응답으로 성공 확정
-    else 그래도 판별 불가 — 극히 드문 경우만
+    else 그래도 판별 불가이거나 다시 보낼 수단이 없는 위젯 결제
         rect rgb(255, 244, 229)
             Note over RC,TOSS: 외부 호출 구간 — 2차 수단. 조회 전용이며 반복해도 결제를 만들지 않는다
             RC->>TOSS: GET /v1/payments/orders/{provider_order_id}
             TOSS-->>RC: 결제 상태 조회 결과
         end
-        RC->>RC: 조회 결과로 성공 확정. 그래도 안 되면 SEQ-07 로 REVIEW_REQUIRED 즉시 전환
+        RC->>RC: DONE 이면 성공, ABORTED·EXPIRED·없음이면 실패로 확정. 그래도 안 되면 SEQ-07 로 REVIEW_REQUIRED 즉시 전환
     end
     rect rgb(226, 240, 255)
         Note over RC,NS: 확정 트랜잭션. 결과는 AP-PAY-003 과 완전히 동일하다
@@ -609,14 +609,14 @@ sequenceDiagram
             TOSS-->>RV: 저장된 원 응답 재생
         end
         alt 재시도로 판별됨
-            RV->>DB: refund UNKNOWN → SUCCEEDED 또는 FAILED
+            RV->>DB: refund UNKNOWN → SUCCEEDED. 취소가 거절됐으면 REVIEW_REQUIRED
         else 그래도 판별 불가 — 극히 드문 경우만
             rect rgb(255, 244, 229)
                 Note over RV,TOSS: 외부 호출 구간 — 2차 수단. 조회 전용
                 RV->>TOSS: GET /v1/payments/{paymentKey}
                 TOSS-->>RV: 취소 결과 근거
             end
-            RV->>DB: 판별되면 SUCCEEDED 또는 FAILED. 계속 판별 불가면 REVIEW_REQUIRED 로 보류하고 관리자가 해소한다. AP-ORDER-008
+            RV->>DB: 판별되면 SUCCEEDED. 계속 판별 불가면 REVIEW_REQUIRED 로 보류하고 관리자가 해소한다. AP-ORDER-008
         end
         DB-->>RV: commit
     end
@@ -1031,7 +1031,7 @@ sequenceDiagram
     Note over ST,FIN: 3단계 — 정산 이체. AP-ORDER-004, AP-ORDER-008
     rect rgb(226, 240, 255)
         Note over ST,DB: durable 시작 마커. settlement 행에 이미 있는 마커 값을 확인하고 이체 시작 시각을 커밋한다
-        ST->>DB: 조건부 UPDATE settlement.provider_request_started_at=now WHERE status=REQUESTED AND provider_request_started_at IS NULL. 영향 행 0이면 다른 실행이 이미 선점했으므로 여기서 끝내고 이체를 발행하지 않는다
+        ST->>DB: 조건부 UPDATE settlement.provider_request_started_at=now, linked_account_id=지금 인증된 판매자 계좌 WHERE status=REQUESTED AND provider_request_started_at IS NULL. 영향 행 0이면 다른 실행이 이미 선점했으므로 여기서 끝내고 이체를 발행하지 않는다
         ST->>DB: INSERT financial_operation owner=SETTLEMENT type=ACCOUNT_TRANSFER parent=NULL status=PREPARED. settlement 의 provider_request_id·institution_tx_id 를 그대로 쓴다
         Note right of DB: 마커 3개 컬럼은 현재 유효한 이체 시도를 가리킨다. 첫 시도는 확정 트랜잭션이 배정한 값을 그대로 쓰고, FAILED 재시도만 새 PREPARED 작업의 새 기관거래고유번호로 이 컬럼을 갱신한다. ERD 3.12
         ST->>DB: UPDATE financial_operation status=STARTED
@@ -1063,6 +1063,11 @@ sequenceDiagram
     end
     opt UNKNOWN 복구. 서버 재시작 후에도 동일
         rect rgb(226, 240, 255)
+            Note over ST,DB: 이체를 보낸 뒤 서버가 꺼져 결과를 적지 못한 건. 이체 시작 5분 뒤에 옮긴다
+            ST->>DB: settlement REQUESTED → UNKNOWN, 작업 STARTED → UNKNOWN. 이체 재발행 0회
+            DB-->>ST: commit
+        end
+        rect rgb(226, 240, 255)
             Note over ST,DB: 자식 조회 작업 마커 트랜잭션
             ST->>DB: INSERT financial_operation HISTORY_LOOKUP parent=ACCOUNT_TRANSFER, 새 기관거래고유번호, PREPARED → STARTED
             Note right of DB: 조회의 새 봉투 ID 는 settlement 의 마커 3개 컬럼을 덮어쓰지 않고 자기 작업 행에만 남는다
@@ -1076,8 +1081,8 @@ sequenceDiagram
         rect rgb(226, 240, 255)
             Note over ST,DB: 대사 결과 트랜잭션
             alt 원거래 확인
-                ST->>DB: settlement UNKNOWN → SUCCEEDED 또는 FAILED
-            else 반복 조회로도 판별 불가
+                ST->>DB: settlement UNKNOWN → SUCCEEDED, 원 이체 작업도 UNKNOWN → SUCCEEDED
+            else 내역에 없거나 조회 실패. 보내지 않았다는 증거가 아니므로 FAILED 로 적지 않는다
                 ST->>DB: settlement UNKNOWN → REVIEW_REQUIRED. 이체 재발행 0회
             end
             DB-->>ST: commit
@@ -1097,7 +1102,7 @@ sequenceDiagram
 
 확정 사항
 
-- 트랜잭션 경계는 여덟 개다. 계좌 생성·개시 마커, 검증 마커, 검증 결과, 확정, 이체 마커, 이체 결과, 복구 조회 마커, 대사 결과. 관리자 대사는 아홉 번째 트랜잭션이다. **이체와 조회는 모두 트랜잭션 밖**이며 결과 기록은 언제나 호출이 끝난 뒤의 별도 트랜잭션이다.
+- 트랜잭션 경계는 여덟 개다. 계좌 생성·개시 마커, 검증 마커, 검증 결과, 확정, 이체 마커, 이체 결과, 복구 조회 마커, 대사 결과. 이체 직후 서버가 꺼진 건은 이체 결과 대신 미확정 전환 트랜잭션이 들어간다. 관리자 대사는 아홉 번째 트랜잭션이다. **이체와 조회는 모두 트랜잭션 밖**이며 결과 기록은 언제나 호출이 끝난 뒤의 별도 트랜잭션이다.
 - `settlement`의 `provider_request_id`와 `institution_tx_id`는 확정 트랜잭션에서 배정되고(ERD §3.11 NOT NULL), 이체 마커는 그 값을 그대로 쓴다. 마커 3개 컬럼은 현재 유효한 시도를 가리키며 `FAILED` 재시도만 새 `PREPARED` 작업의 새 봉투 ID로 갱신한다. 조회의 새 봉투 ID는 이 컬럼을 덮어쓰지 않는다(ERD §3.12).
 - 외부 호출 횟수: 사용자 키 확보 1~2회(계정 생성, `E4002`면 계정 조회 1회 추가. 이미 확보된 판매자는 0회), 예금주 조회 1회, 1원 송금 1회, 코드 검증 1회, 정산 이체 1회, 유실 시 조회 전용 대사 n회, 이체 재발행 **0회**. 확정 트랜잭션 안의 외부 호출은 0회다.
 - 상태 소유자: `order → CONFIRMED`는 구매자 또는 자동확정 스케줄러, `settlement (신규) → REQUESTED`는 그 확정 트랜잭션, `REQUESTED → SUCCEEDED|FAILED|UNKNOWN`은 정산 이체 서비스, `UNKNOWN → REVIEW_REQUIRED`와 플랫폼측 실패의 `FAILED → REQUESTED`는 정산·환불 복구 서비스, 상대 계좌측 실패의 `FAILED → REQUESTED`는 판매자, `REVIEW_REQUIRED → SUCCEEDED|FAILED`는 관리자다.
@@ -1180,14 +1185,14 @@ sequenceDiagram
             TOSS-->>RF: 저장된 원 응답 재생
         end
         alt 재시도로 판별됨
-            RF->>DB: refund UNKNOWN → SUCCEEDED 또는 FAILED
+            RF->>DB: refund UNKNOWN → SUCCEEDED. 취소가 거절됐으면 REVIEW_REQUIRED
         else 그래도 판별 불가 — 극히 드문 경우만
             rect rgb(255, 244, 229)
                 Note over RF,TOSS: 외부 호출 구간 — 2차 수단. 조회 전용
                 RF->>TOSS: GET /v1/payments/{paymentKey}
                 TOSS-->>RF: 취소 결과 근거
             end
-            RF->>DB: 판별되면 SUCCEEDED 또는 FAILED. 계속 판별 불가면 REVIEW_REQUIRED 로 보류하고 관리자가 해소한다. AP-ORDER-008
+            RF->>DB: 판별되면 SUCCEEDED. 계속 판별 불가면 REVIEW_REQUIRED 로 보류하고 관리자가 해소한다. AP-ORDER-008
         end
         DB-->>RF: commit
         opt 관리자 대사가 필요한 경우
