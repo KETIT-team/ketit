@@ -340,7 +340,7 @@ class ChatApiTest {
         long listing = listing("NORMAL", BUYER);
         jdbc.sql("UPDATE listing SET status='PAYMENT_PENDING' WHERE id=:id").param("id",listing).update();
         var payment = payments.saveAndFlush(Payment.forHuman(
-                listing,BUYER,null,90000,2,3000,0,"finalize-"+UUID.randomUUID(),null,null));
+                listing,BUYER,null,90000,2,3000,"SHIPPING",0,"finalize-"+UUID.randomUUID(),null,null));
         Long finalized = finalizer.finalizeSuccess(payment.getId(),"chat-payment-key",java.time.Instant.now());
         assertThat(finalizer.finalizeSuccess(payment.getId(),"chat-payment-key",java.time.Instant.now())).isEqualTo(finalized);
         assertThat(jdbc.sql("SELECT COUNT(*) FROM chat_room WHERE order_id=:id").param("id",finalized)
@@ -587,7 +587,7 @@ class ChatApiTest {
     private long roomSoldByBuyer() {
         long listing = listing("NORMAL", OUTSIDER);
         jdbc.sql("UPDATE listing SET seller_id=:seller WHERE id=:id").param("seller", BUYER).param("id", listing).update();
-        var payment = payments.saveAndFlush(Payment.forHuman(listing,OUTSIDER,null,90000,2,3000,0,"chat-"+UUID.randomUUID(),null,null));
+        var payment = payments.saveAndFlush(Payment.forHuman(listing,OUTSIDER,null,90000,2,3000,"SHIPPING",0,"chat-"+UUID.randomUUID(),null,null));
         long order = orders.saveAndFlush(Order.paid(payment.getId(),listing,OUTSIDER,null,90000,2,3000,183000,"SHIPPING")).getId();
         return tx().execute(status -> opening.openForOrder(order, listing, OUTSIDER));
     }
@@ -817,7 +817,7 @@ class ChatApiTest {
         return jdbc.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
     }
     long order(long listing) {
-        var payment=payments.saveAndFlush(Payment.forHuman(listing,BUYER,null,90000,2,3000,0,"chat-"+UUID.randomUUID(),null,null));
+        var payment=payments.saveAndFlush(Payment.forHuman(listing,BUYER,null,90000,2,3000,"SHIPPING",0,"chat-"+UUID.randomUUID(),null,null));
         return orders.saveAndFlush(Order.paid(payment.getId(),listing,BUYER,null,90000,2,3000,183000,"SHIPPING")).getId();
     }
     TransactionTemplate tx() { return new TransactionTemplate(transactions); }

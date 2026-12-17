@@ -9,6 +9,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -170,6 +171,23 @@ class PurchaseApiTest {
                 .andExpect(jsonPath("$.deliveryMethod").value("SHIPPING"));
 
         verify(cardPaymentGateway).confirm(anyString(), eq("pk-widget"), anyString(), eq(total));
+    }
+
+    @Test
+    @DisplayName("주문의 거래방식은 구매자가 고른 값이다")
+    void orderKeepsChosenDeliveryMethod() throws Exception {
+        confirmSucceeds();
+        jdbcClient.sql("UPDATE listing SET delivery = '[\"PIN\",\"ONSITE\"]' WHERE id = :id")
+                .param("id", listingId).update();
+
+        mockMvc.perform(purchase(body("ONSITE", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isCreated());
+
+        // 응답은 요청 값을 그대로 돌려주므로 주문을 다시 읽어 확인한다.
+        Long orderId = orderRepository.findAll().getFirst().getId();
+        mockMvc.perform(get("/api/orders/" + orderId).header("Authorization", "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deliveryMethod").value("ONSITE"));
     }
 
     @Test
@@ -485,6 +503,7 @@ class PurchaseApiTest {
                 .andExpect(jsonPath("$.totalAmount").value(176_000));
 
         assertThat(listingStatus(reserved)).isEqualTo("SOLD");
+        assertThat(orderRepository.findAll().getFirst().getDeliveryMethod()).isEqualTo("PIN");
         verify(priceOfferService).markPaid(2044L);
     }
 

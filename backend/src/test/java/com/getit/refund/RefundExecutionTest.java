@@ -418,7 +418,7 @@ class RefundExecutionTest {
 
     private long insertSucceededPayment() {
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                listingId, BUYER, null, 105_000, 2, 3_000, 0, "refund-test-order", null, null));
+                listingId, BUYER, null, 105_000, 2, 3_000, "SHIPPING", 0, "refund-test-order", null, null));
         jdbcClient.sql("""
                         UPDATE payment SET status = 'SUCCEEDED', provider_payment_key = 'pk-original'
                         WHERE id = :id

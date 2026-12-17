@@ -32,7 +32,7 @@ class PaymentFinalizerAgentPathTest {
 
     @Test
     void 명확한_거절은_에이전트를_종결하고_지난_자동구매_탭을_가리킨다() {
-        Payment payment = Payment.forAgent(101L, 7L, 9L, 3L, 100_000, 1, 0, "order-1");
+        Payment payment = Payment.forAgent(101L, 7L, 9L, 3L, 100_000, 1, 0, "PIN", "order-1");
         when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
 
         finalizer.finalizeFailure(1L);
@@ -45,7 +45,7 @@ class PaymentFinalizerAgentPathTest {
 
     @Test
     void 미확정_보류는_에이전트를_건드리지_않고_진행_중_탭을_가리킨다() {
-        Payment payment = Payment.forAgent(101L, 7L, 9L, 3L, 100_000, 1, 0, "order-2");
+        Payment payment = Payment.forAgent(101L, 7L, 9L, 3L, 100_000, 1, 0, "PIN", "order-2");
         when(paymentRepository.findById(2L)).thenReturn(Optional.of(payment));
 
         finalizer.markReviewRequired(2L);

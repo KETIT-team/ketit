@@ -357,17 +357,14 @@ public class PaymentFinalizer {
     /**
      * 주문 행을 만든다.
      *
-     * <p>거래방식은 결제 행에 컬럼이 없어 여기서 <b>다시 고른다</b>. 규칙이 순수 함수이고
-     * ({@link MatchRules#chooseDeliveryMethod}) 매물이 {@code PAYMENT_PENDING} 동안에는 판매자가
-     * 거래방식을 바꿀 수 없으므로 선점 시각과 같은 값이 나온다.
-     *
-     * <p>그래도 배송비는 <b>결제 스냅샷을 쓴다.</b> 돈은 이미 그 금액으로 승인됐으므로, 다시 고른
-     * 거래방식이 다른 배송비를 가리키면 그건 규칙이 갈라졌다는 신호이지 금액을 고칠 근거가 아니다.
+     * <p>거래방식과 금액은 모두 <b>결제 스냅샷을 쓴다</b>({@code ESCROW-AMT-001}). 돈은 이미 그
+     * 금액으로 승인됐으므로, 거래방식이 다른 배송비를 가리키면 그건 규칙이 갈라졌다는 신호이지
+     * 금액을 고칠 근거가 아니다.
      */
     private Order buildOrder(Payment payment, Optional<ListingRow> listing) {
         String deliveryMethod = resolveDeliveryMethod(payment, listing);
         if (MatchRules.shippingFeeFor(deliveryMethod) != payment.getShippingFee()) {
-            log.warn("재선택한 거래방식의 배송비가 결제 스냅샷과 다르다. 스냅샷을 따른다. payment={}, delivery={}",
+            log.warn("거래방식의 배송비가 결제 스냅샷과 다르다. 스냅샷을 따른다. payment={}, delivery={}",
                     payment.getId(), deliveryMethod);
         }
         return Order.paid(
@@ -383,6 +380,10 @@ public class PaymentFinalizer {
     }
 
     private String resolveDeliveryMethod(Payment payment, Optional<ListingRow> listing) {
+        if (payment.getDeliveryMethod() != null) {
+            return payment.getDeliveryMethod();
+        }
+        // V27 전에 시작해 아직 확정되지 않은 결제다. 자동구매는 같은 규칙으로 다시 고를 수 있다.
         Optional<Agent> agent = payment.getAgentId() == null
                 ? Optional.empty()
                 : agentRepository.findById(payment.getAgentId());
@@ -390,8 +391,7 @@ public class PaymentFinalizer {
         if (listing.isPresent() && agent.isPresent()) {
             return MatchRules.chooseDeliveryMethod(agent.get(), listing.get());
         }
-        // 여기에 오면 매물이나 에이전트가 사라진 것이다. 배송비로 역추정하지 않고
-        // 배송 여부만 남긴다 — 잘못된 구체값보다 보수적인 값이 낫다.
+        // 사람이 고른 값은 남아 있지 않다. 배송 여부만 남긴다 — 잘못된 구체값보다 보수적인 값이 낫다.
         return payment.getShippingFee() > 0 ? "SHIPPING" : "OTHER";
     }
 

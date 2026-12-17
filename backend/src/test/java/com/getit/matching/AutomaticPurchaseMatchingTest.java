@@ -831,7 +831,7 @@ class AutomaticPurchaseMatchingTest {
         long agentId = insertAgent(a -> a.maxUnitPrice(100_000));
         // 선점만 커밋된 상태를 손으로 만든다(재시작 직후와 같은 모양).
         Payment claimed = paymentRepository.save(Payment.forAgent(
-                listingId, agentId, BUYER, CARD, 100_000, 1, 0, "order-resume-1"));
+                listingId, agentId, BUYER, CARD, 100_000, 1, 0, "PIN", "order-resume-1"));
         jdbcClient.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id")
                 .param("id", listingId).update();
         jdbcClient.sql("UPDATE agent SET status = 'PAYMENT_PENDING' WHERE id = :id")
@@ -855,12 +855,12 @@ class AutomaticPurchaseMatchingTest {
         long agentId = insertAgent(a -> a.maxUnitPrice(100_000));
 
         Payment automatic = paymentRepository.save(Payment.forAgent(
-                agentListing, agentId, BUYER, CARD, 100_000, 1, 0, "order-scope-auto"));
+                agentListing, agentId, BUYER, CARD, 100_000, 1, 0, "PIN", "order-scope-auto"));
         // 수동구매도 이제 payment_method_id를 채운다. 그 컬럼으로 갈랐다면 여기서 배경 작업이
         // 구매자가 보지 못한 청구를 일으킨다. 카드는 일부러 다른 것을 쓴다 — 같은 카드면
         // AP-PAY-002 직렬화가 자동구매 쪽 승인까지 미뤄 버려서 무엇이 걸렀는지 흐려진다.
         Payment human = paymentRepository.save(Payment.forHuman(
-                humanListing, BUYER_2, CARD_2, 100_000, 1, 0, 0,
+                humanListing, BUYER_2, CARD_2, 100_000, 1, 0, "PIN", 0,
                 "order-scope-human", "idem-scope-human", "fp"));
         for (long id : new long[] {agentListing, humanListing}) {
             jdbcClient.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id")
@@ -895,7 +895,7 @@ class AutomaticPurchaseMatchingTest {
     void orchestratorSkipsHumanSavedCardPayments() {
         long humanListing = insertListing(l -> l.price(100_000));
         Payment human = paymentRepository.save(Payment.forHuman(
-                humanListing, BUYER_2, CARD_2, 100_000, 1, 0, 0,
+                humanListing, BUYER_2, CARD_2, 100_000, 1, 0, "PIN", 0,
                 "order-orch-human", "idem-orch-human", "fp"));
         approvalSucceeds();
 
@@ -917,10 +917,10 @@ class AutomaticPurchaseMatchingTest {
         // 같은 구매자·같은 카드다. 이 조합은 이 티켓이 새로 만들어 낸 것이다 — 예전에는
         // 수동구매가 payment_method_id를 비워 두어 애초에 세어지지 않았다.
         Payment human = paymentRepository.save(Payment.forHuman(
-                humanListing, BUYER, CARD, 100_000, 1, 0, 0,
+                humanListing, BUYER, CARD, 100_000, 1, 0, "PIN", 0,
                 "order-samecard-human", "idem-samecard-human", "fp"));
         Payment automatic = paymentRepository.save(Payment.forAgent(
-                agentListing, agentId, BUYER, CARD, 100_000, 1, 0, "order-samecard-auto"));
+                agentListing, agentId, BUYER, CARD, 100_000, 1, 0, "PIN", "order-samecard-auto"));
         approvalSucceeds();
 
         orchestrator.authorize(automatic.getId());
@@ -953,10 +953,10 @@ class AutomaticPurchaseMatchingTest {
         // 같은 구매자·같은 카드다. 이 조합이 두 자물쇠를 만든다 — 매물이 PAYMENT_PENDING에
         // 갇히고, 같은 카드를 쓰는 에이전트 승인이 AP-PAY-002로 미뤄진다.
         Payment stalled = paymentRepository.save(Payment.forHuman(
-                humanListing, BUYER, CARD, 100_000, 1, 0, 0,
+                humanListing, BUYER, CARD, 100_000, 1, 0, "PIN", 0,
                 "order-stalled-human", "idem-stalled-human", "fp"));
         Payment automatic = paymentRepository.save(Payment.forAgent(
-                agentListing, agentId, BUYER, CARD, 100_000, 1, 0, "order-stalled-auto"));
+                agentListing, agentId, BUYER, CARD, 100_000, 1, 0, "PIN", "order-stalled-auto"));
         jdbcClient.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id")
                 .param("id", humanListing).update();
         backdateCreatedAt(stalled.getId());
@@ -994,14 +994,14 @@ class AutomaticPurchaseMatchingTest {
 
         // 방금 선점한 정상 요청. 지금 승인을 발행하러 가는 중일 수 있다.
         Payment fresh = paymentRepository.save(Payment.forHuman(
-                freshListing, BUYER, CARD, 100_000, 1, 0, 0,
+                freshListing, BUYER, CARD, 100_000, 1, 0, "PIN", 0,
                 "order-fresh-human", "idem-fresh-human", "fp"));
         // 오래됐지만 이미 마커를 커밋했다 — 청구가 일어났을 수 있으므로 손대면 안 된다.
         Payment issued = paymentRepository.save(Payment.forHuman(
-                issuedListing, BUYER_2, CARD_2, 100_000, 1, 0, 0,
+                issuedListing, BUYER_2, CARD_2, 100_000, 1, 0, "PIN", 0,
                 "order-issued-human", "idem-issued-human", "fp"));
         Payment automatic = paymentRepository.save(Payment.forAgent(
-                agentListing, agentId, BUYER_2, CARD_2, 100_000, 1, 0, "order-untouched-auto"));
+                agentListing, agentId, BUYER_2, CARD_2, 100_000, 1, 0, "PIN", "order-untouched-auto"));
         for (long id : new long[] {freshListing, issuedListing, agentListing}) {
             jdbcClient.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id")
                     .param("id", id).update();
