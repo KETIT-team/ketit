@@ -147,7 +147,7 @@ sequenceDiagram
             end
         end
     end
-    opt 선점이 성립한 경우
+    opt 선점이 성립한 경우. 누가 샀든 탐색은 여기서 끝난다
         LM->>PO: 카드 승인 위임. 상세 흐름은 SEQ-04
         PO-->>LM: 확정 결과 또는 대사 대기
     end

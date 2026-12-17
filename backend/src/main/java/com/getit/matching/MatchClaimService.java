@@ -2,7 +2,6 @@ package com.getit.matching;
 
 import com.getit.agent.Agent;
 import com.getit.agent.AgentRepository;
-import com.getit.agent.AgentStatus;
 import com.getit.contract.ListingUnavailableEvent;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
@@ -60,27 +59,8 @@ public class MatchClaimService {
     }
 
     /**
-     * 매물 하나를 잠그고 <b>이 에이전트</b>가 가져갈 수 있는지 본다. 에이전트 트리거가 쓴다.
-     *
-     * @return 성립하면 생성된 결제 id
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<Long> claimForAgent(Long listingId, Long agentId, Instant now) {
-        ListingRow listing = matchingRepository.lockListing(listingId).orElse(null);
-        if (listing == null) {
-            return Optional.empty();
-        }
-        Agent agent = agentRepository.findById(agentId).orElse(null);
-        if (agent == null || agent.getStatus() != AgentStatus.ACTIVE
-                || !MatchRules.matches(agent, listing, now)) {
-            return Optional.empty();
-        }
-        return claim(listing, agent, now);
-    }
-
-    /**
      * 매물 하나를 <b>새 트랜잭션</b>에서 잠그고 후보 에이전트를 우선순위대로 시도한다.
-     * 복구 스캔과 실패 후 재매칭이 쓴다.
+     * 에이전트 트리거, 복구 스캔, 실패 후 재매칭이 쓴다. 누가 불렀든 순서는 같다({@code AP-MATCH-003}).
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<Long> claimBestAgentInNewTransaction(Long listingId, Instant now) {
