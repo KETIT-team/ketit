@@ -109,8 +109,11 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     List<Agent> findByPaymentMethodIdAndStatusIn(Long paymentMethodId, List<AgentStatus> statuses);
 
     /**
-     * 매물 트리거 매칭의 후보 에이전트. 정렬은 {@code created_at ASC, id ASC}로
-     * <b>먼저 등록한 사람이 먼저</b>다({@code AP-MATCH-002}). {@code ix_agent_candidate}를 겨냥한다.
+     * 매물 트리거 매칭의 후보 에이전트 번호 <b>전부</b>. 정렬은 {@code created_at ASC, id ASC}로
+     * <b>먼저 등록한 사람이 먼저</b>다({@code AP-MATCH-002}).
+     *
+     * <p>건수를 자르지 않는다. 앞사람들이 상세 조건에서 떨어지면 잘린 뒤쪽의 맞는 사람을 놓친다. 대신
+     * 가볍게 번호만 읽고, 조건은 호출자가 {@link #findByIdInOrderByCreatedAtAscIdAsc}로 나눠서 읽는다.
      *
      * <p>SQL 프리필터가 보는 축은 다섯뿐이다 — 상태·공연·회차·매수·최대단가({@code AP-MATCH-004}).
      * 좌석·연석·거래방식·평점 같은 나머지 조건은 {@code MatchRules}가 애플리케이션에서 판정한다.
@@ -122,7 +125,7 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
      * 소유하는 전이이고, 조건부 선점이 어차피 {@code status = 'ACTIVE'}에서만 성립한다.
      */
     @Query("""
-            select a from Agent a
+            select a.id from Agent a
             where a.status = com.getit.agent.AgentStatus.ACTIVE
               and a.performanceId = :performanceId
               and (a.sessionId is null or a.sessionId = :sessionId)
@@ -130,12 +133,17 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
               and a.maxUnitPrice >= :unitPrice
             order by a.createdAt asc, a.id asc
             """)
-    List<Agent> findCandidates(
+    List<Long> findCandidateIds(
             @Param("performanceId") Long performanceId,
             @Param("sessionId") Long sessionId,
             @Param("quantity") int quantity,
-            @Param("unitPrice") int unitPrice,
-            Limit limit);
+            @Param("unitPrice") int unitPrice);
+
+    /** 후보 번호 한 묶음을 우선순위 그대로 읽는다({@code AP-MATCH-002}). */
+    List<Agent> findByIdInOrderByCreatedAtAscIdAsc(Collection<Long> ids);
+
+    /** 한 공연의 에이전트를 먼저 등록한 순으로({@code AP-MATCH-002}). */
+    List<Agent> findByPerformanceIdAndStatusOrderByCreatedAtAscIdAsc(Long performanceId, AgentStatus status);
 
     /**
      * 만료 대상 — 만료시각이 지난 {@code ACTIVE} 에이전트({@code ix_agent_expiry}).

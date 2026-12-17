@@ -734,7 +734,7 @@ erDiagram
 | `created_at` | `DATETIME(6)` | NOT NULL | — | — | 본인 | 선점 트랜잭션 시각 |
 | `updated_at` | `DATETIME(6)` | NOT NULL | — | `ix_payment_recovery` | 비노출 | 갱신 시각 |
 
-**직렬화 불변식**: 같은 `payment_method_id`에 `REQUESTED` 또는 `UNKNOWN` 결제가 있으면 새 승인 호출을 지연한다. `ix_payment_method_open`이 이 검사를 인덱스 한 번으로 끝낸다. 등록 카드로 낸 수동·제안가 결제도 이 컬럼을 채우므로 **승인이 열려 있는 동안의 카드 교체 차단**(AP-PAY-002)이 그 건에도 걸린다. 승인 지연은 **한 방향이다** — 사람이 응답을 기다리는 요청은 다른 결제 때문에 미루지 않지만, 열려 있는 수동 결제는 같은 카드의 이후 에이전트 승인을 미루게 한다(열린 결제를 세는 쪽에 경로 구분이 없다).
+**직렬화 불변식**: 같은 `payment_method_id`에 `REQUESTED` 또는 `UNKNOWN` 결제가 있으면 새 승인 호출을 지연한다. `ix_payment_method_open`이 이 검사를 인덱스 한 번으로 끝낸다. 등록 카드로 낸 수동·제안가 결제도 이 컬럼을 채우므로 **승인이 열려 있는 동안의 카드 교체 차단**(AP-PAY-002)이 그 건에도 걸린다. 승인 지연은 **한 방향이다** — 사람이 응답을 기다리는 요청은 다른 결제 때문에 미루지 않지만, 열려 있는 수동 결제는 같은 카드의 이후 에이전트 승인을 미루게 한다. 에이전트 결제끼리는 `payment.id`가 작은 것부터 승인한다 — 나보다 늦고 `provider_idempotency_key`가 NULL인 에이전트 결제는 세지 않는다.
 
 > **`V1__baseline_schema.sql`의 컬럼 주석은 낡았다.** 거기엔 `payment_method_id`가 "자동구매의 정기결제 카드. 일반 카드 결제 경로는 NULL"이라고 적혀 있지만, 등록 카드로 내는 수동·제안가 결제가 생긴 뒤로 그 문장은 거짓이다. 적용이 끝난 마이그레이션이라 `validate-on-migrate`가 체크섬을 검증하므로 **그 파일은 고치지 않는다.** 이 표가 정본이다.
 
@@ -1222,7 +1222,7 @@ CREATE UNIQUE INDEX ux_push_subscription_installation ON push_subscription (user
 CREATE UNIQUE INDEX ux_notification_delivery_dedup ON notification_delivery (user_id, channel, dedup_key);
 ```
 
-위 목록 중 `ux_user_email`·`ux_chat_room_listing_buyer`·`ux_review_order`·`ux_user_session_token`·`ux_push_subscription_endpoint`·`ux_push_subscription_installation`·`ux_notification_delivery_dedup`은 §3.20–§3.26, §3.31의 새 테이블·컬럼과 함께 들어온 것이며 근거는 각 절이 인용한다. `ix_listing_recovery`에 `deleted_at`이 들어간 이유는 `AVAILABLE` 매물 복구 스캔과 회차 경과 비활성 스케줄러가 둘 다 `status = 'AVAILABLE' AND deleted_at IS NULL`을 함께 읽기 때문이다(§3.6).
+위 목록 중 `ux_user_email`·`ux_chat_room_listing_buyer`·`ux_review_order`·`ux_user_session_token`·`ux_push_subscription_endpoint`·`ux_push_subscription_installation`·`ux_notification_delivery_dedup`은 §3.20–§3.26, §3.31의 새 테이블·컬럼과 함께 들어온 것이며 근거는 각 절이 인용한다. `ix_listing_recovery`에 `deleted_at`이 들어간 이유는 회차 경과 비활성 스케줄러가 `status = 'AVAILABLE' AND deleted_at IS NULL`을 함께 읽기 때문이다(§3.6). `AVAILABLE` 매물 복구 스캔은 공연별로 읽으므로 이 인덱스가 아니라 `ix_listing_match`를 탄다(AP-MATCH-001).
 
 `ix_agent_candidate`의 성능 한계(명시): 후보 선별은 `max_unit_price >= :price` 범위 조건과 `session_id IS NULL OR session_id = :id` 형태의 OR 조건을 `created_at`·`id`보다 **앞선** 컬럼에서 쓴다. 범위·OR 술어 뒤에 오는 컬럼은 인덱스가 정렬 순서를 제공하지 못한다. 그래서 우선순위 정렬은 filesort로 떨어진다. 6주 데모 규모(공연당 에이전트 수백 건)에서는 이 정도로 충분하다. 후보 스캔 건수가 커지면 `(status, performance_id, quantity, created_at, id)`로 정렬 축을 앞당기고 가격·회차는 필터로 미루는 형태를 재검토한다.
 
@@ -1491,7 +1491,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | AP-REG-001 ~ AP-REG-007 | `agent`(조건 컬럼 전체, `status`, `version`, `created_at`, `expires_at`), `payment_method.status`·`billing_key`, `ix_agent_expiry`, §4.5의 등록 검증 불변식, §5.2 전이표 |
 | AP-REG-010 | `agent.user_id`·`performance_id`·`status`, `ix_agent_user`, §4.5의 공연당 하나 불변식 |
 | AP-REG-008 | `payment_method.revocation_requested_at`·`billing_key`, `payment_method.provider_idempotency_key`, `ix_agent_payment_method`, §5.2·§5.7 |
-| AP-MATCH-001 ~ AP-MATCH-003 | `ix_agent_candidate`, `ix_listing_recovery`, `ix_listing_reservation`, `ix_dutch_started`, `listing.created_at`, `agent.created_at` |
+| AP-MATCH-001 ~ AP-MATCH-003 | `ix_agent_candidate`, `ix_listing_match`, `ix_listing_reservation`, `ix_dutch_started`, `listing.created_at`, `agent.created_at` |
 | AP-MATCH-004 ~ AP-MATCH-007 | `agent`의 타입 컬럼과 세 JSON 배열, `listing`의 좌석·거래방식·`seller_attested_adjacent`, `user.review_score`, `ix_listing_match` |
 | AP-MATCH-008 | `listing.status`(행 잠금 대상), `agent.status` 조건부 갱신, `ux_order_listing`, §5.1·§5.2 |
 | AP-MATCH-009 | `listing_dutch`(계산 파라미터), `payment.unit_price`·`total_amount`, `` `order`.price `` |

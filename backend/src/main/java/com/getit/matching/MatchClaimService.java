@@ -13,7 +13,6 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,8 +36,11 @@ public class MatchClaimService {
 
     private static final Logger log = LoggerFactory.getLogger(MatchClaimService.class);
 
-    /** 한 매물이 훑는 후보 에이전트 상한. */
-    private static final Limit CANDIDATE_LIMIT = Limit.of(200);
+    /**
+     * 후보 에이전트의 조건을 한 번에 읽는 묶음. 대개 첫 묶음에서 끝나므로, 매물을 잠근 채 수천 명을
+     * 한꺼번에 읽지 않는다. 훑는 <b>총 건수의 상한이 아니다</b>.
+     */
+    private static final int CHUNK = 200;
 
     private final MatchingRepository matchingRepository;
     private final AgentRepository agentRepository;
@@ -112,18 +114,21 @@ public class MatchClaimService {
         if (performanceId == null) {
             return Optional.empty();
         }
-        List<Agent> candidates = agentRepository.findCandidates(
-                performanceId, listing.sessionId(), listing.quantity(), unitPrice, CANDIDATE_LIMIT);
+        List<Long> candidateIds = agentRepository.findCandidateIds(
+                performanceId, listing.sessionId(), listing.quantity(), unitPrice);
 
-        for (Agent agent : candidates) {
-            if (!MatchRules.matches(agent, listing, now)) {
-                continue;
+        for (int from = 0; from < candidateIds.size(); from += CHUNK) {
+            List<Long> chunk = candidateIds.subList(from, Math.min(from + CHUNK, candidateIds.size()));
+            for (Agent agent : agentRepository.findByIdInOrderByCreatedAtAscIdAsc(chunk)) {
+                if (!MatchRules.matches(agent, listing, now)) {
+                    continue;
+                }
+                Optional<Long> paymentId = claim(listing, agent, now);
+                if (paymentId.isPresent()) {
+                    return paymentId;
+                }
+                // 조건부 선점이 0행이었다 — 이 에이전트만 건너뛴다. 매물은 아직 팔 수 있다(SEQ-10).
             }
-            Optional<Long> paymentId = claim(listing, agent, now);
-            if (paymentId.isPresent()) {
-                return paymentId;
-            }
-            // 조건부 선점이 0행이었다 — 이 에이전트만 건너뛴다. 매물은 아직 팔 수 있다(SEQ-10).
         }
         // 후보 전원 탈락. 매물은 AVAILABLE로 남고 밀린 후보에게는 알림을 보내지 않는다.
         return Optional.empty();

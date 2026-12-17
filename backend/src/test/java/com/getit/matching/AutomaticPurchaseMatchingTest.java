@@ -38,9 +38,11 @@ import com.getit.payment.ReconciliationScheduler;
 import com.getit.refund.RefundCause;
 import com.getit.refund.RefundRepository;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,6 +55,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 매칭 엔진과 자동구매 카드 승인의 통합 테스트. 정본은
@@ -100,6 +104,15 @@ class AutomaticPurchaseMatchingTest {
 
     @Autowired
     private ListingMatchingService matchingService;
+
+    @Autowired
+    private MatchClaimService claimService;
+
+    @Autowired
+    private MatchingRepository matchingRepository;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private PaymentOrchestrator orchestrator;
@@ -454,6 +467,176 @@ class AutomaticPurchaseMatchingTest {
         verify(cardPaymentGateway, never()).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
     }
 
+    // ---- 후보 수에 상한이 없다 (AP-MATCH-004) -------------------------------
+
+    @Test
+    @DisplayName("먼저 등록한 450명이 조건에 안 맞아도 그 뒤의 맞는 사람까지 우선순위대로 찾는다")
+    void reachesAgentsBehindManyUnmatchedOnes() {
+        insertUnmatchedAgents(450);
+        long older = insertAgent(a -> a.createdAt(Instant.now().minusSeconds(600)));
+        long newer = insertAgent(a -> a.userId(BUYER_2).paymentMethodId(CARD_2)
+                .createdAt(Instant.now().minusSeconds(60)));
+        long listingId = insertListing(l -> l.price(100_000));
+        approvalSucceeds();
+
+        matchingService.matchForListing(listingId);
+
+        assertThat(listingStatus(listingId)).isEqualTo("SOLD");
+        assertThat(agentStatus(older)).isEqualTo("DONE");
+        assertThat(agentStatus(newer)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("오래된 매물 450개가 조건에 안 맞아도 그 뒤의 맞는 매물까지 찾는다")
+    void reachesListingsBehindManyUnmatchedOnes() {
+        insertUnmatchedListings(450);
+        long first = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(600)));
+        long second = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(60)));
+        long agentId = insertAgent(a -> a.seatGrades(List.of("VIP")));
+        approvalSucceeds();
+
+        matchingService.matchForAgent(agentId);
+
+        assertThat(agentStatus(agentId)).isEqualTo("DONE");
+        assertThat(listingStatus(first)).isEqualTo("SOLD");
+        assertThat(listingStatus(second)).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    @DisplayName("에이전트 트리거는 맞지 않는 매물을 잠그지 않는다 — 남이 사고 있는 매물을 기다리지 않는다")
+    void agentTriggerDoesNotWaitForUnmatchedListing() {
+        insertUnmatchedListings(1);
+        long unmatched = jdbcClient.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
+        long listingId = insertListing(l -> l.price(100_000));
+        long agentId = insertAgent(a -> a.seatGrades(List.of("VIP")));
+        approvalSucceeds();
+
+        whileLocked(unmatched, () -> matchingService.matchForAgent(agentId));
+
+        assertThat(listingStatus(listingId)).isEqualTo("SOLD");
+    }
+
+    // ---- SEQ-03 복구 스캔 --------------------------------------------------
+
+    @Test
+    @DisplayName("복구 스캔은 오래된 매물이 150개 쌓여 있어도 그 뒤의 놓친 매물을 찾아 체결한다")
+    void recoveryScanReachesEveryListing() {
+        insertUnmatchedListings(150);
+        long missed = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(60)));
+        long agentId = insertAgent(a -> a.seatGrades(List.of("VIP")));
+        approvalSucceeds();
+
+        recoveryScanner().scan();
+
+        assertThat(listingStatus(missed)).isEqualTo("SOLD");
+        assertThat(agentStatus(agentId)).isEqualTo("DONE");
+    }
+
+    @Test
+    @DisplayName("복구 스캔은 회차를 정한 에이전트에게 그 회차 매물만 준다")
+    void recoveryScanRespectsSession() {
+        long otherSession = SESSION + 1;
+        jdbcClient.sql("""
+                INSERT INTO performance_session (id, performance_id, starts_at, created_at)
+                VALUES (:id, :pid, DATE_ADD(NOW(6), INTERVAL 31 DAY), NOW(6))
+                """).param("id", otherSession).param("pid", PERFORMANCE).update();
+        long other = insertListing(l -> l.sessionId(otherSession).createdAt(Instant.now().minusSeconds(600)));
+        long wanted = insertListing(l -> l.createdAt(Instant.now().minusSeconds(60)));
+        insertAgent(a -> a.sessionId(SESSION));
+        approvalSucceeds();
+
+        recoveryScanner().scan();
+
+        assertThat(listingStatus(wanted)).isEqualTo("SOLD");
+        assertThat(listingStatus(other)).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    @DisplayName("복구 스캔은 놓친 더치 하락을 지금 계산가로 체결한다 (LIST-DUTCH-006)")
+    void recoveryScanUsesCurrentDutchPrice() {
+        long listingId = insertListing(l -> l.createdAt(Instant.now().minusSeconds(3600)));
+        jdbcClient.sql("UPDATE listing SET type = 'DUTCH', price = NULL WHERE id = :id")
+                .param("id", listingId).update();
+        jdbcClient.sql("""
+                        INSERT INTO listing_dutch
+                            (listing_id, start_price, floor_price, step_amount, step_interval_sec, started_at)
+                        VALUES (:id, 100000, 50000, 10000, 600, :startedAt)
+                        """)
+                .param("id", listingId)
+                .param("startedAt", Utc.toDb(Instant.now().minusSeconds(1_900))).update();
+        long tooLow = insertAgent(a -> a.maxUnitPrice(69_999));
+        long enough = insertAgent(a -> a.maxUnitPrice(70_000).userId(BUYER_2).paymentMethodId(CARD_2));
+        approvalSucceeds();
+
+        recoveryScanner().scan();
+
+        // 600초마다 1만원씩 세 번 내려가 7만원이다.
+        assertThat(agentStatus(enough)).isEqualTo("DONE");
+        assertThat(paymentRepository.findByAgentId(enough).orElseThrow().getUnitPrice()).isEqualTo(70_000);
+        assertThat(agentStatus(tooLow)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("복구 스캔도 오래된 매물과 먼저 등록한 에이전트부터 짝짓는다")
+    void recoveryScanKeepsPriorityOrder() {
+        long newerListing = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(60)));
+        long olderListing = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(600)));
+        long newerAgent = insertAgent(a -> a.userId(BUYER_2).paymentMethodId(CARD_2)
+                .createdAt(Instant.now().minusSeconds(60)));
+        long olderAgent = insertAgent(a -> a.createdAt(Instant.now().minusSeconds(600)));
+        approvalSucceeds();
+
+        recoveryScanner().scan();
+
+        assertThat(paymentRepository.findByAgentId(olderAgent).orElseThrow().getListingId())
+                .isEqualTo(olderListing);
+        assertThat(paymentRepository.findByAgentId(newerAgent).orElseThrow().getListingId())
+                .isEqualTo(newerListing);
+    }
+
+    @Test
+    @DisplayName("복구 스캔은 방금 등록된 매물을 건너뛴다 — 등록 트리거가 같은 일을 하는 중이다")
+    void recoveryScanSkipsJustRegisteredListing() {
+        long fresh = insertListing(l -> l.price(100_000));
+        insertAgent(a -> a.maxUnitPrice(100_000));
+
+        recoveryScanner().scan();
+
+        assertThat(listingStatus(fresh)).isEqualTo("AVAILABLE");
+        assertThat(paymentRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("복구 스캔은 한 매물이 터져도 나머지를 계속한다")
+    void recoveryScanContinuesAfterFailure() {
+        long broken = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(600)));
+        long next = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(60)));
+        insertAgent(a -> a.createdAt(Instant.now().minusSeconds(600)));
+        insertAgent(a -> a.userId(BUYER_2).paymentMethodId(CARD_2).createdAt(Instant.now().minusSeconds(60)));
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new UnsupportedOperationException("한 건만 터진다"))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-ok"));
+
+        recoveryScanner().scan();
+
+        assertThat(listingStatus(broken)).isEqualTo("PAYMENT_PENDING");
+        assertThat(listingStatus(next)).isEqualTo("SOLD");
+    }
+
+    @Test
+    @DisplayName("복구 스캔은 맞는 사람이 없는 매물을 잠그지 않는다")
+    void recoveryScanDoesNotWaitForUnmatchedListing() {
+        insertUnmatchedListings(1);
+        long unmatched = jdbcClient.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
+        long missed = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(60)));
+        insertAgent(a -> a.seatGrades(List.of("VIP")));
+        approvalSucceeds();
+
+        whileLocked(unmatched, () -> recoveryScanner().scan());
+
+        assertThat(listingStatus(missed)).isEqualTo("SOLD");
+    }
+
     // ---- SEQ-08 승인 후 확정 실패 -------------------------------------------
 
     @Test
@@ -516,6 +699,28 @@ class AutomaticPurchaseMatchingTest {
             assertThat(p.getProviderIdempotencyKey()).isNull();
         });
         verify(cardPaymentGateway, times(1)).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("같은 카드의 두 결제가 승인 전에 함께 멈춰도 서로를 기다리지 않고 먼저 만든 것부터 승인한다")
+    void unissuedPaymentsOnOneCardDoNotWaitForEachOther() {
+        long l1 = insertListing(l -> l.price(100_000));
+        long l2 = insertListing(l -> l.price(100_000));
+        long first = insertAgent(a -> a.createdAt(Instant.now().minusSeconds(600)));
+        long second = insertAgent(a -> a.createdAt(Instant.now().minusSeconds(60)));
+        // 두 매물의 선점이 모두 커밋된 뒤에야 승인을 시도한 모양이다. 동시에 체결되거나 그 사이에
+        // 서버가 죽으면 이렇게 남는다.
+        claimService.claimBestAgentInNewTransaction(l1, Instant.now());
+        claimService.claimBestAgentInNewTransaction(l2, Instant.now());
+        paymentRepository.findAll().forEach(p -> backdateCreatedAt(p.getId()));
+        approvalSucceeds();
+
+        scheduler().resumeUnissued();
+
+        assertThat(agentStatus(first)).isEqualTo("DONE");
+        assertThat(agentStatus(second)).isEqualTo("DONE");
+        assertThat(listingStatus(l1)).isEqualTo("SOLD");
+        assertThat(listingStatus(l2)).isEqualTo("SOLD");
     }
 
     @Test
@@ -758,6 +963,19 @@ class AutomaticPurchaseMatchingTest {
 
     // ---- 도우미 -----------------------------------------------------------
 
+    private AvailableRecoveryScanner recoveryScanner() {
+        return new AvailableRecoveryScanner(agentRepository, matchingRepository, matchingService);
+    }
+
+    /** 다른 거래가 매물 하나를 잠근 동안 실행한다. 그 매물을 잠그려 들면 5초 안에 끝나지 않는다. */
+    private void whileLocked(long listingId, Runnable action) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            jdbcClient.sql("SELECT id FROM listing WHERE id = :id FOR UPDATE")
+                    .param("id", listingId).query(Long.class).single();
+            assertThat(CompletableFuture.runAsync(action)).succeedsWithin(Duration.ofSeconds(5));
+        });
+    }
+
     private ReconciliationScheduler scheduler() {
         // 스케줄러 빈은 이 테스트에서 꺼져 있다. 검증 대상일 때만 직접 만들어 부른다.
         return new ReconciliationScheduler(paymentRepository, finalizer, orchestrator, cardPaymentGateway);
@@ -839,20 +1057,54 @@ class AutomaticPurchaseMatchingTest {
                              row_no, seat_numbers, seller_attested_adjacent, delivery, price, face_value,
                              status, created_at, updated_at)
                         VALUES (:seller, :session, 'FIXED', :quantity, 'RESERVED', 'VIP', 1,
-                                :rowNo, '[5]', TRUE, :delivery, :price, :price, 'AVAILABLE', NOW(6), NOW(6))
+                                :rowNo, '[5]', TRUE, :delivery, :price, :price, 'AVAILABLE',
+                                COALESCE(:createdAt, NOW(6)), NOW(6))
                         """)
-                .param("seller", s.sellerId).param("session", SESSION)
+                .param("createdAt", s.createdAt == null ? null : Utc.toDb(s.createdAt))
+                .param("seller", s.sellerId).param("session", s.sessionId)
                 .param("quantity", s.quantity).param("delivery", s.delivery).param("price", s.price)
                 .param("rowNo", s.rowNo)
                 .update();
         return jdbcClient.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
     }
 
+    /** 하루 전부터 차례로 등록된, 스탠딩만 원하는 에이전트. SQL 후보에는 들지만 지정석 매물과는 맞지 않는다. */
+    private void insertUnmatchedAgents(int count) {
+        jdbcClient.sql("""
+                        INSERT INTO agent
+                            (user_id, payment_method_id, performance_id, max_unit_price, quantity, seat_type,
+                             expires_at, status, created_at, updated_at)
+                        WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < :count)
+                        SELECT :user, :card, :performance, 100000, 1, 'STANDING',
+                               DATE_ADD(NOW(6), INTERVAL 3 HOUR), 'ACTIVE',
+                               DATE_ADD(DATE_SUB(NOW(6), INTERVAL 1 DAY), INTERVAL n SECOND), NOW(6)
+                        FROM seq
+                        """)
+                .param("count", count).param("user", BUYER).param("card", CARD)
+                .param("performance", PERFORMANCE).update();
+    }
+
+    /** 하루 전부터 차례로 등록된 R석 매물. SQL 후보에는 들지만 VIP만 원하는 에이전트와는 맞지 않는다. */
+    private void insertUnmatchedListings(int count) {
+        jdbcClient.sql("""
+                        INSERT INTO listing
+                            (seller_id, session_id, type, quantity, seat_type, seat_grade, floor,
+                             row_no, seat_numbers, seller_attested_adjacent, delivery, price, face_value,
+                             status, created_at, updated_at)
+                        WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < :count)
+                        SELECT :seller, :session, 'FIXED', 1, 'RESERVED', 'R', 1, '12', '[5]', TRUE, '["PIN"]',
+                               100000, 100000, 'AVAILABLE',
+                               DATE_ADD(DATE_SUB(NOW(6), INTERVAL 1 DAY), INTERVAL n SECOND), NOW(6)
+                        FROM seq
+                        """)
+                .param("count", count).param("seller", SELLER).param("session", SESSION).update();
+    }
+
     private long insertAgent(java.util.function.UnaryOperator<AgentSpec> spec) {
         AgentSpec s = spec.apply(new AgentSpec());
         Agent agent = agentRepository.saveAndFlush(Agent.register(
-                s.userId, s.paymentMethodId, PERFORMANCE, null, s.maxUnitPrice, s.quantity,
-                null, List.of(), null, null, List.of(), null, null, null, null, false, List.of(), null,
+                s.userId, s.paymentMethodId, PERFORMANCE, s.sessionId, s.maxUnitPrice, s.quantity,
+                null, s.seatGrades, null, null, List.of(), null, null, null, null, false, List.of(), null,
                 Instant.now().plus(3, ChronoUnit.HOURS)));
         if (s.createdAt != null) {
             jdbcClient.sql("UPDATE agent SET created_at = :createdAt WHERE id = :id")
@@ -872,6 +1124,18 @@ class AutomaticPurchaseMatchingTest {
         private int price = 100_000;
         private String delivery = "[\"PIN\",\"ONSITE\",\"SHIPPING\",\"OTHER\"]";
         private String rowNo = "12";
+        private long sessionId = SESSION;
+        private Instant createdAt;
+
+        ListingSpec sessionId(long value) {
+            this.sessionId = value;
+            return this;
+        }
+
+        ListingSpec createdAt(Instant value) {
+            this.createdAt = value;
+            return this;
+        }
 
         ListingSpec rowNo(String value) {
             this.rowNo = value;
@@ -904,7 +1168,19 @@ class AutomaticPurchaseMatchingTest {
         private long paymentMethodId = CARD;
         private int maxUnitPrice = 100_000;
         private int quantity = 1;
+        private List<String> seatGrades = List.of();
+        private Long sessionId;
         private Instant createdAt;
+
+        AgentSpec sessionId(long value) {
+            this.sessionId = value;
+            return this;
+        }
+
+        AgentSpec seatGrades(List<String> value) {
+            this.seatGrades = value;
+            return this;
+        }
 
         AgentSpec userId(long value) {
             this.userId = value;

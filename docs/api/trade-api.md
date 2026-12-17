@@ -2372,7 +2372,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 내부 트리거 | 실행 시점 | 하는 일 | 요구사항 |
 |---|---|---|---|
 | 더치 틱 | 5초 고정 지연 스케줄러(최근 10초 하락 경계 통과분) | 하락한 `AVAILABLE` 더치 매물마다 건별 트랜잭션으로 매칭 실행. 단가는 체결 시각 계산값 | AP-MATCH-001, AP-MATCH-009 |
-| AVAILABLE 매물 복구 스캔 | 주기 스캔 | 이벤트 유실·서버 중단 구간의 매물을 `listing.created_at, listing.id` 순으로 재검사하고 매물별 멱등 매칭 실행 | AP-MATCH-001, AP-MATCH-003 |
+| AVAILABLE 매물 복구 스캔 | 주기 스캔 | `AVAILABLE` 매물 전부를 공연별로 `listing.created_at, listing.id` 순으로 재검사한다. 잠그지 않고 먼저 맞춰 본 뒤, 맞는 에이전트가 있는 매물만 매물별 멱등 매칭 실행 | AP-MATCH-001, AP-MATCH-003 |
 | 예약 만료 처리 | `ix_listing_reservation` 스캔 | `reserved_until` 경과 예약을 `EXPIRED`로 만들고 매물을 `AVAILABLE`로 복귀시킨 뒤 매칭 재실행 | AP-MATCH-001 |
 | 에이전트 만료 | `ix_agent_expiry` 스캔 | `min(expires_at, 공연 마지막 회차 시작시각)` 경과한 **`ACTIVE`만** `EXPIRED`로 전이. `PAYMENT_PENDING`은 건드리지 않는다 | AP-REC-003 |
 | 결제 대사(자동구매·수동구매·가격제안 공통) | `payment UNKNOWN` 즉시 | 같은 `provider_idempotency_key`로 재시도(1차), 그래도 판별 안 되면 `GET /v1/payments/orders/{provider_order_id}` 조회(보조). 둘 다 판별 불가한 극히 드문 경우만 즉시 `payment REVIEW_REQUIRED`. **고정 폴링 일정 없음** — 세 경로 모두 동일(§4.3) | AP-PAY-005, AP-PAY-006, AP-PAY-007 |
@@ -2383,7 +2383,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 환불 카드 취소 실행·복구(토스페이먼츠) | 환불 생성 커밋 이후 | `POST /v1/payments/{paymentKey}/cancel` 1회 호출. 유실 시 같은 `provider_idempotency_key`로 재시도(1차), 결제 조회(보조). `financial_operation` 마커를 쓰지 않는다 | AP-ORDER-007, AP-ORDER-008, AP-PAY-011 |
 | 실패 이체 재시도(상대 계좌측 원인, 정산 전용) | 판매자의 계좌 수정·재연결 이후 | 원 실패 작업을 부모로 하는 **새 `PREPARED` `ACCOUNT_TRANSFER`** 와 새 기관거래고유번호로만 재시도. 원 작업 재전송 0회. **환불은 카드 취소이므로 이 경로가 없다**(관리자가 재시도를 승인) | AP-ORDER-008 |
 | 실패 이체 재시도(플랫폼측 원인, 정산 전용) | `ix_settlement_recovery`로 `FAILED` 스캔, 지수 백오프 | `A1014` 잔액 부족·`A1016`/`A1017` 한도 초과처럼 **상대방 개입이 필요 없는 실패**를 정산 복구 서비스가 자동 재시도한다. 새 `PREPARED` `ACCOUNT_TRANSFER`(부모 = 실패한 원 작업), 새 기관거래고유번호. **최대 5회이며 연속 5회 실패로 한도에 도달하면 `settlement`를 `REVIEW_REQUIRED`로 에스컬레이션**해 관리자 대사 경로(25)로 넘긴다. 무한 재시도를 두지 않기 위한 상한이다 | AP-ORDER-008, AP-ORDER-004 |
-| 지연 승인 재개 | 주기 스캔 | 직렬화 불변식(AP-PAY-002) 때문에 승인을 미룬 결제를 재개한다. 대상은 `payment.status = 'REQUESTED' AND provider_idempotency_key IS NULL`(`ix_payment_recovery`)이며, 같은 결제수단에 `REQUESTED`/`UNKNOWN` 선행 결제가 없어진 건부터 `provider_idempotency_key`를 커밋하고 승인을 1회 발행한다. 이 트리거가 없으면 지연된 승인은 서버 재시작 전까지 스스로 깨어나지 못한다 | AP-PAY-002, AP-REC-002 |
+| 지연 승인 재개 | 주기 스캔 | 직렬화 불변식(AP-PAY-002) 때문에 승인을 미룬 결제를 재개한다. 대상은 `payment.status = 'REQUESTED' AND provider_idempotency_key IS NULL`(`ix_payment_recovery`)이며, 같은 결제수단에 `REQUESTED`/`UNKNOWN` 선행 결제가 없어진 건부터(에이전트 결제끼리는 먼저 만든 것이 선행이다) `provider_idempotency_key`를 커밋하고 승인을 1회 발행한다. 이 트리거가 없으면 지연된 승인은 서버 재시작 전까지 스스로 깨어나지 못한다 | AP-PAY-002, AP-REC-002 |
 | 지연 해지 마무리 | `PAYMENT_PENDING` 결제 확정 직후, `ix_payment_method_revocation` 스캔 | `revocation_requested_at`이 남은 결제수단을 새 `provider_idempotency_key`로 빌링키 삭제 API를 호출해 `REVOKED`로 확정(GETIT 쪽 `REVOKED`는 이미 커밋되어 있다) | AP-REG-008 |
 | 판매 정지 만료 | `ix_user_suspension` 스캔 | `sell_suspended_until` 경과 시 `seller_status`를 `ACTIVE`로, `sell_suspended_until`을 NULL로 되돌린다. **매물은 자동 재활성화하지 않는다** | AP-ORDER-006 |
 | 알림 저장과 발송 | 결과 트랜잭션 안 저장 + 스케줄러 발송(`getit.scheduling.notification-delivery-interval`, 기본 5초) | 알림과 발송 대기 항목은 트랜잭션 안에 저장, 발송은 트랜잭션 밖 스케줄러가 회원이 켠 채널로 수행. 발송 실패는 롤백·상태 변경을 유발하지 않는다 | AP-NOTIFY-001, AP-NOTIFY-002, AP-NOTIFY-003 |
