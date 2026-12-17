@@ -1055,11 +1055,11 @@ erDiagram
 | `id` | `BIGINT` | NOT NULL, AI | PK | — | 본인 | 원장 행 식별자 |
 | `user_id` | `BIGINT` | NOT NULL | FK → `user.id` | `ix_point_transaction_user (user_id, created_at)` | 본인 | 적립·차감 대상 |
 | `amount` | `INT` | NOT NULL | — | — | 본인 | 양수 = 적립, 음수 = 사용·취소. 0은 만들지 않는다 |
-| `reason` | `VARCHAR(30)` | NOT NULL | — | — | 본인 | `PENALTY_COMPENSATION`·`PURCHASE_REDEMPTION`·`REDEMPTION_REVERSED` |
-| `ref_id` | `BIGINT` | NOT NULL | 논리 참조 | — | 본인 | `PENALTY_COMPENSATION`은 `cancellation_penalty.id`, `PURCHASE_REDEMPTION`·`REDEMPTION_REVERSED`는 `` `order`.id `` |
+| `reason` | `VARCHAR(30)` | NOT NULL | — | `ux_point_transaction_source (reason, ref_id)` | 본인 | `PENALTY_COMPENSATION`·`PURCHASE_REDEMPTION`·`REDEMPTION_REVERSED` |
+| `ref_id` | `BIGINT` | NOT NULL | 논리 참조 | `ux_point_transaction_source` | 본인 | `PENALTY_COMPENSATION`은 `cancellation_penalty.id`, `PURCHASE_REDEMPTION`·`REDEMPTION_REVERSED`는 `` `order`.id `` |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_point_transaction_user` | 본인 | 기록 시각 |
 
-수정·삭제가 없는 순수 원장이다(`phone_verification`·`performance_sync_run`과 같은 이유로 `version`·`updated_at`을 두지 않는다). `user.point_balance`는 이 테이블에서 `user_id`로 묶은 `amount` 합계의 캐시이며, 잔액이 필요한 모든 응답은 원장을 다시 합산하지 않고 이 캐시를 읽는다. 근거는 `ESCROW-PT-003`(적립)·`ESCROW-PT-005`(사용·복원)다.
+수정·삭제가 없는 순수 원장이다(`phone_verification`·`performance_sync_run`과 같은 이유로 `version`·`updated_at`을 두지 않는다). `user.point_balance`는 이 테이블에서 `user_id`로 묶은 `amount` 합계의 캐시이며, 잔액이 필요한 모든 응답은 원장을 다시 합산하지 않고 이 캐시를 읽는다. 원장과 캐시는 항상 한 트랜잭션에서 함께 쓴다. 근거 하나(`reason`·`ref_id`)에 행은 하나뿐이라 `ux_point_transaction_source`가 이중 적립·차감·복원을 막는다. 근거는 `ESCROW-PT-003`(적립)·`ESCROW-PT-005`(사용·복원)다.
 
 ### 3.28 `cancellation_penalty` (2026-09-01 신설)
 
@@ -1205,6 +1205,7 @@ CREATE UNIQUE INDEX ux_refund_payment ON refund (payment_id);
 CREATE UNIQUE INDEX ux_cancellation_penalty_order ON cancellation_penalty (order_id);
 CREATE UNIQUE INDEX ux_cancellation_penalty_provider_idem ON cancellation_penalty (provider_idempotency_key);
 CREATE UNIQUE INDEX ux_refund_provider_idem ON refund (provider_idempotency_key);
+CREATE UNIQUE INDEX ux_point_transaction_source ON point_transaction (reason, ref_id);
 CREATE UNIQUE INDEX ux_order_payment ON `order` (payment_id);
 CREATE UNIQUE INDEX ux_order_listing ON `order` (listing_id);
 CREATE UNIQUE INDEX ux_order_agent ON `order` (agent_id);
@@ -1272,6 +1273,7 @@ CREATE UNIQUE INDEX ux_notification_delivery_dedup ON notification_delivery (use
 | `ix_phone_verification_phone` | `phone_verification (phone_number, created_at)` | ACC-PHONE-002 번호 기준 발급 상한 계산(로그인 전이라 회원을 모른다) |
 | `ix_sync_run_started` | `performance_sync_run (started_at)` | PERF-BATCH-006 적재 이력 최신순 조회 |
 | `ix_chat_room_buyer` | `chat_room (buyer_id, updated_at)` | OFFER-CHAT-001 구매자 방 목록 |
+| `ux_point_transaction_source` | `point_transaction (reason, ref_id)` | ESCROW-PT-003·005 같은 근거의 이중 적립·차감·복원 방지 |
 | `ix_point_transaction_user` | `point_transaction (user_id, created_at)` | ESCROW-PT-003·005의 포인트 내역 조회, `user.point_balance` 재계산 검증 |
 | `ix_cancellation_penalty_seller` | `cancellation_penalty (seller_id, status)` | 판매자별 페널티 이력 조회 |
 | `ix_cancellation_penalty_recovery` | `cancellation_penalty (status, updated_at)` | ESCROW-PT-002 청구 복구 스캔(자동구매 승인과 같은 패턴) |
@@ -1420,7 +1422,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 
 ### 5.6 `refund.status`
 
-**환불은 토스페이먼츠 카드 결제 취소다.** SSAFY 계좌 이체 시절의 "계좌 연결 전까지 `REQUESTED`로 보류" 개념 자체가 없다 — `payment.provider_payment_key`만 있으면 되고, 결제가 `SUCCEEDED`인 이상 그 값은 항상 이미 있다.
+**환불은 토스페이먼츠 카드 결제 취소다.** SSAFY 계좌 이체 시절의 "계좌 연결 전까지 `REQUESTED`로 보류" 개념 자체가 없다 — `payment.provider_payment_key`만 있으면 되고, 카드로 낸 금액이 있는 `SUCCEEDED` 결제에는 그 값이 항상 이미 있다. 전액을 포인트로 낸 결제(`points_used = total_amount`)에는 취소할 카드가 없으므로 제공자를 부르지 않고 포인트 복원만으로 `SUCCEEDED`가 된다(`ESCROW-PT-005`).
 
 | From | To | 주체 | 전이 전 검사 불변식 |
 |---|---|---|---|

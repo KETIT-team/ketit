@@ -151,7 +151,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 
 - **액터**: `USER`(판매자)
 - **소유 조건**: 생성 결과는 인증 사용자 소유(`listing.seller_id = :authUserId`)로 고정한다. 요청에 판매자 식별자를 싣지 않는다.
-- **선행조건**: 인증 사용자가 인증 완료 계좌(`linked_account.verified_at IS NOT NULL`)와 활성 결제수단(`payment_method.status = 'ACTIVE'`)을 둘 다 갖고 있어야 한다. 계좌가 없으면 409 `LINKED_ACCOUNT_NOT_VERIFIED`, 결제수단이 없으면 409 `PAYMENT_METHOD_NOT_REGISTERED`다. `Idempotency-Key` 검사(`LIST-REG-009`)를 빼면 다른 어떤 검증보다 먼저 확인한다(`LIST-REG-007`, 2026-09-01 개정 — 결제수단 조건은 취소 페널티 신설과 함께 추가). 계좌 규칙은 `account-api.md` §8이, 결제수단 등록은 `trade-api.md` §2가 정본이다. 결제수단은 판매자 취소 시 페널티를 청구할 대상이며, 자동구매용으로 이미 등록한 결제수단이 있으면 그대로 쓴다.
+- **선행조건**: 인증 사용자가 인증 완료 계좌(`linked_account.verified_at IS NOT NULL`)와 활성 결제수단(`payment_method.status = 'ACTIVE'`)을 둘 다 갖고 있어야 하고, 판매 정지 상태가 아니어야 한다(`AP-ORDER-006`). 정지 상태면 409 `SELLER_SUSPENDED`, 계좌가 없으면 409 `LINKED_ACCOUNT_NOT_VERIFIED`, 결제수단이 없으면 409 `PAYMENT_METHOD_NOT_REGISTERED`다. `Idempotency-Key` 검사(`LIST-REG-009`)를 빼면 다른 어떤 검증보다 먼저 확인한다(`LIST-REG-007`, 2026-09-01 개정 — 결제수단 조건은 취소 페널티 신설과 함께 추가). 계좌 규칙은 `account-api.md` §8이, 결제수단 등록은 `trade-api.md` §2가 정본이다. 결제수단은 판매자 취소 시 페널티를 청구할 대상이며, 자동구매용으로 이미 등록한 결제수단이 있으면 그대로 쓴다.
 - **헤더**: `Authorization` 필수, `Idempotency-Key` 필수(스코프 `CREATE:/api/listings`, `LIST-REG-009`). 같은 키·같은 본문은 원 응답(201과 그 본문)을 재생하고 새 매물을 만들지 않는다. 같은 키·다른 본문은 409 `IDEMPOTENCY_KEY_REUSED`다. 4xx도 저장·재생되므로 거절을 받은 클라이언트는 고친 뒤 새 키로 보낸다(`trade-api.md` §1.5)
 - **`version`**: 없음. 새 행은 `version = 0`, `status = AVAILABLE`로 생성한다
 
@@ -280,7 +280,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 
 멱등 판정이 모든 단계보다 먼저다 — `Idempotency-Key`가 없으면 400 `IDEMPOTENCY_KEY_REQUIRED`이고, 같은 키의 재요청은 여기서 재생되거나 409로 거부되어 아래 단계로 가지 않는다(`LIST-REG-009`, `trade-api.md` §1.5).
 
-0. 인증 완료 계좌 보유 여부 → 409 `LINKED_ACCOUNT_NOT_VERIFIED`. 활성 결제수단 보유 여부 → 409 `PAYMENT_METHOD_NOT_REGISTERED`. 스키마 검증보다도 먼저 확인한다(`LIST-REG-007`).
+0. 판매 정지 여부 → 409 `SELLER_SUSPENDED`(`AP-ORDER-006`). 인증 완료 계좌 보유 여부 → 409 `LINKED_ACCOUNT_NOT_VERIFIED`. 활성 결제수단 보유 여부 → 409 `PAYMENT_METHOD_NOT_REGISTERED`. 스키마 검증보다도 먼저 확인한다(`LIST-REG-007`).
 1. 스키마 외 필드 → 400 `UNKNOWN_FIELD`. 값 검증보다 앞선다.
 2. 공통 필수 필드 → 422 `VALIDATION_FAILED`.
 3. 회차: `sessionStartsAt`이 KOPIS 공연기간 밖이면 422 `SESSION_OUT_OF_PERIOD`(`PERF-SESSION-005`), 처리 시점보다 미래가 아니면 422 `SESSION_ALREADY_STARTED`(`PERF-SESSION-007`). 두 경우 모두 회차도 매물도 만들지 않는다.
@@ -306,6 +306,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | `Idempotency-Key` 누락(`LIST-REG-009`). 판매 조건 검사보다 앞선다 |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키로 다른 본문을 보냄(`LIST-REG-009`) |
 | 409 | `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 같은 키의 요청이 아직 처리 중. 잠시 뒤 같은 키로 다시 보낸다 |
+| 409 | `SELLER_SUSPENDED` | `seller_status`가 `ACTIVE`가 아님. 본문에 `sellerStatus`·`sellSuspendedUntil`을 더한다(`account-api.md` §1.5) |
 | 409 | `LINKED_ACCOUNT_NOT_VERIFIED` | 판매자에게 인증 완료 계좌가 없음 |
 | 409 | `PAYMENT_METHOD_NOT_REGISTERED` | 판매자에게 활성 결제수단이 없음 |
 | 400 | `UNKNOWN_FIELD` | 배송비 등 스키마에 없는 필드 |
@@ -723,7 +724,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 | 409 | `LISTING_PERMANENTLY_DELETED` | `permanently_deleted_at`이 non-null(`LIST-STATE-009`로 영구 삭제됨) |
 | 409 | `LISTING_NOT_SUSPENDED` | `SUSPENDED_BY_POLICY`도 아니고 `deleted_at`도 NULL임 |
 | 409 | `VERSION_CONFLICT` | `version` 불일치 |
-| 409 | `SELLER_SUSPENDED` | `seller_status`가 `ACTIVE`가 아님 |
+| 409 | `SELLER_SUSPENDED` | `seller_status`가 `ACTIVE`가 아님. 본문에 `sellerStatus`·`sellSuspendedUntil`을 더한다(`account-api.md` §1.5) |
 | 409 | `SESSION_ALREADY_STARTED` | 지목한 회차가 이미 시작함 |
 | 422 | `VALIDATION_FAILED` | `version` 누락 |
 

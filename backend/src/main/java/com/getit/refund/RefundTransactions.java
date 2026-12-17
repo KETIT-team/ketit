@@ -8,6 +8,7 @@ import com.getit.contract.CardPaymentGateway;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 import com.getit.payment.ProviderOrderIds;
+import java.util.Locale;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +64,10 @@ public class RefundTransactions {
             return null;
         }
         Payment payment = paymentRepository.findById(refund.getPaymentId()).orElse(null);
+        if (payment != null && payment.approvalAmount() == 0) {
+            // 전액 포인트 결제다. 취소할 카드가 없을 뿐 정상 환불이라 사람에게 넘기지 않는다(ESCROW-PT-005).
+            return Cancellation.pointsOnly(refund.getCause());
+        }
         if (payment == null || payment.getProviderPaymentKey() == null) {
             // 승인된 적이 없는 결제는 취소할 대상이 없다. 사람이 봐야 한다.
             log.warn("취소할 결제 키가 없다. 관리자 확인으로 넘긴다. refund={}", refundId);
@@ -97,7 +102,8 @@ public class RefundTransactions {
             return;
         }
         refund.succeed(providerCancelKey);
-        paymentRepository.findById(refund.getPaymentId()).ifPresent(Payment::cancelByRefund);
+        Payment payment = paymentRepository.findById(refund.getPaymentId()).orElseThrow();
+        payment.cancelByRefund();
 
         Optional<Order> order = refund.getOrderId() == null
                 ? Optional.empty()
@@ -111,17 +117,29 @@ public class RefundTransactions {
             }
             // 결제에 쓴 포인트를 그대로 복원한다(ESCROW-PT-005). 카드로 낸 부분은 취소로
             // 돌아갔으므로 서로 겹치지 않는다.
-            paymentRepository.findById(refund.getPaymentId())
-                    .filter(p -> p.getPointsUsed() > 0)
-                    .ifPresent(p -> pointService.reverseRedemption(
-                            p.getBuyerId(), p.getPointsUsed(), o.getId()));
+            if (payment.getPointsUsed() > 0) {
+                pointService.reverseRedemption(payment.getBuyerId(), payment.getPointsUsed(), o.getId());
+            }
 
             notificationService.notify(o.getBuyerId(), "REFUND_COMPLETED", o.getId(),
                     "환불이 완료되었습니다",
-                    refund.getAmount() + "원이 결제하신 카드로 취소되었습니다.",
+                    describeRefund(payment),
                     "/trade/" + o.getId());
         });
         orderRepository.flush();
+    }
+
+    /** 카드로 돌아간 돈과 포인트로 돌아간 돈을 나눠 적는다. 합쳐 적으면 카드 명세서의 금액과 다르다. */
+    private static String describeRefund(Payment payment) {
+        int card = payment.approvalAmount();
+        int points = payment.getPointsUsed();
+        if (points == 0) {
+            return String.format(Locale.ROOT, "%,d원이 결제하신 카드로 취소되었습니다.", card);
+        }
+        if (card == 0) {
+            return String.format(Locale.ROOT, "사용한 %,dP가 복원되었습니다.", points);
+        }
+        return String.format(Locale.ROOT, "%,d원이 결제하신 카드로 취소되고, 사용한 %,dP가 복원되었습니다.", card, points);
     }
 
     /**
@@ -157,5 +175,14 @@ public class RefundTransactions {
     public record Cancellation(
             String providerIdempotencyKey, String providerPaymentKey,
             CardPaymentGateway.Merchant merchant, RefundCause cause) {
+
+        /** 카드로 낸 돈이 없는 환불. 제공자를 부르지 않는다. */
+        static Cancellation pointsOnly(RefundCause cause) {
+            return new Cancellation(null, null, null, cause);
+        }
+
+        boolean chargedCard() {
+            return providerPaymentKey != null;
+        }
     }
 }

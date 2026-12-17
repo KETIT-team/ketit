@@ -53,6 +53,8 @@ class ListingApiTest {
     @Autowired private JdbcClient jdbc;
     @Autowired private JwtTokenService tokens;
     @Autowired private ObjectMapper mapper;
+    @Autowired private SellerEligibilityReader eligibility;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private String sellerToken;
     private String buyerToken;
@@ -64,7 +66,7 @@ class ListingApiTest {
      * {@code REQUIRES_NEW}로 따로 커밋되며 {@code owner_user_id}가 {@code user}를 FK로 가리킨다.
      * 테스트 트랜잭션으로 감싸면 첫 등록이 매칭 경로에서 판매자 행을 {@code FOR UPDATE}로 잡은 채
      * 끝나지 않아, 같은 테스트의 두 번째 등록이 그 FK 검사에서 잠금 대기로 멈춘다(실측: 50초 뒤
-     * {@code Lock wait timeout}). 그래서 이 클래스는 요청마다 커밋하고 끝에 지운다.
+     * {@code Lock wait timeout}). 지금은 매물만 잠가 그 대기는 없지만, 운영처럼 요청마다 커밋하고 끝에 지운다.
      */
     @AfterEach
     void cleanUp() {
@@ -648,6 +650,57 @@ class ListingApiTest {
     // ---- 픽스처 헬퍼 -------------------------------------------------------
 
     /** 등록 요청. 요청마다 새 멱등키를 싣는다 — 같은 키 재요청은 아래 멱등 테스트만 쓴다. */
+    // ---- 판매 정지(AP-ORDER-006·ACC-SANCT-003) ----------------------------------
+
+    @Test
+    void temporarilySuspendedSellerCannotRegisterAndLearnsWhenItEnds() throws Exception {
+        jdbc.sql("UPDATE `user` SET seller_status='TEMPORARILY_SUSPENDED', sell_suspended_until='2099-01-02 03:04:05' WHERE id=52001").update();
+
+        mvc.perform(create()
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reservedBody(2, "[5,7]", 105000, true, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SELLER_SUSPENDED"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty())
+                .andExpect(jsonPath("$.sellerStatus").value("TEMPORARILY_SUSPENDED"))
+                .andExpect(jsonPath("$.sellSuspendedUntil").value("2099-01-02T12:04:05+09:00"));
+
+        org.assertj.core.api.Assertions.assertThat(countListings()).isZero();
+    }
+
+    @Test
+    void permanentlySuspendedSellerGetsNoEndDate() throws Exception {
+        jdbc.sql("UPDATE `user` SET seller_status='PERMANENTLY_SUSPENDED' WHERE id=52001").update();
+
+        mvc.perform(create()
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reservedBody(2, "[5,7]", 105000, true, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.sellerStatus").value("PERMANENTLY_SUSPENDED"))
+                // 필드는 있고 값이 null이다. 빠지면 화면이 "모른다"와 "끝나지 않는다"를 구분하지 못한다.
+                .andExpect(jsonPath("$.sellSuspendedUntil").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$").value(org.hamcrest.Matchers.hasKey("sellSuspendedUntil")));
+    }
+
+    /**
+     * 등록과 제재가 겹치는 순간. 등록이 "정상"을 읽은 뒤 제재가 먼저 끝나 버리면, 제재가 내릴 때는
+     * 없던 매물이 나중에 커밋되어 정지된 판매자의 매물이 팔린다. 그래서 읽은 상태를 잡아 둔다.
+     */
+    @Test
+    void sellerStatusStaysPutUntilRegistrationCommits() {
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            eligibility.requireEligible(SELLER);
+
+            // 잠긴 행은 건너뛰라고 물어 "제재가 지금 이 행을 잡을 수 있는가"만 본다.
+            var lockable = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                    jdbc.sql("SELECT id FROM `user` WHERE id = 52001 FOR UPDATE SKIP LOCKED").query(Long.class).list());
+
+            org.assertj.core.api.Assertions.assertThat(lockable.join()).isEmpty();
+        });
+    }
+
     private static MockHttpServletRequestBuilder create() {
         return post("/api/listings").header("Idempotency-Key", UUID.randomUUID().toString());
     }

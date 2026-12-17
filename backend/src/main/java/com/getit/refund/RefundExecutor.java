@@ -47,6 +47,10 @@ public class RefundExecutor {
         if (cancellation == null) {
             return;
         }
+        if (!cancellation.chargedCard()) {
+            transactions.finalizeSuccess(refundId, null);
+            return;
+        }
         CardPaymentGateway.CardCancellation result;
         try {
             // ---- 외부 호출 구간. 트랜잭션 밖이다.

@@ -1100,7 +1100,7 @@ sequenceDiagram
 - 외부 호출 횟수: 사용자 키 확보 1~2회(계정 생성, `E4002`면 계정 조회 1회 추가. 이미 확보된 판매자는 0회), 예금주 조회 1회, 1원 송금 1회, 코드 검증 1회, 정산 이체 1회, 유실 시 조회 전용 대사 n회, 이체 재발행 **0회**. 확정 트랜잭션 안의 외부 호출은 0회다.
 - 상태 소유자: `order → CONFIRMED`는 구매자 또는 자동확정 스케줄러, `settlement (신규) → REQUESTED`는 그 확정 트랜잭션, `REQUESTED → SUCCEEDED|FAILED|UNKNOWN`은 정산 이체 서비스, `UNKNOWN → REVIEW_REQUIRED`와 플랫폼측 실패의 `FAILED → REQUESTED`는 정산·환불 복구 서비스, 상대 계좌측 실패의 `FAILED → REQUESTED`는 판매자, `REVIEW_REQUIRED → SUCCEEDED|FAILED`는 관리자다.
 
-> SEQ-15는 환불의 두 원인이 서로 다른 종결 상태로 끝난다는 것과, 허위 연석 제재의 정확한 범위를 보인다. 판매자 취소는 `CANCELLED`, 구매자 분쟁 승소는 `REFUNDED`다. 환불은 원 결제의 `paymentKey`만으로 되는 토스페이먼츠 카드 취소이므로 `linked_account` 바인딩·1원 인증 대기가 없다 — 결제가 `SUCCEEDED`인 이상 `payment.provider_payment_key`는 항상 이미 있다(`docs/integrations/toss-payments-contract.md`). 요구사항: AP-ORDER-005, AP-ORDER-006, AP-ORDER-007, AP-ORDER-008, AP-MATCH-005, AP-NOTIFY-001.
+> SEQ-15는 환불의 두 원인이 서로 다른 종결 상태로 끝난다는 것과, 허위 연석 제재의 정확한 범위를 보인다. 판매자 취소는 `CANCELLED`, 구매자 분쟁 승소는 `REFUNDED`다. 환불은 원 결제의 `paymentKey`만으로 되는 토스페이먼츠 카드 취소이므로 `linked_account` 바인딩·1원 인증 대기가 없다 — 카드로 낸 금액이 있는 `SUCCEEDED` 결제에는 `payment.provider_payment_key`가 항상 이미 있다(`docs/integrations/toss-payments-contract.md`). 전액을 포인트로 낸 주문은 취소 호출을 건너뛰고 종결 트랜잭션으로 바로 간다(ESCROW-PT-005). 요구사항: AP-ORDER-005, AP-ORDER-006, AP-ORDER-007, AP-ORDER-008, AP-MATCH-005, AP-NOTIFY-001.
 
 ### SEQ-15 판매자 취소·분쟁 승소와 카드 환불
 ```mermaid
@@ -1131,13 +1131,14 @@ sequenceDiagram
         Admin->>API: POST /api/admin/disputes/88/resolve with version, orderVersion, resolution=BUYER_WON, note
         Note over Admin,API: 좌석번호가 연속이 아니라는 사실만으로 허위 연석을 인정하지 않는다. 근거는 같은 회차·층·구역·열 표기와 증빙, 채팅 기록이다. AP-MATCH-005
         rect rgb(226, 240, 255)
-            Note over API,DB: 판정 트랜잭션. 환불과 제재를 원자적으로 기록한다. 외부 호출 0회. provider_idempotency_key 를 같은 트랜잭션에서 커밋한다. AP-ORDER-006
+            Note over API,DB: 판정 트랜잭션. READ COMMITTED. 환불과 제재를 원자적으로 기록한다. 외부 호출 0회. provider_idempotency_key 를 같은 트랜잭션에서 커밋한다. AP-ORDER-006
             API->>DB: dispute OPEN → RESOLVED, resolution·resolved_by·resolved_at 기록
             API->>DB: order DISPUTED → REFUND_PENDING, version 1 증가
             API->>DB: INSERT refund status=REQUESTED, cause=DISPUTE_BUYER_WON, amount=order.total_amount 전액, provider_idempotency_key 커밋
+            API->>DB: 판매자 행을 FOR UPDATE 로 잠근다. 같은 판매자의 동시 판정이 차례로 세어진다. 잠금 순서는 판매자, 매물이다
             API->>DB: INSERT seller_violation type=FALSE_ADJACENCY, sequence_no=기존 확정 횟수 더하기 1, 근거 분쟁과 판정자 참조
             API->>DB: user.seller_status 갱신. 1회는 7일, 2회는 30일 TEMPORARILY_SUSPENDED 와 sell_suspended_until, 3회 이상은 PERMANENTLY_SUSPENDED 이고 sell_suspended_until 은 NULL
-            API->>DB: 판매자의 AVAILABLE 매물 전부를 SUSPENDED_BY_POLICY 로 전환. 매칭에서 제외된다
+            API->>DB: 판매자의 AVAILABLE 매물 전부를 SUSPENDED_BY_POLICY 로 전환. 매칭에서 제외된다. 그 매물의 PENDING 가격제안은 거절한다. OFFER-OFFER-013
             Note right of DB: 진행 중 주문과 이미 예약된 가격제안은 취소하지 않는다. PAYMENT_PENDING·RESERVED·SOLD 매물도 건드리지 않는다
             Note right of DB: 벌금·보증금·잔액 차감·추가 금전 공제는 없고 review_score 도 직접 차감하지 않는다
             DB-->>API: commit
@@ -1146,7 +1147,7 @@ sequenceDiagram
         Note over Admin,DB: 사유가 FALSE_ADJACENCY 가 아닌 BUYER_WON 은 환불만 만들고 제재를 기록하지 않는다. SELLER_WON 은 order 를 CONFIRMED 로 바꾸고 전액 정산한다
     end
 
-    Note over RF,TOSS: 공통 취소 단계. 두 브랜치 모두 같은 절차를 쓴다. 원 결제가 SUCCEEDED 였으므로 payment.provider_payment_key 는 항상 이미 있고, 대기 없이 곧바로 진입한다
+    Note over RF,TOSS: 공통 취소 단계. 두 브랜치 모두 같은 절차를 쓴다. 카드로 낸 금액이 있으면 payment.provider_payment_key 는 항상 이미 있고, 대기 없이 곧바로 진입한다. 전액 포인트면 외부 호출을 건너뛴다
     rect rgb(255, 244, 229)
         Note over RF,TOSS: 외부 호출 구간 — DB 트랜잭션 밖. 카드 취소 1회. 구매자의 계좌 연결 여부와 무관하게 즉시 실행한다
         RF->>TOSS: POST /v1/payments/{paymentKey}/cancel cancelReason (Idempotency-Key = refund.provider_idempotency_key)
@@ -1161,6 +1162,7 @@ sequenceDiagram
         else cause 가 DISPUTE_BUYER_WON
             RF->>DB: order REFUND_PENDING → REFUNDED
         end
+        RF->>DB: 쓴 포인트가 있으면 REDEMPTION_REVERSED 로 복원. ESCROW-PT-005
         RF->>NS: 환불 완료 알림을 구매자와 판매자에게 각 1건 저장
         DB-->>RF: commit
     end

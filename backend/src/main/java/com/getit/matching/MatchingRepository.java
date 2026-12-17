@@ -53,11 +53,14 @@ public class MatchingRepository {
      * 경쟁할 때 먼저 이 잠금을 잡은 쪽만 진행하고 나머지는 바뀐 상태를 보고 종료한다
      * ({@code AP-MATCH-008}).
      *
+     * <p><b>매물과 자동인하 설정만 잠근다.</b> 조인한 판매자·회차까지 잠그면 같은 판매자나 같은 회차의 다른
+     * 매물이 서로를 기다리고, 판매자 → 매물 순으로 잠그는 판매 정지와 순서가 엇갈려 교착한다.
+     *
      * <p>반드시 트랜잭션 안에서 부른다. 잠금 구간 안에서 외부 호출을 하지 않는 것은
      * backend-spring-convention.md §5.2의 규칙이다.
      */
     public Optional<ListingRow> lockListing(Long listingId) {
-        return jdbcClient.sql(selectListing("WHERE l.id = :id AND l.deleted_at IS NULL FOR UPDATE"))
+        return jdbcClient.sql(selectListing("WHERE l.id = :id AND l.deleted_at IS NULL FOR UPDATE OF l, d"))
                 .param("id", listingId)
                 .query(this::mapListing)
                 .optional();
@@ -189,6 +192,26 @@ public class MatchingRepository {
                 .param("from", from)
                 .param("to", to)
                 .update();
+    }
+
+    /**
+     * 결제가 깨진 매물을 다시 판다({@code PAYMENT_PENDING → AVAILABLE}). 그사이 판매자가 정지됐으면
+     * {@code SUSPENDED_BY_POLICY}로 보낸다({@code LIST-STATE-007}).
+     *
+     * <p>판매자 행을 <b>매물보다 먼저</b> 공유 잠금으로 읽는다. 판매 정지가 같은 순서로 잠그므로 교착하지 않고,
+     * 정지가 진행 중이면 끝날 때까지 기다렸다가 바뀐 상태를 본다.
+     *
+     * @return 실제로 다시 팔리면 true. 호출자는 그때만 다음 후보를 찾는다
+     */
+    public boolean returnToSale(Long listingId) {
+        String sellerStatus = jdbcClient.sql("""
+                        SELECT u.seller_status FROM listing l JOIN `user` u ON u.id = l.seller_id
+                        WHERE l.id = :id FOR SHARE OF u
+                        """)
+                .param("id", listingId).query(String.class).single();
+        boolean sellable = "ACTIVE".equals(sellerStatus);
+        int moved = transitionListing(listingId, "PAYMENT_PENDING", sellable ? "AVAILABLE" : "SUSPENDED_BY_POLICY");
+        return sellable && moved == 1;
     }
 
     // ---- 매핑 -----------------------------------------------------------

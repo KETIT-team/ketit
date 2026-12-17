@@ -106,6 +106,10 @@ public class PaymentFinalizer {
             return orderRepository.findByPaymentId(paymentId).map(Order::getId).orElse(null);
         }
         payment.succeed(providerPaymentKey);
+        if (payment.getPointsUsed() > 0) {
+            // 주문 INSERT보다 앞이어야 한다. 순서가 바뀌면 같은 구매자의 동시 결제가 교착한다.
+            pointService.lockBalance(payment.getBuyerId());
+        }
 
         // 매물 행은 한 번만 읽어 주문 생성과 판매 알림이 나눠 쓴다. SOLD로 옮기기 전에 읽지만
         // 여기서 보는 값(판매자·더치 파라미터·거래방식)은 상태와 무관하다.
@@ -194,7 +198,7 @@ public class PaymentFinalizer {
      * <p>매물을 즉시 재공개하고 에이전트를 종결한다. 다른 카드로 차례차례 다시 승인하지
      * <b>않는다</b> — 재시도는 사용자가 부르는 재생성뿐이다({@code AP-REG-007}).
      *
-     * @return 다음 후보를 찾아야 할 매물 id. 커밋 이후에 재매칭한다
+     * @return 다음 후보를 찾아야 할 매물 id. 커밋 이후에 재매칭한다. 판매자가 정지돼 되팔 수 없으면 {@code null}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Long finalizeFailure(Long paymentId) {
@@ -203,7 +207,7 @@ public class PaymentFinalizer {
             return payment.getListingId();
         }
         payment.fail();
-        matchingRepository.transitionListing(payment.getListingId(), "PAYMENT_PENDING", "AVAILABLE");
+        boolean resold = matchingRepository.returnToSale(payment.getListingId());
         if (payment.getAgentId() != null) {
             matchingRepository.finishAgent(payment.getAgentId(), "PAYMENT_FAILED");
         }
@@ -215,7 +219,7 @@ public class PaymentFinalizer {
                 "결제가 승인되지 않아 자동구매가 종료되었습니다. 같은 조건으로 다시 등록할 수 있습니다.",
                 // 위에서 이미 에이전트를 PAYMENT_FAILED로 종결했다 — 지난 자동구매 탭이다.
                 agentPath(payment.getAgentId(), true));
-        return payment.getListingId();
+        return resold ? payment.getListingId() : null;
     }
 
     /**
@@ -239,12 +243,14 @@ public class PaymentFinalizer {
             return null;
         }
         payment.fail();
-        matchingRepository.transitionListing(payment.getListingId(), "PAYMENT_PENDING", "AVAILABLE");
+        boolean resold = matchingRepository.returnToSale(payment.getListingId());
 
         notificationService.notify(
                 payment.getBuyerId(), "PURCHASE_ABANDONED", payment.getListingId(),
                 "결제가 완료되지 않았습니다",
-                "결제가 중단되어 취소했습니다. 청구된 금액은 없으며 같은 매물을 다시 구매할 수 있습니다.",
+                resold
+                        ? "결제가 중단되어 취소했습니다. 청구된 금액은 없으며 같은 매물을 다시 구매할 수 있습니다."
+                        : "결제가 중단되어 취소했습니다. 청구된 금액은 없습니다.",
                 "/tickets/" + payment.getListingId());
         log.info("멈춘 수동 결제를 정리했다. payment={}, listing={}", paymentId, payment.getListingId());
         return payment.getListingId();

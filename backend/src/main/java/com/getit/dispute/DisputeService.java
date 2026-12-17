@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -337,8 +338,12 @@ public class DisputeService {
      * <p>제재는 {@code FALSE_ADJACENCY} 사유의 {@code BUYER_WON}에서만 걸린다
      * ({@code AP-ORDER-006}). 분쟁 판정 자체는 페널티 대상이 아니다({@code ESCROW-PT-004}) —
      * 판매자 취소 페널티와 헷갈리기 쉬운 자리다.
+     *
+     * <p>{@code READ_COMMITTED}인 이유는 제재가 이전 위반 횟수를 잠금 읽기로 세기 때문이다. 기본 격리 수준이면
+     * 위반이 하나도 없는 판매자에게는 빈 구간에 간격 잠금이 걸리고, <b>서로 다른</b> 판매자의 첫 위반 두 건을 동시에
+     * 판정하면 서로의 INSERT를 막아 교착한다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResolveDisputeResponse resolve(Long disputeId, ResolveDisputeRequest request) {
         Long adminId = currentUserProvider.requireUserId();
         Instant now = Instant.now();

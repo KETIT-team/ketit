@@ -1,5 +1,8 @@
 package com.getit.listing;
 
+import com.getit.common.time.Utc;
+import com.getit.contract.SellerSuspensions;
+import java.time.Instant;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -24,14 +27,37 @@ public class SellerEligibilityReader {
         this.jdbcClient = jdbcClient;
     }
 
-    /** 둘 중 하나라도 없으면 409를 던진다. 계좌를 먼저 본다(§3 오류 표 순서). */
+    /** 정지됐거나 둘 중 하나라도 없으면 409를 던진다. 정지 → 계좌 → 결제수단 순으로 본다(§3 오류 표 순서). */
     public void requireEligible(Long sellerId) {
+        requireNotSuspended(sellerId);
         if (!hasVerifiedAccount(sellerId)) {
             throw ListingErrors.linkedAccountNotVerified();
         }
         if (!hasActivePaymentMethod(sellerId)) {
             throw ListingErrors.paymentMethodNotRegistered();
         }
+    }
+
+    /**
+     * 판매 정지 여부({@code AP-ORDER-006}). 계좌와 카드를 갖춰도 소용없으므로 가장 먼저 본다.
+     *
+     * <p>공유 잠금으로 읽는다. 그냥 읽으면 "정상"을 본 직후 정지가 끝나 버려, 정지가 내릴 때는 없던 매물이
+     * 뒤늦게 커밋되어 팔린다. 잠가 두면 정지가 이 등록을 기다렸다가 새 매물까지 함께 내린다.
+     */
+    private void requireNotSuspended(Long sellerId) {
+        Suspension seller = jdbcClient.sql("""
+                        SELECT seller_status, sell_suspended_until FROM `user` WHERE id = :id FOR SHARE
+                        """)
+                .param("id", sellerId)
+                .query((rs, rowNum) -> new Suspension(
+                        rs.getString("seller_status"), Utc.fromDb(rs, "sell_suspended_until")))
+                .single();
+        if (!"ACTIVE".equals(seller.status())) {
+            throw SellerSuspensions.rejected(seller.status(), seller.until());
+        }
+    }
+
+    private record Suspension(String status, Instant until) {
     }
 
     private boolean hasVerifiedAccount(Long sellerId) {
