@@ -12,7 +12,7 @@
 docs/         설계 산출물
 backend/      Spring Boot 백엔드(Java 21). 지침은 backend/CLAUDE.md
 frontend/     React 프론트엔드. 지침은 frontend/CLAUDE.md
-deploy/       배포 compose·nginx·Jenkins 기동. 실제 값(.env·.env.dev)과 web/은 추적하지 않는다
+deploy/       배포 compose·nginx·Jenkins 기동·백업. 실제 값(.env·.env.dev)과 web/·backup-data/는 추적하지 않는다
 Jenkinsfile   배포 파이프라인. 브랜치가 환경을 정한다(아래 "브랜치·커밋·MR")
 getit.html    최초 시안. **프론트의 현재 기준은 frontend/design/prototype_04_lastcall.html이다**
 assets/       시안·문서용 이미지
@@ -138,6 +138,8 @@ MR       → 테스트만. 배포하지 않는다
 ```
 
 한 서버에 두 환경이 compose 프로젝트 이름으로만 갈린다. **`-p`를 빼거나 운영 프로젝트 이름(`deploy`)을 바꾸면 compose가 빈 볼륨을 새로 만들어 운영 데이터가 사라진 것처럼 보인다** — 실제로 한 번 겪었다. 배포 후 `/actuator/health`가 `UP`이 될 때까지 최대 200초 기다리고, 결과는 Mattermost `s15b105` 채널에 올라간다(배포가 있었을 때만 성공 알림). **master는 테스트 뒤 `운영 배포 승인`에서 멈춘다** — 20분 안에 누군가 배포를 눌러야 운영에 나가고, 안 누르면 취소된다(운영은 그대로). 승인이 파일 동기화보다 먼저라 대기 중에 운영 화면이 바뀌지 않는다(2026-09-25 master #1 대기 중 운영 `index.html`·백엔드 컨테이너 불변 확인). 다시 배포하려면 `getit » master`에서 Build Now 후 승인한다. 2026-09-25 전까지는 운영 배포 job이 꺼져 있어 운영이 9/8 빌드로 돌고 있었다.
+
+**배포는 백업부터 한다.** Jenkins가 컨테이너를 바꾸기 직전에 DB와 업로드 파일을 백업하고, 실패하면 배포하지 않는다. 매일 새벽 백업도 따로 돈다. 되돌리는 순서는 `deploy/backup/README.md`가 정본이다 — **DB를 되돌려도 은행·카드사 기록은 그대로라, 스케줄러를 끈 채 켜고 나간 돈부터 맞춘다.**
 
 **그래도 테스트 결과는 MR 본문에 직접 적는다.** CI가 도는 것과 리뷰어가 무엇이 검증됐는지 아는 것은 다르다. 적혀 있지 않은 MR은 승인하지 않는다.
 
