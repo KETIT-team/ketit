@@ -1084,7 +1084,7 @@ erDiagram
 | `id` | `BIGINT` | NOT NULL, AI | PK | — | 비노출 | 구독 식별자 |
 | `user_id` | `BIGINT` | NOT NULL | FK → `user.id` | `ix_push_subscription_user (user_id)` | 비노출 | 구독 소유자 |
 | `installation_id` | `VARCHAR(64)` | NULL | — | `ux_push_subscription_installation (user_id, installation_id)` | 비노출 | 브라우저 설치 식별자. 기존 행은 NULL이며 다음 등록 때 채운다 |
-| `endpoint` | `VARCHAR(512)` | NOT NULL | — | `ux_push_subscription_endpoint (endpoint)` | 비노출 | 브라우저 푸시 서비스 URL |
+| `endpoint` | `VARCHAR(512)` | NOT NULL | — | `ux_push_subscription_endpoint (endpoint)` | 비노출 | 브라우저 푸시 서비스 URL. 허용하는 호스트만 저장한다(`ACC-PUSH-001`) |
 | `p256dh` | `VARCHAR(255)` | NOT NULL | — | — | 비노출 | 본문 암호화 공개키. 브라우저가 만든 재료이며 제공자 비밀값은 아니지만 응답에 나갈 이유가 없다 |
 | `auth` | `VARCHAR(64)` | NOT NULL | — | — | 비노출 | 본문 암호화 인증 비밀값. `p256dh`와 같은 이유로 비노출이다 |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | — | 비노출 | 구독 등록 시각 |
@@ -1115,7 +1115,7 @@ erDiagram
 | `path` | `VARCHAR(255)` | NULL | — | — | 비노출 | 클릭 시 열릴 화면 경로 |
 | `dedup_key` | `VARCHAR(100)` | NULL | — | `ux_notification_delivery_dedup (user_id, channel, dedup_key)` | 비노출 | 몰림 합치기 키(`CHAT_ROOM:{roomId}` 등). 거래 알림은 비워 둔다 |
 | `attempt_count` | `INT` | NOT NULL, DEFAULT 0 | — | — | 비노출 | 발송 재시도 횟수 |
-| `next_attempt_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_delivery_due (abandoned_at, next_attempt_at)` | 비노출 | 다음 시도 예정 시각. 스케줄러가 오래된 것부터 집는다 |
+| `next_attempt_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_delivery_due (abandoned_at, next_attempt_at)` | 비노출 | 다음 시도 예정 시각. 스케줄러가 오래된 것부터 집는다. 같은 `dedup_key`의 새 내용으로 바뀔 때도 움직이며, 발송 결과는 이 값이 읽었을 때 그대로인 행에만 적는다(`AP-NOTIFY-001`) |
 | `abandoned_at` | `DATETIME(6)` | NULL | — | `ix_notification_delivery_due` | 비노출 | 포기 시각. 5회 실패 후 이 값을 찍고 더 시도하지 않는다 |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | — | 비노출 | 등록 시각 |
 

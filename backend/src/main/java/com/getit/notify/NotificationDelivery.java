@@ -78,22 +78,6 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
     }
 
     /**
-     * 같은 {@code dedupKey}로 몰린 요청을 새 행으로 쌓지 않고 이 행의 내용만 최신으로 바꾼다.
-     * 채팅방에 메시지가 연달아 와도 대기줄에 방마다 한 줄만 남기려는 호출자(3단계 채팅 푸시)가
-     * 이 메서드를 쓴다.
-     *
-     * <p>{@code attemptCount}는 그대로 둔다 — 1단계에서는 {@code dedupKey}가 항상 NULL이라 이
-     * 메서드가 호출되지 않으므로 무해하지만, 3단계에서 이미 여러 번 실패한 묶음에 새 메시지가
-     * 도착하면 남은 재시도 여유 없이 곧바로 포기 판정에 가까워질 수 있다.
-     */
-    void refresh(String title, String body, String path, Instant nextAttemptAt) {
-        this.title = title;
-        this.body = body;
-        this.path = path;
-        this.nextAttemptAt = nextAttemptAt;
-    }
-
-    /**
      * 발송 실패 1회를 기록한다.
      *
      * <p>한도에 닿으면 {@code dedupKey}를 비운다. 비우지 않으면 포기한 옛 행이 유니크 제약으로
@@ -143,6 +127,11 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
 
     public int getAttemptCount() {
         return attemptCount;
+    }
+
+    /** 다음 시도 시각. 새 내용으로 바뀔 때도 움직여서, 읽은 뒤 줄이 바뀌었는지 알려 준다. */
+    public Instant getNextAttemptAt() {
+        return nextAttemptAt;
     }
 
     public Instant getAbandonedAt() {

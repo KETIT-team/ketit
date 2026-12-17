@@ -69,17 +69,17 @@ V60 ~       BE-3  매물·탐색
 
 ## 트랜잭션 규약
 
-**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`, `NotificationDeliveryWorker`/`NotificationDeliveryService`가 같은 모양이다.
+**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`가 그 모양이다. 항목마다 외부를 부르는 일은 한 번 더 나눈다 — 아래 알림처럼 부르는 빈은 트랜잭션을 열지 않고, 결과를 적는 빈만 연다.
 
 알림이 그 대표 사례다(`AP-NOTIFY-001`, `com.getit.notify` 패키지).
 
 1. 결과 확정 트랜잭션 안에서 `NotificationPublisher`(계약은 `com.getit.contract.NotificationService`)를 호출한다. `@Transactional`을 붙이지 않는다 — 호출자의 트랜잭션에 그대로 얹혀야 롤백이 알림까지 되돌린다. `notification` 행 하나와, 그 순간 회원이 켠 채널 수만큼의 `notification_delivery` 행을 같은 트랜잭션에 커밋한다(`NotificationChannel.canSend`는 이 트랜잭션 안에서 불리므로 로컬 조회만 해야 한다 — 외부 호출·무거운 조회를 넣으면 결제·주문 확정이 알림 판정 때문에 실패할 수 있다).
-2. `NotificationDeliveryWorker`가 `getit.scheduling.notification-delivery-interval`(기본 5초)마다 만기 항목을 훑어 `NotificationDeliveryService.deliver`(각 항목 `REQUIRES_NEW`)에 넘긴다. 채널 발송은 여기서, 트랜잭션 밖에서 일어난다.
-3. 실패하면 5분 뒤 재시도, 5회째에 `abandoned_at`을 남기고 포기한다(행은 지우지 않는다 — 알림함 원본은 남아 있다). 웹 푸시가 404·410을 주면 그 `push_subscription`을 지운다.
+2. `NotificationDeliveryWorker`가 `getit.scheduling.notification-delivery-interval`(기본 5초)마다 만기 항목을 훑어 `NotificationDeliveryService.deliver`에 넘긴다. 채널 발송은 여기서, 트랜잭션 밖에서 일어나고 결과만 `NotificationDeliveryTransactions`(`REQUIRES_NEW`)가 적는다. 한 줄씩 차례로 보내므로 **채널 구현은 응답 대기에 상한을 둔다**(푸시·문자 모두 연결 3초, 응답 5초). 보내는 사이 같은 채팅방의 새 메시지로 바뀐 줄은 지우지 않는다.
+3. 실패하면 5분 뒤 재시도, 5회째에 `abandoned_at`을 남기고 포기한다(행은 지우지 않는다 — 알림함 원본은 남아 있다). 웹 푸시가 404·410을 주면 그 `push_subscription`을 지운다. 푸시는 `PushEndpoints`가 아는 푸시 서비스로만 나간다 — 구독 주소는 회원이 보내온 값이다.
 
 토스페이먼츠(카드결제·환불)는 `Idempotency-Key`가 진짜 멱등성을 보장하므로 재시도마다 같은 `provider_idempotency_key`만 재사용하면 된다. SSAFY 금융망(정산·1원 인증)은 이 보장이 없어 `financial_operation` 마커(`PREPARED→STARTED`)를 커밋하고 조회 기반으로 복구한다 — 두 제공자의 마커 규약이 다르다는 점은 루트 `CLAUDE.md`가 이미 적었다.
 
-**같은 빈 안에서 자기 `@Transactional` 메서드를 부르면 경계가 사라진다.** 프록시를 거치지 않기 때문이고, 오류도 나지 않는다. 그래서 순서를 정하는 빈과 트랜잭션을 여는 빈을 나눈다 — `RefundExecutor`/`RefundTransactions`, `SettlementExecutor`/`SettlementTransactions`, `ApprovalCompensationService`/`ApprovalCompensationTransactions`.
+**같은 빈 안에서 자기 `@Transactional` 메서드를 부르면 경계가 사라진다.** 프록시를 거치지 않기 때문이고, 오류도 나지 않는다. 그래서 순서를 정하는 빈과 트랜잭션을 여는 빈을 나눈다 — `RefundExecutor`/`RefundTransactions`, `SettlementExecutor`/`SettlementTransactions`, `ApprovalCompensationService`/`ApprovalCompensationTransactions`, `NotificationDeliveryService`/`NotificationDeliveryTransactions`.
 
 **제공자 응답은 믿을 코드만 실패로 본다.** 토스는 이미 승인된 결제도 4xx로 알려 주고, 은행 거래 내역에 없다고 이체가 안 나간 것도 아니다. 실패로 적으면 매물이 다시 팔리거나 돈을 두 번 보내므로, 확실하지 않으면 `UNKNOWN`으로 두고 사람이 확인한다(`TossDeclineCodes`, `SsafyBankTransferGateway.lookupHistory`).
 
@@ -105,4 +105,4 @@ SMS(솔라피)와 웹 푸시(VAPID) 둘 다 같은 패턴이다 — 필요한 �
 
 ## 테스트
 
-1050개 테스트, 109개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(1분 40초) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.
+1074개 테스트, 110개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(2분) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.

@@ -1,7 +1,9 @@
 package com.getit.notify;
 
+import java.net.http.HttpClient;
 import java.security.GeneralSecurityException;
 import java.security.Security;
+import java.time.Duration;
 import nl.martijndwars.webpush.PushService;
 import nl.martijndwars.webpush.jwt.nimbus.NimbusJwtFactory;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
@@ -35,6 +37,9 @@ class WebPushConfig {
 
     private static final Logger log = LoggerFactory.getLogger(WebPushConfig.class);
 
+    /** 연결 상한. 문자 발송과 같은 값이다. 응답까지의 상한은 {@link WebPushSender}가 갖는다. */
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
+
     /**
      * 키 없는 환경에서 기동은 계속하되, 기본 알림 채널이 꺼진 채로 뜬다는 사실을 시작 시점에
      * 한 번 알린다({@code .env.example}이 경고하는 그 실패 모드). {@link WebPushProperties}는
@@ -53,6 +58,9 @@ class WebPushConfig {
     /**
      * 키 파싱이 secp256r1 곡선을 "BC" 제공자 이름으로 찾는다. 등록되지 않으면
      * {@code NoSuchProviderException}이 난다. 이미 등록돼 있으면 이 호출은 아무 일도 하지 않는다.
+     *
+     * <p>다른 주소로 넘기는 응답을 따라가지 않는다. 따라가면 {@link PushEndpoints}가 확인한 주소가
+     * 아닌 곳으로 요청이 나간다.
      */
     @Bean(destroyMethod = "close")
     @Conditional(WebPushProperties.Configured.class)
@@ -63,6 +71,10 @@ class WebPushConfig {
                 .withVapidPrivateKey(properties.privateKey())
                 .withVapidSubject(properties.subject())
                 .withJwtFactory(new NimbusJwtFactory())
+                .withHttpClient(HttpClient.newBuilder()
+                        .connectTimeout(CONNECT_TIMEOUT)
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build())
                 .build();
     }
 }

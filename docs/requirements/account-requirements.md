@@ -60,7 +60,7 @@
 | ACC-BANK-005 | A seller must already have a verified linked account before registering a listing; purchase requires no linked account for either buyer or seller. |
 | ACC-NOTIF-001 | A user lists their own notifications newest first and marks them read, where read_at records when that user read it and never gates dispatch. |
 | ACC-NOTIF-002 | A user hides every notification they have already read from their own inbox in one request, leaving unread notifications and other users' notifications untouched. |
-| ACC-PUSH-001 | A push subscription is stored per device, and re-registering the same endpoint updates the owner instead of creating another row. |
+| ACC-PUSH-001 | A push subscription is stored per device, and re-registering the same endpoint updates the owner instead of creating another row; endpoints outside known browser push services are rejected. |
 | ACC-PUSH-002 | A subscription the push service reports as gone is deleted, and no further delivery is attempted to it. |
 | ACC-PUSH-003 | Notification channels are switched per channel, and SMS is off until the member turns it on. |
 | ACC-PUSH-004 | A member with no push subscription and SMS off reads notifications only in the in-app list. |
@@ -189,8 +189,9 @@
 
 ## 5-4. 웹 푸시 구독 요구사항
 
-- **ACC-PUSH-001** 회원의 기기마다 푸시 구독을 하나 저장하며, 같은 `endpoint`로 다시 등록하면 행을 새로 만들지 않고 소유 회원만 갱신한다.
+- **ACC-PUSH-001** 회원의 기기마다 푸시 구독을 하나 저장하며, 같은 `endpoint`로 다시 등록하면 행을 새로 만들지 않고 소유 회원만 갱신한다. 브라우저 푸시 서비스의 주소가 아닌 `endpoint`는 받지 않는다.
   - 브라우저는 재구독 시 같은 `endpoint`를 준다. 멱등이 아니면 같은 기기의 행이 쌓여 같은 알림이 여러 번 발송된다.
+  - 서버가 `endpoint`로 직접 요청을 보낸다. 아무 주소나 받으면 회원이 서버를 시켜 내부망이나 남의 서버를 부를 수 있다. 허용하는 호스트는 `docs/integrations/web-push-contract.md`가 정본이다. 이미 저장된 구독에도 발송 직전에 같은 기준을 적용한다.
 - **ACC-PUSH-002** 푸시 서비스가 구독이 없다고 응답하면 그 구독을 삭제하고 더 이상 발송하지 않는다.
   - 회원이 브라우저를 지우거나 권한을 철회하면 구독이 조용히 죽는다. 남겨 두면 매 발송마다 헛호출을 한다.
 - **ACC-PUSH-003** 알림 수단은 수단별로 켜고 끄며, SMS는 회원이 켜기 전까지 꺼져 있다.
@@ -324,7 +325,7 @@
 | AC-ACC-BANK-005 | 인증 계좌가 없는 판매자, 인증 계좌를 마친 다른 판매자, 계좌를 아예 연결하지 않은 구매자 | 첫 판매자가 매물 등록을 시도하고, 계좌 인증 후 재시도. 둘째 판매자는 바로 매물을 등록해 판매하고 구매확정까지 발생. 구매자는 계좌 연결 없이 수동구매·가격제안 결제·자동구매를 각각 시도, 이후 판매자 취소로 환불이 발생 | 첫 판매자의 첫 등록 시도는 거부되고, 계좌 인증 후 재시도만 성공. 둘째 판매자의 등록·구매확정은 계좌 미연결을 이유로 한 거부 없이 전부 성공하고 `settlement`는 즉시 실행됨(보류 없음). 구매자 쪽 세 결제 경로 모두 계좌 미연결을 이유로 한 거부 0건. `refund`는 구매자 계좌 연결 여부와 무관하게 카드 취소로 즉시 실행됨(보류 없음) |
 | AC-ACC-NOTIF-001 | 안 읽은 알림 3건을 가진 회원 A와 다른 회원 B | A가 알림 목록을 조회하고 1건을 읽음 처리한 뒤 같은 알림에 다시 읽음 처리를 요청하며, B가 A의 알림 조회를 시도 | 목록은 최신순 3건이고 안 읽은 수 3, 읽음 처리 후 그 행에만 `read_at` 기록되고 안 읽은 수 2, 재요청은 처음 읽은 시각을 덮어쓰지 않음, B의 조회는 403 |
 | AC-ACC-NOTIF-002 | 읽은 알림 2건(거래 1·채팅 1)과 안 읽은 알림 1건을 가진 회원 A, 읽은 알림 1건을 가진 회원 B | A가 읽은 알림 일괄 숨김을 요청한 뒤 한 번 더 요청하고, 토큰 없이도 요청 | 첫 요청은 200이고 숨긴 개수 2, A의 읽은 두 행에만 `dismissed_at`이 기록되며 행은 남음, A의 목록에는 안 읽은 1건만 남고 안 읽은 수 1 그대로, B의 알림은 불변. 두 번째 요청은 200이고 숨긴 개수 0. 토큰 없는 요청은 401 |
-| AC-ACC-PUSH-001 | 특정 `endpoint`로 이미 등록된 `push_subscription` 1건 | 같은 `endpoint`로 구독을 다시 등록 | `push_subscription` 행이 여전히 1건이고 `user_id`가 마지막 요청자로 갱신됨. 등록 요청 2회에도 행 생성은 1회뿐 |
+| AC-ACC-PUSH-001 | 특정 `endpoint`로 이미 등록된 `push_subscription` 1건 | 같은 `endpoint`로 구독을 다시 등록 | `push_subscription` 행이 여전히 1건이고 `user_id`가 마지막 요청자로 갱신됨. 등록 요청 2회에도 행 생성은 1회뿐. 허용하지 않는 호스트의 `endpoint`는 422이고 행이 생기지 않으며, 이미 저장돼 있어도 그 주소로의 요청은 0건 |
 | AC-ACC-PUSH-002 | 유효한 `push_subscription` 1건 | 발송 시도에 대해 푸시 서비스가 404 또는 410을 응답 | 그 `push_subscription` 행이 삭제되고, 이후 같은 구독으로의 발송 시도는 0건 |
 | AC-ACC-PUSH-003 | `notification_channel_setting` 행이 없는 회원 | 그 회원에게 알림을 발행 | `notification` 행은 생성되나 SMS 발송 대기 항목은 0건. 회원이 SMS 채널을 켠 뒤 같은 종류의 알림을 다시 발행하면 SMS 발송 대기 항목이 생성됨 |
 | AC-ACC-PUSH-004 | `push_subscription`이 없고 `notification_channel_setting`에 SMS 행도 없는 회원 | 그 회원에게 알림을 발행 | `notification` 행 1건만 남고 웹 푸시·SMS 발송 대기 항목은 0건 |

@@ -130,9 +130,8 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
      * <p>3단계(채팅 푸시)가 이 메서드를 쓴다. 원본 알림이 없는 경우가 있어
      * {@code notificationId}는 {@code null}을 허용한다.
      *
-     * <p><b>{@code dedupKey}를 넘길 때는 활성 트랜잭션 안에서 불러야 한다.</b> 갱신 분기는 JPA
-     * 더티 체킹에 기대고 별도로 {@code save}하지 않는다 — 트랜잭션이 없으면 조회한 엔터티가
-     * detached 상태라 {@code refresh(...)}가 조용히 아무 효과도 없이 끝나고 갱신이 사라진다.
+     * <p><b>{@code dedupKey}를 넘길 때는 활성 트랜잭션 안에서 불러야 한다.</b> 갱신이 UPDATE라
+     * 트랜잭션이 없으면 예외가 난다.
      */
     public void enqueue(Long userId, String channel, Long notificationId, String title,
             String body, String path, String dedupKey, Instant now) {
@@ -140,10 +139,11 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
         if (dedupKey != null) {
             var existing = deliveryRepository
                     .findByUserIdAndChannelAndDedupKey(userId, channel, dedupKey);
-            if (existing.isPresent()) {
-                existing.get().refresh(clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath, now);
+            if (existing.isPresent() && deliveryRepository.refresh(existing.get().getId(), dedupKey,
+                    clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath, now) > 0) {
                 return;
             }
+            // 대기 중인 줄이 없거나, 조회한 뒤 발송이 끝나 사라졌다. 새로 만든다.
         }
         deliveryRepository.save(NotificationDelivery.create(userId, channel, notificationId,
                 clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath, dedupKey, now));
