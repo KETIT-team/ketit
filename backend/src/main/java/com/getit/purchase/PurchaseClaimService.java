@@ -153,6 +153,7 @@ public class PurchaseClaimService {
                 unitPrice,
                 listing.quantity(),
                 shippingFee,
+                input.deliveryMethod(),
                 pointsUsed,
                 // provider_order_id는 채번하지 않고 클라이언트 멱등키를 그대로 쓴다(§4).
                 input.idempotencyKey(),

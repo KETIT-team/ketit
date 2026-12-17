@@ -421,7 +421,7 @@ class DisputeApiTest {
                 .param("session", SESSION + 1).param("id", listingId).update();
         // insertOrder()는 결제 provider_order_id가 고정이라 두 번 부르면 유일 제약에 걸린다.
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                listingId, BUYER, null, 105_000, 2, 3_000, 0, "dispute-test-2", null, null));
+                listingId, BUYER, null, 105_000, 2, 3_000, "SHIPPING", 0, "dispute-test-2", null, null));
         long secondOrder = orderRepository.saveAndFlush(Order.paid(
                 payment.getId(), listingId, BUYER, null,
                 105_000, 2, 3_000, TOTAL, "SHIPPING")).getId();
@@ -805,7 +805,7 @@ class DisputeApiTest {
     private long insertExtraOpenDispute() {
         long otherListing = insertListing(true);
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                otherListing, BUYER, null, 105_000, 2, 3_000, 0, "dispute-test-2", null, null));
+                otherListing, BUYER, null, 105_000, 2, 3_000, "SHIPPING", 0, "dispute-test-2", null, null));
         long otherOrder = orderRepository.saveAndFlush(Order.paid(
                 payment.getId(), otherListing, BUYER, null,
                 105_000, 2, 3_000, TOTAL, "SHIPPING")).getId();
@@ -821,7 +821,7 @@ class DisputeApiTest {
 
     private long insertOrder() {
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                listingId, BUYER, null, 105_000, 2, 3_000, 0, "dispute-test", null, null));
+                listingId, BUYER, null, 105_000, 2, 3_000, "SHIPPING", 0, "dispute-test", null, null));
         return orderRepository.saveAndFlush(Order.paid(
                 payment.getId(), listingId, BUYER, null,
                 105_000, 2, 3_000, TOTAL, "SHIPPING")).getId();

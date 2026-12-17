@@ -264,7 +264,7 @@ class PointPurchaseFlowTest {
         long listing = insertListing();
         jdbc.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id").param("id", listing).update();
         return payments.saveAndFlush(Payment.forHuman(
-                listing, BUYER, null, TOTAL, 1, 0, pointsUsed, orderKey, null, null)).getId();
+                listing, BUYER, null, TOTAL, 1, 0, "PIN", pointsUsed, orderKey, null, null)).getId();
     }
 
     /** 잔액과 원장을 함께 채운다. 한쪽만 채우면 "둘이 같다"는 전제가 시작부터 깨진다. */

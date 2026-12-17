@@ -437,7 +437,7 @@ class OrderStateApiTest {
 
     private long insertPaidOrder() {
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                listingId, BUYER, null, 105_000, 2, 3_000, 0, "order-state-test", null, null));
+                listingId, BUYER, null, 105_000, 2, 3_000, "SHIPPING", 0, "order-state-test", null, null));
         Order order = orderRepository.saveAndFlush(Order.paid(
                 payment.getId(), listingId, BUYER, null,
                 105_000, 2, 3_000, TOTAL, "SHIPPING"));

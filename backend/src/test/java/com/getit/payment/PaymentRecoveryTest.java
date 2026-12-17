@@ -107,8 +107,21 @@ class PaymentRecoveryTest {
         Payment after = payments.findById(payment).orElseThrow();
         assertThat(after.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(after.getProviderPaymentKey()).isEqualTo("pk-real");
-        assertThat(orders.findByPaymentId(payment)).isPresent();
+        assertThat(orders.findByPaymentId(payment).orElseThrow().getDeliveryMethod()).isEqualTo("PIN");
         assertThat(listingStatus(listing)).isEqualTo("SOLD");
+    }
+
+    @Test
+    @DisplayName("거래방식을 남기기 전에 시작한 결제도 주문을 만든다")
+    void paymentStartedBeforeDeliveryMethodColumnStillCreatesOrder() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-before-v27");
+        jdbc.sql("UPDATE payment SET delivery_method = NULL WHERE id = :id").param("id", payment).update();
+        finalizer.commitIdempotencyMarker(payment);
+
+        finalizer.finalizeSuccess(payment, "pk-before-v27", Instant.now());
+
+        assertThat(orders.findByPaymentId(payment).orElseThrow().getDeliveryMethod()).isEqualTo("OTHER");
     }
 
     @Test
@@ -302,7 +315,7 @@ class PaymentRecoveryTest {
 
     private long humanPayment(long listing, int unitPrice, String orderId) {
         return payments.saveAndFlush(Payment.forHuman(
-                listing, BUYER, null, unitPrice, 1, 0, 0, orderId, null, null)).getId();
+                listing, BUYER, null, unitPrice, 1, 0, "PIN", 0, orderId, null, null)).getId();
     }
 
     private long agentPayment(long listing) {
@@ -312,7 +325,7 @@ class PaymentRecoveryTest {
                 Instant.now().plus(3, ChronoUnit.HOURS))).getId();
         jdbc.sql("UPDATE agent SET status = 'PAYMENT_PENDING' WHERE id = :id").param("id", agent).update();
         return payments.saveAndFlush(Payment.forAgent(
-                listing, agent, BUYER, CARD, PRICE, 1, 0, "order-agent-" + agent)).getId();
+                listing, agent, BUYER, CARD, PRICE, 1, 0, "PIN", "order-agent-" + agent)).getId();
     }
 
     private long acceptedOffer(long listing, int price) {

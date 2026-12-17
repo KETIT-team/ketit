@@ -217,7 +217,7 @@ class SellerSanctionFlowTest {
     void declinedPaymentDoesNotReopenSuspendedListing() throws Exception {
         long listing = insertListing(SELLER, "PAYMENT_PENDING");
         long payment = payments.saveAndFlush(Payment.forHuman(
-                listing, BUYER, null, 100_000, 1, 0, 0, "sanction-declined", null, null)).getId();
+                listing, BUYER, null, 100_000, 1, 0, "PIN", 0, "sanction-declined", null, null)).getId();
         assertThat(resolve(openDispute(SELLER))).isEqualTo(200);
 
         Long toRematch = finalizer.finalizeFailure(payment);
@@ -232,7 +232,7 @@ class SellerSanctionFlowTest {
     void releasedPaymentDoesNotReopenSuspendedListing() throws Exception {
         long listing = insertListing(SELLER, "PAYMENT_PENDING");
         long payment = payments.saveAndFlush(Payment.forHuman(
-                listing, BUYER, null, 100_000, 1, 0, 0, "sanction-stalled", null, null)).getId();
+                listing, BUYER, null, 100_000, 1, 0, "PIN", 0, "sanction-stalled", null, null)).getId();
         assertThat(resolve(openDispute(SELLER))).isEqualTo(200);
 
         finalizer.releaseStalledHumanPayment(payment);
@@ -284,7 +284,7 @@ class SellerSanctionFlowTest {
     private long openDispute(long seller) {
         long listing = insertListing(seller, "SOLD");
         Payment payment = payments.saveAndFlush(Payment.forHuman(
-                listing, BUYER, null, 100_000, 1, 0, 0, "sanction-" + listing, null, null));
+                listing, BUYER, null, 100_000, 1, 0, "PIN", 0, "sanction-" + listing, null, null));
         Order order = orders.saveAndFlush(Order.paid(
                 payment.getId(), listing, BUYER, null, 100_000, 1, 0, 100_000, "PIN"));
         jdbc.sql("UPDATE `order` SET status = 'DISPUTED' WHERE id = :id").param("id", order.getId()).update();

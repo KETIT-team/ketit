@@ -25,7 +25,7 @@ class ApprovalCompensationTransactionsTest {
         MatchingRepository matchingRepository = mock(MatchingRepository.class);
         NotificationService notificationService = mock(NotificationService.class);
 
-        Payment payment = Payment.forAgent(101L, 7L, 9L, 3L, 100_000, 1, 0, "order-1");
+        Payment payment = Payment.forAgent(101L, 7L, 9L, 3L, 100_000, 1, 0, "PIN", "order-1");
         when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
         when(refundRepository.findByPaymentId(1L)).thenReturn(Optional.empty());
         when(refundRepository.save(any(Refund.class))).thenAnswer(invocation -> invocation.getArgument(0));

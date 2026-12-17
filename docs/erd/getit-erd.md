@@ -275,6 +275,7 @@ erDiagram
     int unit_price
     int quantity
     int shipping_fee
+    varchar delivery_method "PIN|ONSITE|SHIPPING|OTHER"
     int total_amount
     int points_used
     varchar provider_idempotency_key UK
@@ -722,6 +723,7 @@ erDiagram
 | `unit_price` | `INT` | NOT NULL | — | — | 본인 | 체결 시각의 장당 단가 스냅샷. 더치 하락은 이 값을 바꾸지 않는다 |
 | `quantity` | `INT` | NOT NULL | — | — | 본인 | 매수 스냅샷 |
 | `shipping_fee` | `INT` | NOT NULL | — | — | 본인 | `SHIPPING`이면 3,000, 그 외 0 |
+| `delivery_method` | `VARCHAR(20)` | NULL | — | — | 비노출 | 선점할 때 정해진 거래방식 스냅샷(`ESCROW-AMT-001`). 수동구매·제안가 결제는 구매자가 고른 값, 자동구매는 서버가 고른 값이다. 주문은 이 값을 그대로 쓴다. V27 전에 만든 결제만 NULL이다 |
 | `total_amount` | `INT` | NOT NULL | — | — | 본인 | `unit_price × quantity + shipping_fee`. 카드 승인 요청 금액은 `total_amount - points_used`다(대사 축의 금액은 여전히 `total_amount` — 카드로 얼마를 냈는지가 아니라 매물 값 전체를 기준으로 삼는다) |
 | `points_used` | `INT` | NOT NULL, DEFAULT 0 | — | — | 본인 | 결제 시 사용한 포인트(2026-09-01 신설, `ESCROW-PT-005`). `0 <= points_used <= total_amount`. 이 값만큼 `point_transaction`(`PURCHASE_REDEMPTION`)이 함께 커밋되고, 환불 시 같은 값만큼 복원(`REDEMPTION_REVERSED`)한다. `total_amount`와 같으면 토스 승인 호출 자체가 없다 |
 | `provider_idempotency_key` | `VARCHAR(80)` | NULL | — | `ux_payment_provider_idem` | 비노출 | GETIT이 채번해 토스페이먼츠 호출마다 `Idempotency-Key` 헤더로 보내는 값. 선점 트랜잭션에서 커밋하고 이후 재시도·재시작은 항상 같은 값을 재사용한다 — 이 값이 토스페이먼츠 쪽 진짜 멱등성과 맞물려 이중 승인을 막는다(`docs/integrations/toss-payments-contract.md`) |
@@ -751,7 +753,7 @@ erDiagram
 | `quantity` | `INT` | NOT NULL | — | — | 본인 | 매수 |
 | `shipping_fee` | `INT` | NOT NULL | — | — | 본인 | 선택된 거래방식이 `SHIPPING`일 때만 3,000 |
 | `total_amount` | `INT` | NOT NULL | — | — | 본인 | `price × quantity + shipping_fee`. 정산액과 환불액이 모두 이 값이며 플랫폼 수수료는 0원 |
-| `delivery_method` | `VARCHAR(20)` | NOT NULL | — | — | 본인 | 교집합에서 `PIN → ONSITE → SHIPPING → OTHER` 순서로 서버가 고른 실제 거래방식 하나 |
+| `delivery_method` | `VARCHAR(20)` | NOT NULL | — | — | 본인 | 실제 거래방식 하나. `payment.delivery_method`를 옮겨 적는다. 자동구매는 교집합에서 `PIN → ONSITE → SHIPPING → OTHER` 순서로 서버가 고른다 |
 | `status` | `VARCHAR(30)` | NOT NULL, DEFAULT `'PAID'` | — | `ix_order_autoconfirm (status, created_at)` | 본인 | `PAID`·`TICKET_SENT`·`CONFIRMED`·`REFUND_PENDING`·`CANCELLED`·`DISPUTED`·`REFUNDED` |
 | `version` | `INT` | NOT NULL, DEFAULT 0 | — | — | 본인 | 변경 동시성 토큰 |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_order_autoconfirm` | 본인 | 체결 시각 |

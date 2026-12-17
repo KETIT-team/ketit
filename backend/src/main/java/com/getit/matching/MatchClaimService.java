@@ -145,6 +145,7 @@ public class MatchClaimService {
                 DutchPricer.unitPriceOf(listing, now),
                 agent.getQuantity(),
                 MatchRules.shippingFeeFor(deliveryMethod),
+                deliveryMethod,
                 ProviderOrderIds.next()));
 
         log.debug("선점 성립. listing={}, agent={}, payment={}, delivery={}",

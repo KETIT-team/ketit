@@ -118,7 +118,7 @@ class SettlementAfterDisputeTest {
 
         listingId = insertListing();
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                listingId, BUYER, null, 105_000, 2, 3_000, 0, "review-dispute", null, null));
+                listingId, BUYER, null, 105_000, 2, 3_000, "SHIPPING", 0, "review-dispute", null, null));
         orderId = orderRepository.saveAndFlush(Order.paid(
                 payment.getId(), listingId, BUYER, null,
                 105_000, 2, 3_000, TOTAL, "SHIPPING")).getId();

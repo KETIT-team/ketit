@@ -105,7 +105,7 @@ class ChatRetentionSchedulerTest {
                 VALUES (:seller,:session,'NORMAL',1,'RESERVED','VIP','["PIN"]',100000,110000,'SOLD',NOW(6),NOW(6))
                 """).param("seller", SELLER).param("session", session).update();
         long listing = jdbc.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
-        var payment = payments.saveAndFlush(Payment.forHuman(listing, BUYER, null, 100000, 1, 0, 0, "ret-" + UUID.randomUUID(), null, null));
+        var payment = payments.saveAndFlush(Payment.forHuman(listing, BUYER, null, 100000, 1, 0, "PIN", 0, "ret-" + UUID.randomUUID(), null, null));
         long order = orders.saveAndFlush(Order.paid(payment.getId(), listing, BUYER, null, 100000, 1, 0, 100000, "PIN")).getId();
         long room = new TransactionTemplate(transactions).execute(status -> opening.openForOrder(order, listing, BUYER));
         jdbc.sql("UPDATE `order` SET status = :status WHERE id = :id").param("status", orderStatus).param("id", order).update();
