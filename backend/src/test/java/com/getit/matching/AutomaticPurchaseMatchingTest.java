@@ -546,6 +546,7 @@ class AutomaticPurchaseMatchingTest {
         long held = insertAgent(a -> a.maxUnitPrice(100_000).userId(BUYER_2).paymentMethodId(CARD_2));
         jdbcClient.sql("UPDATE agent SET status = 'PAYMENT_PENDING' WHERE id = :id")
                 .param("id", held).update();
+        jdbcClient.sql("UPDATE agent SET expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE)").update();
 
         assertThat(expiryService.expire(idle)).isTrue();
         assertThat(expiryService.expire(held)).isFalse();

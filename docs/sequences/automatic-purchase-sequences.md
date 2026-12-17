@@ -136,7 +136,7 @@ sequenceDiagram
             else AVAILABLE
                 LM->>DB: 이 매물에서 에이전트 우선순위 재적용 — agent.created_at, agent.id
                 LM->>LM: 상세 매칭 — 좌석유형·좌석등급, 층, 앞번호 상한, 판매자 표기 연석, 거래방식 교집합, 판매자 평점
-                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:agentId AND status=ACTIVE
+                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:agentId AND status=ACTIVE AND version=읽은 값
                 alt 영향 행 0
                     LM->>LM: 이미 다른 매물에 선점됨. 후보 건너뜀
                 else 영향 행 1
@@ -194,7 +194,7 @@ sequenceDiagram
             alt 상세 매칭 불일치
                 LM->>LM: 다음 후보로
             else 일치
-                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:agentId AND status=ACTIVE
+                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:agentId AND status=ACTIVE AND version=읽은 값
                 alt 영향 행 0
                     LM->>LM: 다른 매물이 먼저 선점. 다음 후보로
                 else 영향 행 1
@@ -257,7 +257,7 @@ sequenceDiagram
             LM->>LM: 더치 단가 계산 — max 최저가와 시작가에서 하락폭 곱하기 경과 구간 수를 뺀 값. 체결 시각 계산. AP-MATCH-009
             Note right of LM: 계산값은 DB 에 갱신하지 않고 가격 이력 테이블도 두지 않는다
             LM->>DB: 후보 에이전트를 agent.created_at, agent.id 순으로 조회
-            LM->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:agentId AND status=ACTIVE
+            LM->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:agentId AND status=ACTIVE AND version=읽은 값
             alt 영향 행 1
                 LM->>DB: listing PAYMENT_PENDING, payment REQUESTED, 계산된 단가를 payment.unit_price 로 스냅샷. order.price 는 결과 트랜잭션에서 이 값을 복사한다
                 DB-->>LM: commit
@@ -382,7 +382,7 @@ sequenceDiagram
         Note over LM,DB: 다음 후보 선점 트랜잭션
         LM->>DB: SELECT listing FOR UPDATE. 상태 AVAILABLE 확인
         LM->>DB: 후보 에이전트를 agent.created_at, agent.id 순으로 조회. AP-MATCH-002
-        LM->>DB: UPDATE agent B SET status=PAYMENT_PENDING WHERE id=:B AND status=ACTIVE
+        LM->>DB: UPDATE agent B SET status=PAYMENT_PENDING, version+1 WHERE id=:B AND status=ACTIVE AND version=읽은 값
         LM->>DB: listing PAYMENT_PENDING, payment REQUESTED 신규 1건
         DB-->>LM: commit
     end
@@ -649,7 +649,7 @@ sequenceDiagram
         rect rgb(226, 240, 255)
             Note over SA,DB: 등록·수정 트랜잭션이 매물 행 잠금을 보유한 채 매칭까지 실행한다
             SA->>DB: SELECT listing FOR UPDATE. 잠금 획득
-            SA->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:A AND status=ACTIVE. 영향 행 1
+            SA->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:A AND status=ACTIVE AND version=읽은 값. 영향 행 1
             SA->>DB: listing AVAILABLE → PAYMENT_PENDING, payment REQUESTED 생성
             DB-->>SA: commit. 잠금 해제
         end
@@ -708,7 +708,7 @@ sequenceDiagram
             Note over M1,DB: L1 선점 트랜잭션
             M1->>DB: SELECT listing L1 FOR UPDATE. AVAILABLE 확인
             M1->>DB: 후보 에이전트 조회. 1순위는 에이전트 A
-            M1->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:A AND status=ACTIVE
+            M1->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:A AND status=ACTIVE AND version=읽은 값
             DB-->>M1: 영향 행 1. 계속 진행
             M1->>DB: listing L1 PAYMENT_PENDING, payment REQUESTED 생성
             DB-->>M1: commit
@@ -718,11 +718,11 @@ sequenceDiagram
             Note over M2,DB: L2 선점 트랜잭션
             M2->>DB: SELECT listing L2 FOR UPDATE. AVAILABLE 확인
             M2->>DB: 후보 에이전트 조회. 1순위는 같은 에이전트 A
-            M2->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:A AND status=ACTIVE
+            M2->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:A AND status=ACTIVE AND version=읽은 값
             DB-->>M2: 영향 행 0. 이미 PAYMENT_PENDING
             M2->>M2: 해당 후보를 건너뛴다
             alt 다음 후보 에이전트 있음
-                M2->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:B AND status=ACTIVE
+                M2->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:B AND status=ACTIVE AND version=읽은 값
                 M2->>DB: listing L2 PAYMENT_PENDING, payment REQUESTED 생성
             else 후보 전원 탈락
                 M2->>DB: 아무 상태도 바꾸지 않는다. listing L2 는 AVAILABLE 유지
@@ -738,14 +738,14 @@ sequenceDiagram
         TOSS-->>PO: 결과
     end
     Note over M2,DB: ux_payment_agent 와 ux_order_agent 가 에이전트당 결제·성공 주문 하나를 마지막으로 보장한다. AP-PAY-009
-    Note over M1,TOSS: 조건부 갱신을 통과한 트랜잭션만 결제를 계속한다. 에이전트 행에는 조회 잠금을 걸지 않는다
+    Note over M1,TOSS: 조건부 갱신을 통과한 트랜잭션만 결제를 계속한다. 에이전트 행에는 조회 잠금을 걸지 않는다. 대신 선점 직전에 payment_method 를 FOR SHARE 로 잡아 카드 해지와 잠금 순서를 맞춘다. SEQ-12
 ```
 
 확정 사항
 
 - 트랜잭션 경계: 매물마다 독립된 선점 트랜잭션 두 개.
 - 외부 호출 횟수: 승자 1회. 패한 매처는 다음 후보가 있으면 그 후보로 1회, 없으면 **0회**.
-- 상태 소유자: `agent ACTIVE → PAYMENT_PENDING`은 매칭 서비스이고, 조건부 `UPDATE`의 영향 행이 1인 트랜잭션만 계속한다. 0행이면 후보를 건너뛴다.
+- 상태 소유자: `agent ACTIVE → PAYMENT_PENDING`은 매칭 서비스이고, 조건부 `UPDATE`의 영향 행이 1인 트랜잭션만 계속한다. 0행이면 후보를 건너뛴다. 조건을 읽은 뒤 사용자가 수정해도 `version`이 달라 0행이고, 그 에이전트는 수정 커밋 뒤의 탐색이나 복구 스캔이 새 조건으로 다시 본다.
 
 > SEQ-11은 만료 스케줄러와 매칭 선점이 같은 에이전트를 두고 경쟁할 때 `PAYMENT_PENDING`이 우선한다는 것을 보인다. 요구사항: AP-REC-003, AP-REG-005, AP-MATCH-008.
 
@@ -768,7 +768,7 @@ sequenceDiagram
         par 매칭 레인
             rect rgb(226, 240, 255)
                 Note over LM,DB: 선점 트랜잭션. 매물 행 잠금 보유
-                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:id AND status=ACTIVE
+                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:id AND status=ACTIVE AND version=읽은 값
                 DB-->>LM: 영향 행 1
                 LM->>DB: listing PAYMENT_PENDING, payment REQUESTED 생성
                 DB-->>LM: commit
@@ -776,7 +776,7 @@ sequenceDiagram
         and 만료 레인
             rect rgb(226, 240, 255)
                 Note over EX,DB: 만료 트랜잭션. 상태 소유자 = 만료 스케줄러
-                EX->>DB: UPDATE agent SET status=EXPIRED WHERE id=:id AND status=ACTIVE
+                EX->>DB: UPDATE agent SET status=EXPIRED, version+1 WHERE id=:id AND status=ACTIVE AND expires_at 경과
                 DB-->>EX: 영향 행 0. 만료 스케줄러는 PAYMENT_PENDING 에이전트를 건드리지 않는다
                 DB-->>EX: commit. 아무 상태도 바꾸지 않는다
             end
@@ -788,7 +788,7 @@ sequenceDiagram
         par 만료 레인
             rect rgb(226, 240, 255)
                 Note over EX,NS: 만료 트랜잭션
-                EX->>DB: UPDATE agent SET status=EXPIRED WHERE id=:id AND status=ACTIVE
+                EX->>DB: UPDATE agent SET status=EXPIRED, version+1 WHERE id=:id AND status=ACTIVE AND expires_at 경과
                 DB-->>EX: 영향 행 1. agent ACTIVE → EXPIRED
                 EX->>NS: 만료 알림 저장
                 NS->>DB: INSERT notification
@@ -798,7 +798,7 @@ sequenceDiagram
         and 매칭 레인
             rect rgb(226, 240, 255)
                 Note over LM,DB: 선점 트랜잭션
-                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING WHERE id=:id AND status=ACTIVE
+                LM->>DB: UPDATE agent SET status=PAYMENT_PENDING, version+1 WHERE id=:id AND status=ACTIVE AND version=읽은 값
                 DB-->>LM: 영향 행 0. 후보를 건너뛴다
                 LM->>DB: listing 은 AVAILABLE 유지. payment 미생성
                 DB-->>LM: commit
@@ -810,6 +810,7 @@ sequenceDiagram
 
     Buyer->>API: PAYMENT_PENDING 에이전트에 수정·연장·취소 요청
     API-->>Buyer: 409 상태 충돌. status 와 version 을 바꾸지 않는다. AP-REG-005
+    Note over Buyer,DB: 요청이 ACTIVE 를 읽은 뒤 선점이나 만료가 먼저 커밋해도 409다. 선점과 만료가 version 을 올리므로 요청의 갱신이 0행이 된다
     Note over EX,API: 종결 상태 DONE·PAYMENT_FAILED·PAYMENT_METHOD_INVALID·CANCELLED·EXPIRED 에서 나가는 전이는 없다
 ```
 
@@ -843,6 +844,7 @@ sequenceDiagram
     rect rgb(226, 240, 255)
         Note over API,DB: TX1 결제수단 행 잠금과 참조 에이전트 정리. 외부 호출 0회
         API->>DB: SELECT payment_method FOR UPDATE. status=ACTIVE 와 version 일치 확인
+        Note right of DB: 잠금 순서는 카드, 에이전트다. 매칭 선점도 같은 순서라 서로 교착하지 않는다
         API->>DB: ix_agent_payment_method 로 참조 에이전트 조회
         API->>DB: ACTIVE 에이전트 → PAYMENT_METHOD_INVALID, 각 version 1 증가
         alt PAYMENT_PENDING 에이전트가 하나라도 있음
