@@ -816,6 +816,7 @@ describe('티켓 상세에서 들어온 자동구매 등록', () => {
     const router = createMemoryRouter([
       { path: '/agents', element: <p>자동구매 목록</p> },
       { path: '/listings/777', element: <p>티켓 상세</p> },
+      { path: '/trade/:orderId', element: <p>주문 상세</p> },
       { path: '*', element: <ApiAgentCreatePage /> },
     ], { initialEntries: ['/listings/777', path] })
     render(<RouterProvider router={router} />)
@@ -860,6 +861,25 @@ describe('티켓 상세에서 들어온 자동구매 등록', () => {
     expect(await screen.findByText('자동구매 목록')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/agents')
     expect(screen.queryByRole('dialog', { name: '입력 중인 내용을 삭제할까요?' })).not.toBeInTheDocument()
+  })
+
+  // 응답의 status는 즉시 탐색까지 끝난 값이다. 바로 결제됐는데 "등록했습니다"만 보이면 산 줄 모른다.
+  it.each([
+    ['DONE', 33, '/trade/33', '조건에 맞는 티켓이 있어 바로 결제했어요.'],
+    ['PAYMENT_FAILED', null, '/agents?sub=ended', '조건에 맞는 티켓을 찾았지만 구매하지 못했어요. 아래에서 이유를 확인해 주세요.'],
+    ['PAYMENT_PENDING', null, '/agents', '조건에 맞는 티켓을 찾아 결제 결과를 확인하고 있어요.'],
+    ['ACTIVE', null, '/agents', '자동구매를 등록했습니다.'],
+  ])('등록 응답이 %s면 그 결과를 알린다', async (status, orderId, destination, notice) => {
+    stubApi([])
+    vi.spyOn(tradeApi, 'createAutomaticPurchase').mockResolvedValue({ ...agent, status, orderId } as never)
+    const user = userEvent.setup()
+    const router = renderWithHistory('/agents/new?listing=777')
+    await pickCard(user)
+    await user.type(await screen.findByLabelText('장당 최대가격'), '9000')
+    await user.click(screen.getByRole('button', { name: '자동구매 등록하기' }))
+
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(destination))
+    expect(router.state.location.state).toEqual({ notice })
   })
 })
 

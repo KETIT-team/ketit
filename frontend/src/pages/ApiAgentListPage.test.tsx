@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import { catalogApi } from '../api/catalog'
@@ -128,6 +128,32 @@ describe('ApiAgentListPage 재등록 성공', () => {
       expect(screen.getByRole('button', { name: /진행 중/ })).toHaveAttribute('aria-pressed', 'true')
       expect(screen.getByRole('button', { name: /이전 기록/ })).toHaveAttribute('aria-pressed', 'false')
     })
+  })
+
+  it('다시 등록하자마자 결제됐으면 그 주문으로 옮긴다', async () => {
+    vi.spyOn(tradeApi, 'recreateAutomaticPurchase').mockResolvedValue({ ...agent, id: 99, status: 'DONE', orderId: 33 } as never)
+    vi.spyOn(tradeApi, 'automaticPurchases').mockResolvedValue({ items: [{ ...agent, status: 'EXPIRED' }], nextCursor: null, hasNext: false })
+    vi.spyOn(catalogApi, 'performance').mockResolvedValue({ id: 214, title: '레미제라블 내한공연' } as Awaited<ReturnType<typeof catalogApi.performance>>)
+    const router = createMemoryRouter([
+      { path: '/agents', element: <ApiAgentListPage /> },
+      { path: '/trade/:orderId', element: <p>주문 상세</p> },
+    ], { initialEntries: ['/agents?sub=ended'] })
+    render(<RouterProvider router={router} />)
+    await userEvent.click(await screen.findByRole('button', { name: '같은 조건으로 다시 등록' }))
+
+    expect(await screen.findByText('주문 상세')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/trade/33')
+    expect(router.state.location.state).toEqual({ notice: '조건에 맞는 티켓이 있어 바로 결제했어요.' })
+  })
+
+  it('다시 등록하자마자 결제가 실패했으면 이유가 있는 이전 기록에 남는다', async () => {
+    vi.spyOn(tradeApi, 'recreateAutomaticPurchase').mockResolvedValue({ ...agent, id: 99, status: 'PAYMENT_FAILED' } as never)
+    await renderWith('PAYMENT_FAILED')
+    await userEvent.click(screen.getByRole('button', { name: /이전 기록/ }))
+    await userEvent.click(screen.getByRole('button', { name: '같은 조건으로 다시 등록' }))
+
+    expect(await screen.findByText(/티켓을 찾았지만 구매하지 못했어요/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /이전 기록/ })).toHaveAttribute('aria-pressed', 'true')
   })
 })
 
