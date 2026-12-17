@@ -107,9 +107,9 @@ class ListingApiTest {
                 INSERT INTO performance
                   (id,kopis_id,title,venue_name,starts_on,ends_on,seat_grade_parsed,seat_grade_prices,created_at,updated_at)
                 VALUES
-                  (52001,'LIST52A','파싱성공 공연','공연장','2026-09-01','2027-09-30',TRUE,
+                  (52001,'LIST52A','파싱성공 공연','공연장','2026-09-01','2099-09-30',TRUE,
                    '{"VIP":132000,"R":99000}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
-                  (52002,'LIST52B','파싱실패 공연','공연장','2026-09-01','2027-09-30',FALSE,
+                  (52002,'LIST52B','파싱실패 공연','공연장','2026-09-01','2099-09-30',FALSE,
                    '{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """).update();
     }
@@ -145,7 +145,7 @@ class ListingApiTest {
                         .header("Authorization", "Bearer " + sellerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"performanceId":52002,"sessionStartsAt":"2027-09-12T19:30:00+09:00",
+                                {"performanceId":52002,"sessionStartsAt":"2099-09-12T19:30:00+09:00",
                                  "quantity":3,"seatType":"STANDING","seatGrade":"STANDING A",
                                  "entryNo":[11,12,13],"delivery":["ONSITE"],
                                  "type":"NORMAL","price":50000,"faceValue":60000}
@@ -237,7 +237,7 @@ class ListingApiTest {
                         .header("Authorization", "Bearer " + sellerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"performanceId":52001,"sessionStartsAt":"2027-09-12T19:30:00+09:00",
+                                {"performanceId":52001,"sessionStartsAt":"2099-09-12T19:30:00+09:00",
                                  "quantity":1,"seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12",
                                  "seatNumbers":[5],"delivery":["SHIPPING"],"type":"NORMAL","price":105000,
                                  "shippingFee":10000}
@@ -322,7 +322,7 @@ class ListingApiTest {
         mvc.perform(create()
                         .header("Authorization", "Bearer " + sellerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(reservedBodyAt("2030-01-05T19:30:00+09:00")))
+                        .content(reservedBodyAt("2100-01-05T19:30:00+09:00")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("SESSION_OUT_OF_PERIOD"));
 
@@ -512,7 +512,7 @@ class ListingApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"version":0,"type":"DUTCH","dutch":{"startPrice":100000,"floorPrice":60000,
-                                 "stepAmount":10000,"stepIntervalSec":600,"startedAt":"2027-09-01T15:00:00+09:00"}}
+                                 "stepAmount":10000,"stepIntervalSec":600,"startedAt":"2099-09-01T15:00:00+09:00"}}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("DUTCH"))
@@ -670,7 +670,7 @@ class ListingApiTest {
             int quantity, String seatNumbers, int price, boolean adjacent, Integer faceValue) {
 
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00",
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00",
                  "quantity":%d,"seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12",
                  "seatNumbers":%s,"sellerAttestedAdjacent":%s,"delivery":["PIN","SHIPPING"],
                  "type":"NORMAL","price":%d%s}
@@ -683,7 +683,7 @@ class ListingApiTest {
 
     private static String zoneBody(String zone) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[%d],
                  "zone":"%s","delivery":["PIN"],"type":"NORMAL","price":105000}
                 """.formatted(PARSED, ++zoneSeat, zone);
@@ -699,7 +699,7 @@ class ListingApiTest {
 
     private static String negotiableBody() {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"NORMAL","price":105000,"negotiable":true}
                 """.formatted(PARSED);
@@ -707,11 +707,11 @@ class ListingApiTest {
 
     private static String dutchBody(int startPrice, int floorPrice, int stepAmount, int stepIntervalSec) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["ONSITE"],"type":"DUTCH",
                  "dutch":{"startPrice":%d,"floorPrice":%d,"stepAmount":%d,"stepIntervalSec":%d,
-                          "startedAt":"2027-09-01T15:00:00+09:00"}}
+                          "startedAt":"2099-09-01T15:00:00+09:00"}}
                 """.formatted(PARSED, startPrice, floorPrice, stepAmount, stepIntervalSec);
     }
 }

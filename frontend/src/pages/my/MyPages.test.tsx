@@ -206,7 +206,8 @@ describe('내 정보 & 설정', () => {
     await user.click(screen.getByRole('button', { name: '카드 등록' }))
     await user.type(screen.getByLabelText('카드 별칭'), '자동구매 카드')
     await user.type(screen.getByLabelText('카드번호'), '1234567890624921')
-    await user.type(screen.getByLabelText('유효기간 연도'), '29')
+    // 지난 유효기간은 폼이 거절한다. 이 테스트는 연도를 보지 않으므로 지나지 않을 값을 쓴다.
+    await user.type(screen.getByLabelText('유효기간 연도'), '99')
     await user.type(screen.getByLabelText('유효기간 월'), '08')
     await user.type(screen.getByLabelText('카드 비밀번호 앞 2자리'), '12')
     await user.type(screen.getByLabelText('생년월일 또는 사업자등록번호'), '960101')
