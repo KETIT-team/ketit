@@ -10,6 +10,7 @@ import { ChevronLeftIcon } from '../AppShell/icons'
 import { DELIVERY_LABELS, parseZones, ZONE_MAX_COUNT, ZONE_MAX_LENGTH } from '../features/agents/agentConditions'
 import { withoutUnit } from '../features/common/withoutUnit'
 import { expiryCap, expiryProblem } from '../features/agents/agentExtension'
+import { afterRegistration } from '../features/agents/agentRegistered'
 import { IN_PROGRESS_STATUSES, ONE_PER_PERFORMANCE_CODE, ONE_PER_PERFORMANCE_MESSAGE } from '../features/agents/agentLimit'
 import Button from '../features/common/Button'
 import { buttonClass } from '../features/common/buttonStyles'
@@ -555,9 +556,10 @@ export default function ApiAgentCreatePage() {
       }
       // 결과를 모르는 재시도가 자동구매를 두 건 만들지 않도록 같은 본문엔 같은 키를 쓴다.
       // 대기 시간을 바꾸면 본문이 달라져 새 키가 나온다 — 다른 요청이니 그게 맞다.
-      await tradeApi.createAutomaticPurchase(token, body, mutationKey(createKey, body))
+      const created = await tradeApi.createAutomaticPurchase(token, body, mutationKey(createKey, body))
       saved.current = true
-      navigate('/agents', { replace: true, state: { notice: '자동구매를 등록했습니다.' } })
+      const { to, notice } = afterRegistration(created, '자동구매를 등록했습니다.')
+      navigate(to, { replace: true, state: { notice } })
     } catch (cause) {
       // 거절당했으면 접힌 칸을 연다. 422가 가리키는 필드가 접혀 있으면 무엇을 고치라는 건지
       // 알 방법이 없다 — 오류만 뜨고 고칠 칸은 안 보이는 화면이 된다.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { catalogApi } from '../api/catalog'
 import type { PerformanceSummary } from '../api/types'
 import { ApiError, createIdempotencyKey } from '../api/client'
@@ -14,6 +14,7 @@ import AgentRunningCard from '../features/agents/AgentRunningCard'
 import AgentEndedCard from '../features/agents/AgentEndedCard'
 import { PlusIcon } from '../AppShell/icons'
 import { recordAt, sessionAt } from '../features/common/datetime'
+import { afterRegistration } from '../features/agents/agentRegistered'
 import { extensionBlockedMessages, planExtension } from '../features/agents/agentExtension'
 import { ONE_PER_PERFORMANCE_CODE, ONE_PER_PERFORMANCE_MESSAGE } from '../features/agents/agentLimit'
 
@@ -60,6 +61,7 @@ const errorMessages: Record<string, string> = {
 export default function ApiAgentListPage({ showCreateAction = false }: { showCreateAction?: boolean }) {
   const { token } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const tab = params.get('sub') === 'ended' ? 'ended' : 'running'
   const setTab = (next: string) => setParams((prev) => {
@@ -162,12 +164,14 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
         const held = recreateAttempt.current
         const attempt = held?.id === id ? held : { id, body: { expiresAt: nextExpiry }, key: createIdempotencyKey() }
         recreateAttempt.current = attempt
-        await tradeApi.recreateAutomaticPurchase(token, id, attempt.body, attempt.key)
+        const recreated = await tradeApi.recreateAutomaticPurchase(token, id, attempt.body, attempt.key)
         recreateAttempt.current = null
-      }
-      setNotice(action === 'cancel' ? '자동구매를 취소했습니다.' : extension?.ok ? `만료 시각을 ${recordAt(extension.expiresAt)}까지 연장했습니다.` : '같은 조건으로 자동구매를 다시 등록했습니다.')
-      // 재등록된 자동구매는 ACTIVE라 진행 중 탭에 있다 — 지난 탭에 머물면 방금 만든 걸 볼 수 없다.
-      if (action === 'recreate') setTab('running')
+        const { to, notice } = afterRegistration(recreated, '같은 조건으로 자동구매를 다시 등록했습니다.')
+        if (recreated.orderId !== null) { navigate(to, { state: { notice } }); return }
+        setNotice(notice)
+        // 기다리는 중이면 진행 중 탭에, 바로 실패했으면 이유가 적힌 이전 기록 탭에 있다.
+        setTab(recreated.status === 'PAYMENT_FAILED' ? 'ended' : 'running')
+      } else setNotice(extension?.ok ? `만료 시각을 ${recordAt(extension.expiresAt)}까지 연장했습니다.` : '자동구매를 취소했습니다.')
       await load()
     } catch (cause) {
       // 4xx는 서버가 결과를 확정한 응답이다. 그 키를 계속 들고 있으면 같은 거절만 재생된다.
