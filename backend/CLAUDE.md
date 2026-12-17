@@ -20,7 +20,7 @@ ssh -i ~/J15B105T.pem ubuntu@j15b105.p.ssafy.io "sudo docker run --rm --network 
 
 `--network host`는 서버 방화벽이 막는 Testcontainers Ryuk 연결에 필요하다. 특정 태스크만 돌리려면 마지막 gradle 인자만 바꾼다(예: `test --tests "com.getit.account.*"`).
 
-로컬 실행(`bootRun`)은 `backend/.env`(`.env.example`을 복사)로 DB·시크릿을 채운다. 로컬 MySQL은 `docker-compose.yml`이 띄우지만, 통합 테스트는 이 컨테이너를 쓰지 않는다 — Testcontainers가 테스트마다 별도 MySQL을 띄운다(잠금·예약어·JSON·`DATETIME(6)` 동작을 H2로 대체하지 않는다).
+로컬 실행(`bootRun`)은 `backend/.env`(`.env.example`을 복사)로 DB·시크릿을 채운다. **`JWT_SECRET`은 각자 만든다** — 비었거나 예시 값(`change-me`)이면 로컬이든 운영이든 서버가 뜨지 않는다. 로컬 MySQL은 `docker-compose.yml`이 띄우지만, 통합 테스트는 이 컨테이너를 쓰지 않는다 — Testcontainers가 테스트마다 별도 MySQL을 띄운다(잠금·예약어·JSON·`DATETIME(6)` 동작을 H2로 대체하지 않는다).
 
 ## 패키지 구조
 
@@ -85,7 +85,7 @@ V60 ~       BE-3  매물·탐색
 
 ## 운영 제약
 
-**인스턴스가 하나라는 전제가 네 곳에 박혀 있다.** 늘리려면 넷을 한꺼번에 푼다 — 하나만 고치면 나머지가 조용히 깨진다.
+**인스턴스가 하나라는 전제가 다섯 곳에 박혀 있다.** 늘리려면 다섯을 한꺼번에 푼다 — 하나만 고치면 나머지가 조용히 깨진다.
 
 | 전제 | 어디 | 늘릴 때 필요한 것 |
 |---|---|---|
@@ -93,6 +93,7 @@ V60 ~       BE-3  매물·탐색
 | 채팅 브로커 | `ChatWebSocketConfig` — STOMP `/ws-chat`, `enableSimpleBroker("/sub")` | 인메모리 브로커라 인스턴스끼리 메시지가 건너가지 않는다. 외부 브로커(Relay) |
 | 분쟁 증빙 | `getit.evidence.root` (앱 서버 로컬 디스크) | 오브젝트 스토리지. 교체 지점은 `EvidenceStorage` 하나다 |
 | 채팅 이미지 원본 | `app.chat.image-dir` | 같음 |
+| 요청 횟수 제한 | `LoginAttemptLimit`(`ACC-AUTH-009`)·`SearchChatRateLimit`·`OcrRateLimit` — 서버 메모리 | 공유 저장소(Redis 등). 그대로 두면 상한이 서버 수만큼 늘어난다 |
 
 나머지 스케줄러(대사·만료·복구·자동확정·정산)도 같은 전제 위에 있다. 단 **정산 이체 발행만은 예외다** — `SettlementRepository.claimForTransfer`가 조건부 UPDATE로 선점하므로 여러 곳에서 동시에 돌아도 한 번만 나간다(`AP-ORDER-008`). 정산의 `UNKNOWN` 대사에는 선점이 없다.
 
@@ -105,4 +106,4 @@ SMS(솔라피)와 웹 푸시(VAPID) 둘 다 같은 패턴이다 — 필요한 �
 
 ## 테스트
 
-1110개 테스트, 110개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(2분) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.
+1128개 테스트, 113개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(2분) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.

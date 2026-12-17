@@ -52,6 +52,7 @@ public class AuthService {
     private final JwtProperties jwtProperties;
     private final TransactionTemplate transactionTemplate;
     private final AutoLinkedAccountProvisioner autoLinkedAccountProvisioner;
+    private final LoginAttemptLimit loginAttempts;
 
     /**
      * 존재하지 않는 이메일로 로그인했을 때 비교할 더미 해시.
@@ -74,7 +75,8 @@ public class AuthService {
             JwtTokenService tokenService,
             JwtProperties jwtProperties,
             PlatformTransactionManager transactionManager,
-            AutoLinkedAccountProvisioner autoLinkedAccountProvisioner) {
+            AutoLinkedAccountProvisioner autoLinkedAccountProvisioner,
+            LoginAttemptLimit loginAttempts) {
         this.userRepository = userRepository;
         this.sessionRepository = sessionRepository;
         this.verificationRepository = verificationRepository;
@@ -83,6 +85,7 @@ public class AuthService {
         this.jwtProperties = jwtProperties;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.autoLinkedAccountProvisioner = autoLinkedAccountProvisioner;
+        this.loginAttempts = loginAttempts;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -215,7 +218,8 @@ public class AuthService {
             // 남의 티켓 id를 내민 것이다. 위 트랜잭션이 커밋한 증가는 그대로 남는다.
             throw ApiException.of(ErrorCode.FORBIDDEN);
         }
-        transactionTemplate.executeWithoutResult(status -> applyPasswordReset(request));
+        String email = transactionTemplate.execute(status -> applyPasswordReset(request));
+        loginAttempts.forget(email);
     }
 
     /**
@@ -257,7 +261,7 @@ public class AuthService {
     }
 
     /** 두 번째 트랜잭션. 코드는 이미 맞았고, 여기서 티켓의 나머지 상태와 계정을 본다. */
-    private void applyPasswordReset(PasswordResetRequest request) {
+    private String applyPasswordReset(PasswordResetRequest request) {
         Instant now = Kst.now();
         PhoneVerification ticket = requireVerifiedTicket(
                 request.phoneVerificationId(), request.code(),
@@ -272,6 +276,7 @@ public class AuthService {
         // 뒤에 오는 엔터티 변경은 detach된 인스턴스에 찍혀 조용히 사라진다. 앞의 두 변경은
         // 이 호출의 flushAutomatically가 먼저 내보낸다.
         sessionRepository.revokeAllLive(user.getId(), now);
+        return user.getEmail();
     }
 
     /**
@@ -279,10 +284,19 @@ public class AuthService {
      *
      * <p>같은 자격증명으로 두 번 로그인하면 세션 두 건이 각자의 만료까지 함께 유효하다 —
      * 다중 기기 로그인은 허용이며 세션 목록 조회 경로는 만들지 않는다({@code ACC-AUTH-006}).
+     *
+     * <p>비밀번호를 대조하기 전에 시도 횟수를 센다({@code ACC-AUTH-009}). 가입된 계정은 요청에 적힌 글자가
+     * 아니라 <b>저장된 이메일</b>로 센다 — MySQL은 대소문자와 악센트를 구분하지 않아서, 적힌 대로 세면 표기만
+     * 바꿔 같은 계정을 계속 시도할 수 있다.
+     *
+     * @param address 요청을 보낸 주소
      */
     @Transactional
-    public TokenResponse login(LoginRequest request) {
+    public TokenResponse login(LoginRequest request, String address) {
         Optional<User> found = userRepository.findByEmail(request.email());
+        String email = found.map(User::getEmail).orElse(request.email());
+        Instant now = Kst.now();
+        loginAttempts.acquire(address, email, now);
         if (found.isEmpty()) {
             passwordEncoder.matches(request.password(), dummyHash);
             throw AuthErrors.authenticationFailed();
@@ -291,6 +305,7 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw AuthErrors.authenticationFailed();
         }
+        loginAttempts.succeeded(address, email, now);
         return issue(user.getId(), user.getRole());
     }
 

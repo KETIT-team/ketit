@@ -1,7 +1,7 @@
 # 계정·프로필·리뷰·알림 API 명세
 
 > 파생 원본: `docs/superpowers/specs/2026-08-25-getit-design.md` (§7.7, §9.4, §10, §11.3)
-> 요구사항: `docs/requirements/account-requirements.md` (동결된 35개 `ACC-*` ID + 웹 푸시의 `ACC-PUSH-001~005` 5개 + MO 문자 인증의 `ACC-PHONE-005` 1개 + 비밀번호 재설정의 `ACC-AUTH-008` 1개 + 프로필 사진의 `ACC-PROF-006` 1개, 총 43개)
+> 요구사항: `docs/requirements/account-requirements.md` (`ACC-*` 46개. 목록의 정본은 그 문서의 매니페스트 표다)
 > ERD: `docs/erd/getit-erd.md` (`user`, `linked_account`, `notification`, `seller_violation`, `point_transaction` 컬럼의 정본)
 > 형식 정본: `docs/api/trade-api.md` §1 (공통 규약). 이 문서는 그 규약을 그대로 따르고 다시 정의하지 않는다.
 > 작성일: 2026-08-27 · 상태: 동결(freeze)
@@ -287,12 +287,12 @@
 |---|---|---|
 | `MALFORMED_REQUEST` | 400 | 본문 파싱 실패, 스키마에 없는 필드 |
 | `AUTHENTICATION_FAILED` | 401 | **존재하지 않는 이메일과 틀린 비밀번호를 구분하지 않는 단일 응답.** 본문과 응답 시간 어느 쪽으로도 계정 존재 여부를 알 수 없다(`ACC-AUTH-003`) |
-| `RATE_LIMITED` | 429 | 로그인 시도 제한 초과 |
+| `RATE_LIMITED` | 429 | 로그인 시도 제한 초과(`ACC-AUTH-009`). 맞는 비밀번호도 거절하며 가입되지 않은 이메일도 같은 응답이다 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 
 계정 열거를 막기 위해 존재하지 않는 이메일에 대해서도 비밀번호 해시 비교와 같은 비용의 더미 연산을 수행한 뒤 같은 본문을 반환한다.
 
-- **요구사항**: ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006
+- **요구사항**: ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006, ACC-AUTH-009
 
 ### POST /api/auth/refresh
 
@@ -459,7 +459,7 @@
 | `RATE_LIMITED` | 429 | 그 인증 건의 확인 상한(10회) 초과. 코드 대조를 하지 않는다 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 
-- **요구사항**: ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005
+- **요구사항**: ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-AUTH-009, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005
 
 ---
 
@@ -1725,10 +1725,10 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | 엔드포인트 | 요구사항 |
 |---|---|
 | `POST /api/auth/signup` | ACC-AUTH-001, ACC-AUTH-002, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005, ACC-PROF-001 |
-| `POST /api/auth/login` | ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006 |
+| `POST /api/auth/login` | ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006, ACC-AUTH-009 |
 | `POST /api/auth/refresh` | ACC-AUTH-005, ACC-AUTH-006 |
 | `POST /api/auth/logout` | ACC-AUTH-005, ACC-AUTH-007 |
-| `POST /api/auth/password-reset` | ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
+| `POST /api/auth/password-reset` | ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-AUTH-009, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
 | `POST /api/phone-verifications` | ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
 | `POST /api/phone-verifications/{phoneVerificationId}/check` | ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-004, ACC-PHONE-005 |
 | `GET /api/users/me` | ACC-PROF-001, ACC-PROF-004, ACC-PROF-005, ACC-PROF-006, ACC-REV-006, ACC-VIBE-001, ACC-SANCT-001, ACC-SANCT-004 |
@@ -1766,6 +1766,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | ACC-AUTH-006 | `POST /api/auth/login`(세션 생성), `POST /api/auth/refresh`(회전, 404/409) |
 | ACC-AUTH-007 | `POST /api/auth/logout`(세션 폐기, 자연 멱등) |
 | ACC-AUTH-008 | `POST /api/auth/password-reset` — 코드 대조(403, 상한 1 소모)와 상한 초과(429), 번호로 회원 조회(404 `ACCOUNT_NOT_FOUND`), 부수효과 1~4(비밀번호 교체·인증 건 소진·세션 일괄 폐기·토큰 0개) |
+| ACC-AUTH-009 | `POST /api/auth/login` — 429 `RATE_LIMITED`. `POST /api/auth/password-reset` 성공은 그 계정의 기록을 지운다 |
 | ACC-PHONE-001 | `POST /api/phone-verifications`(발송 0회, 코드를 응답으로 내려줌), `POST .../check`(트랜잭션 밖 제공자 조회 1회, 도착이 확인될 때만 `verified_at` 기록) |
 | ACC-PHONE-002 | `phone_verification`(§1.7) — 접두사 + 6자리 원문, `expires_at = now + 5분`. 발급 상한(번호당 3분에 3건)과 조회 상한(`check_count` 10회) 모두 429 `RATE_LIMITED`. 조회 상한은 확인(§3)과 가입(§2) 두 경로가 함께 쓰고, 두 경로 모두 코드 불일치가 그 칸을 1 태운다. 409 `PHONE_CODE_EXPIRED`·`PHONE_CODE_DISCARDED` |
 | ACC-PHONE-003 | `POST /api/phone-verifications`의 409 `PHONE_NUMBER_TAKEN`(`SIGNUP`·`CHANGE`만), `POST .../check` 부수효과 4(교체는 확인 성립 시점에만), `POST /api/auth/signup` 부수효과 1 |

@@ -50,3 +50,7 @@ job의 "Trigger builds remotely" 토큰으로도 부를 수 있지만 그 경로
 
 `8080`이 방화벽에서 Anywhere로 열려 있어 Jenkins 로그인 화면이 평문 HTTP로 인터넷에 노출돼
 있다. 리버스 프록시(HTTPS) 뒤로 넣고 8080을 닫는 것이 맞다. 별도 과제로 둔다.
+
+그때까지 앱은 `Strict-Transport-Security` 헤더를 보내지 않는다(`SecurityConfig`). 이 헤더는 포트와 상관없이
+도메인 전체에 걸려서, 서비스를 다녀간 브라우저가 1년 동안 `http://<서버>:8080`에 들어가지 못한다. Jenkins를
+HTTPS 뒤로 옮긴 다음 켠다.
