@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| 대상 | 브라우저 푸시 서비스 (애플·구글·모질라). 표준 Web Push 규격이라 창구가 하나다 |
+| 대상 | 브라우저 푸시 서비스 (애플·구글·모질라·마이크로소프트). 표준 Web Push 규격이라 창구가 하나다 |
 | 라이브러리 | `dev.blanke.webpush:webpush:6.1.3` + `dev.blanke.webpush.jwt:webpush-jwt-nimbus:6.1.3` |
 | 근거 | `ACC-PUSH-001`~`ACC-PUSH-004`, `AP-NOTIFY-001`~`AP-NOTIFY-002` |
 | 실물 검증 | 2026-09-09 아이폰. 앱 종료 + 화면 잠금 상태에서 수신 확인. 표준 VAPID만으로 되며 애플 개발자 계정도 APNs 인증서도 필요 없었다 |
@@ -26,17 +26,37 @@
 
 **운영 키는 한 번 정하면 유지한다.** 교체하면 기존 구독이 전부 무효가 되어 모든 회원이 다시 권한을 허용해야 한다.
 
+## 허용하는 푸시 서비스
+
+`endpoint`는 브라우저가 준 값을 회원이 보내오는 것이고, 서버는 그 주소로 직접 요청한다. https이기만 하면 받아 주면 회원이 서버를 시켜 내부망이나 남의 서버를 부를 수 있다. 그래서 아래 호스트만 받는다(`ACC-PUSH-001`). 확인일: 2026-12-17.
+
+| 브라우저 | 호스트 | 근거 |
+|---|---|---|
+| 크롬·크로뮴 계열 | `fcm.googleapis.com` | [Chrome for Developers](https://developer.chrome.com/blog/web-push-interop-wins) |
+| 파이어폭스 | `*.push.services.mozilla.com` | [Mozilla autopush](https://mozilla-services.github.io/autopush-rs/http.html). 예시 주소는 `updates.push.services.mozilla.com`이고 주소가 바뀔 수 있다고 적혀 있어 뒷부분만 본다 |
+| 사파리 | `*.push.apple.com` | [Apple](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers) |
+| 엣지 | `*.notify.windows.com` | [Microsoft](https://learn.microsoft.com/en-us/windows/apps/design/shell/tiles-and-notifications/firewall-allowlist-config) |
+
+- 포트는 443만, 주소에 사용자 정보(`user@`)가 있으면 받지 않는다.
+- 막을 주소를 늘어놓지 않고 보낼 곳만 적는다. 내부 주소는 표기가 많고 도메인이 내부 IP를 가리키게 만들 수도 있다.
+- 등록할 때와 보내기 직전에 모두 확인한다. 이 규칙이 생기기 전에 저장된 구독이 남아 있을 수 있어서다. 그런 구독은 지우지 않고 건너뛰며 경고 로그를 남긴다.
+- 등록을 거절하면 호스트를 경고 로그에 남긴다. 새 브라우저가 다른 푸시 서비스를 쓰기 시작하면 이 로그로 알고 목록(`PushEndpoints`)에 더한다.
+
 ## 응답 처리
 
 | 상태코드 | 처리 |
 |---|---|
 | 201 · 200 | 성공. 대기줄 줄을 지운다 |
 | 404 · 410 | 구독이 없다. 그 `push_subscription` 행을 지운다(`ACC-PUSH-002`) |
+| 3xx | 따라가지 않고 실패로 센다. 따라가면 위에서 확인한 주소가 아닌 곳으로 요청이 나간다 |
+| 응답 없음 | 연결 3초, 응답까지 5초를 넘기면 요청을 취소하고 실패로 센다. 문자 발송과 같은 값이다 |
 | 그 외 4xx · 5xx | 5분 뒤 재시도. 5회를 넘기면 포기 시각(`abandoned_at`)을 남기고 행은 지우지 않는다 |
 
 재시도 큐를 따로 두지 않는다 — 실패한 `notification_delivery` 행 자체가 재시도 단위다. 알림함에 원본(`notification`)이 남아 있어 회원이 잃는 것이 없다.
 
-기기가 여러 대인 회원은 기기마다 한 번씩 보낸다. 일부 구독이 죽어 있고 일부가 살아 있는 것이 정상이며 각각 독립적으로 처리한다 — 죽은 구독을 지우는 것이 살아 있는 구독으로의 발송을 막지 않는다.
+기기가 여러 대인 회원은 기기마다 한 번씩 보낸다. 일부 구독이 죽어 있고 일부가 살아 있는 것이 정상이며 각각 독립적으로 처리한다 — 죽은 구독을 지우는 것도, 한 기기의 시간 초과도 나머지 기기로의 발송을 막지 않는다. 한 기기라도 받았으면 다시 보내지 않고, 모두 실패했을 때만 재시도한다.
+
+**대기줄은 한 줄씩 차례로 보낸다.** 그래서 한 곳이 응답하지 않으면 뒤의 알림이 문자까지 기다린다. 시간 제한이 없던 때에는 응답 없는 구독 하나로 60초가 지나도 네 건이 모두 남아 있었다(2026-12-16 실측). 보내는 동안에는 DB 트랜잭션을 열어 두지 않는다.
 
 ## 발송 파라미터
 

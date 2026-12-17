@@ -1552,6 +1552,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 ```
 
 - `endpoint`·`p256dh`·`auth`는 브라우저가 주는 이름을 그대로 쓴다.
+- `endpoint`는 브라우저 푸시 서비스의 주소여야 한다. 서버가 이 주소로 직접 요청을 보내기 때문이다(`ACC-PUSH-001`). 허용하는 호스트는 `docs/integrations/web-push-contract.md`가 정본이다.
 - `installationId`는 브라우저 설치에서 한 번 만들고 유지하는 16~64자 식별자다. endpoint가 갱신돼도 같은 설치의 이전 행을 교체하기 위해 사용한다.
 - `p256dh`·`auth`는 브라우저의 본문 암호화 재료다. **어떤 응답에도 되돌려주지 않는다.**
 
@@ -1573,7 +1574,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 |---|---|---|
 | `MALFORMED_REQUEST` | 400 | 스키마에 없는 필드 포함 |
 | `UNAUTHENTICATED` | 401 | 토큰 없음·만료 |
-| `VALIDATION_FAILED` | 422 | `endpoint`가 절대 https URL이 아니거나 512자 초과, `p256dh`·`auth`가 base64url 문자열이 아니거나 `installationId` 형식이 잘못됨 |
+| `VALIDATION_FAILED` | 422 | `endpoint`가 절대 https URL이 아니거나 512자 초과이거나 허용하지 않는 푸시 서비스(`fieldErrors[].code` = `UNSUPPORTED_PUSH_SERVICE`), `p256dh`·`auth`가 base64url 문자열이 아니거나 `installationId` 형식이 잘못됨 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 
 - **요구사항**: ACC-PUSH-001, ACC-PUSH-005

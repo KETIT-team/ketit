@@ -1,6 +1,10 @@
 package com.getit.notify;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -16,6 +20,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -24,6 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 구독 API 계약. 정본은 docs/api/account-api.md와 {@code ACC-PUSH-001}이다.
@@ -57,6 +64,9 @@ class PushSubscriptionApiTest {
 
     @Autowired
     private JwtTokenService tokenService;
+
+    @Autowired
+    private PushSubscriptionRepository subscriptions;
 
     private String ownerToken;
     private String otherToken;
@@ -208,6 +218,64 @@ class PushSubscriptionApiTest {
                 .andExpect(status().isUnprocessableEntity());
     }
 
+    /**
+     * 서버가 이 주소로 직접 요청을 보낸다. 아무 주소나 받으면 회원이 서버를 시켜 내부망이나
+     * 남의 서버를 부를 수 있다.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://127.0.0.1/push",
+            "https://169.254.169.254/latest/meta-data",
+            "https://push.example.com/abc",
+            "https://fcm.googleapis.com.example.com/fcm/send/abc",
+            "https://fcm.googleapis.com@example.com/fcm/send/abc",
+            "https://member@fcm.googleapis.com/fcm/send/abc",
+            "https://fcm.googleapis.com:8443/fcm/send/abc",
+            "https://storage.googleapis.com/abc",
+            "https://notpush.apple.com/abc",
+            "http://web.push.apple.com/abc"
+    })
+    @DisplayName("브라우저 푸시 서비스 주소가 아니면 422이고 저장하지 않는다")
+    void endpointOutsidePushServicesIsUnprocessable(String endpoint) throws Exception {
+        registerEndpoint(endpoint)
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors.length()").value(1))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("endpoint"));
+
+        assertThat(countSubscriptionsOf(OWNER)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://fcm.googleapis.com/fcm/send/abc",
+            "https://updates.push.services.mozilla.com/wpush/v2/abc",
+            "https://web.push.apple.com/abc",
+            "https://wns2-sg2p.notify.windows.com/w/?token=abc"
+    })
+    @DisplayName("크롬·파이어폭스·사파리·엣지가 쓰는 푸시 서비스 주소는 등록된다")
+    void knownPushServicesAreAccepted(String endpoint) throws Exception {
+        registerEndpoint(endpoint).andExpect(status().isNoContent());
+
+        assertThat(ownerOf(endpoint)).isEqualTo(OWNER);
+    }
+
+    @Test
+    @DisplayName("발송하는 사이 브라우저가 새 주소로 바꿨으면 새 구독은 지우지 않는다")
+    void goneResponseDoesNotDeleteReplacedSubscription() throws Exception {
+        register(ownerToken).andExpect(status().isNoContent());
+        String replacement = "https://web.push.apple.com/replacement";
+        WebPushSender sender = mock(WebPushSender.class);
+        when(sender.send(any(), anyString())).thenAnswer(sending -> {
+            registerEndpoint(replacement).andExpect(status().isNoContent());
+            return 410;
+        });
+
+        new WebPushChannel(subscriptions, sender, JsonMapper.builder().build()).send(OWNER,
+                NotificationDelivery.create(OWNER, "WEB_PUSH", 1L, "제목", "본문", "/", null, Instant.now()));
+
+        assertThat(ownerOf(replacement)).isEqualTo(OWNER);
+    }
+
     @Test
     @DisplayName("p256dh가 컬럼 길이를 넘으면 422다 — 500이 아니다")
     void oversizedP256dhIsUnprocessable() throws Exception {
@@ -232,6 +300,21 @@ class PushSubscriptionApiTest {
                                 {"endpoint":"%s","p256dh":"aGVsbG8","auth":"%s"}
                                 """.formatted(ENDPOINT, tooLong)))
                 .andExpect(status().isUnprocessableEntity());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions registerEndpoint(String endpoint)
+            throws Exception {
+        return mockMvc.perform(post("/api/push/subscriptions")
+                .header("Authorization", "Bearer " + ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"endpoint":"%s","p256dh":"aGVsbG8","auth":"YXV0aA","installationId":"%s"}
+                        """.formatted(endpoint, INSTALLATION)));
+    }
+
+    private long countSubscriptionsOf(long userId) {
+        return jdbcClient.sql("SELECT COUNT(*) FROM push_subscription WHERE user_id = :u")
+                .param("u", userId).query(Long.class).single();
     }
 
     private org.springframework.test.web.servlet.ResultActions register(String token)

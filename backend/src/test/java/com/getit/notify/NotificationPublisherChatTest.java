@@ -2,6 +2,7 @@ package com.getit.notify;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -66,12 +67,11 @@ class NotificationPublisherChatTest {
         when(notifications.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(deliveries.findByUserIdAndChannelAndDedupKey(7L, "WEB_PUSH", "CHAT_ROOM:12"))
                 .thenReturn(Optional.of(pending));
+        when(deliveries.refresh(any(), eq("CHAT_ROOM:12"), eq("판매자님의 새 메시지"),
+                eq("가장 최근 메시지"), eq("/chat/12"), any())).thenReturn(1);
 
         publisher.notifyChatMessage(7L, 12L, "판매자님의 새 메시지", "가장 최근 메시지");
 
-        assertThat(pending.getTitle()).isEqualTo("판매자님의 새 메시지");
-        assertThat(pending.getBody()).isEqualTo("가장 최근 메시지");
-        assertThat(pending.getPath()).isEqualTo("/chat/12");
         verify(deliveries, never()).save(any());
     }
 

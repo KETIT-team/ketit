@@ -8,6 +8,8 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,9 +18,14 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p><b>등록은 멱등이다.</b> 브라우저는 재구독 시 같은 {@code endpoint}를 준다. 멱등이 아니면
  * 같은 기기의 행이 쌓여 알림이 여러 번 간다.
+ *
+ * <p>{@code endpoint}는 서버가 나중에 직접 요청을 보내는 주소다. 브라우저 푸시 서비스가 아니면
+ * 받지 않는다({@link PushEndpoints}).
  */
 @Service
 public class PushSubscriptionService {
+
+    private static final Logger log = LoggerFactory.getLogger(PushSubscriptionService.class);
 
     /** base64url 문자만. 브라우저가 주는 키 형식이다. */
     private static final Pattern BASE64URL = Pattern.compile("^[A-Za-z0-9_-]+=*$");
@@ -85,6 +92,13 @@ public class PushSubscriptionService {
         } else if (request.endpoint().length() > 512) {
             errors.add(new FieldErrorItem("endpoint", "TOO_LONG",
                     "endpoint는 512자를 넘을 수 없습니다."));
+        } else if (!PushEndpoints.isAllowed(request.endpoint())) {
+            // 새 브라우저가 다른 푸시 서비스를 쓰기 시작하면 이 로그로 안다. 주소 전체는 그 기기로
+            // 알림을 보낼 수 있는 값이라 호스트만 남긴다.
+            log.warn("허용하지 않는 푸시 서비스라 등록을 거절했다. host={}",
+                    URI.create(request.endpoint()).getHost());
+            errors.add(new FieldErrorItem("endpoint", "UNSUPPORTED_PUSH_SERVICE",
+                    "지원하지 않는 푸시 서비스 주소입니다."));
         }
         if (request.p256dh() == null || !BASE64URL.matcher(request.p256dh()).matches()) {
             errors.add(new FieldErrorItem("p256dh", "NOT_BASE64URL",

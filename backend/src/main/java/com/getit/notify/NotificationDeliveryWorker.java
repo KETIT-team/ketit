@@ -15,8 +15,11 @@ import org.springframework.stereotype.Component;
  * 대기 건수가 한도를 넘으면 경고 로그를 남긴다. {@code getit.scheduling.enabled=false}로
  * 끄면 발송이 전혀 일어나지 않는다.
  *
- * <p>PK만 읽어 줄마다 {@link NotificationDeliveryService}에 넘긴다. 거기서 자기 트랜잭션이
- * 열리므로 한 줄의 실패가 나머지를 되돌리지 않는다({@code AutoConfirmScheduler}와 같은 방식).
+ * <p>PK만 읽어 줄마다 {@link NotificationDeliveryService}에 넘긴다. 줄마다 결과를 따로
+ * 커밋하므로 한 줄의 실패가 나머지를 되돌리지 않는다({@code AutoConfirmScheduler}와 같은 방식).
+ *
+ * <p>차례로 하나씩 보낸다. 그래서 채널 구현은 응답 대기에 상한을 둬야 한다 — 한 곳이 응답하지
+ * 않으면 뒤에 선 줄이 전부 기다린다.
  */
 @Component
 @ConditionalOnProperty(name = "getit.scheduling.enabled", havingValue = "true",
