@@ -38,6 +38,18 @@ describe('offer notifications', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 
+  it('확인 신호가 늦어 서버가 끊은 것은 거절이 아니므로 다시 붙는다', () => {
+    renderHook(() => useOfferUpdates('token', '/sub/price-offers/1', vi.fn()))
+    const client = vi.mocked(Client).mock.instances[0]
+
+    act(() => client.onStompError({ headers: { message: 'Session closed.' } } as never))
+    act(() => client.onWebSocketClose({} as never))
+
+    // 멈추지 않으면 stompjs가 reconnectDelay 뒤에 알아서 다시 붙는다.
+    expect(client.deactivate).not.toHaveBeenCalled()
+    expect(client.reconnectDelay).not.toBe(0)
+  })
+
   it('끊김은 세 번까지 다시 붙어 보고 그 다음에 포기한다', () => {
     const refresh = vi.fn()
     renderHook(() => useOfferUpdates('token', '/sub/price-offers/1', refresh))

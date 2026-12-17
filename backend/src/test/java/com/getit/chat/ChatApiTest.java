@@ -36,6 +36,7 @@ import tools.jackson.databind.*;
 // "다른 전송이 진행 중이라 버퍼에 남았다"(Another send already in progress)가 이 클래스 로그에 찍힌다.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"getit.scheduling.enabled=false",
+                "app.chat.heartbeat=PT0.5S",
                 "logging.level.org.springframework.web.socket.messaging.StompSubProtocolHandler=DEBUG",
                 "logging.level.org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator=TRACE"})
 @AutoConfigureMockMvc
@@ -149,6 +150,57 @@ class ChatApiTest {
         assertThat(chatNotifications()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT body FROM notification WHERE type='CHAT_MESSAGE_RECEIVED'")
                 .query(String.class).single()).isEqualTo("나간 뒤");
+    }
+
+    /**
+     * 휴대폰이 터널에 들어가면 끊겼다는 신호도 오지 않는다. 알아채지 못하면 그 사람은 계속 "보고 있다"로 남고
+     * 새 메시지 푸시가 나가지 않는다({@code OFFER-CHAT-012}).
+     */
+    @Test
+    void silentlyLostConnectionStopsCountingAsWatching() throws Exception {
+        try (var socket = new RawStompClient(port)) {
+            socket.connect(seller, 500);
+            socket.await("CONNECTED");
+            socket.send("SUBSCRIBE\nid:lost\ndestination:/sub/chat-rooms/" + roomId + "\n\n");
+            awaitViewing(true);
+
+            socket.freeze();
+            awaitViewing(false);
+
+            send(buyer, "{\"type\":\"TEXT\",\"text\":\"끊긴 뒤\"}").andExpect(status().isCreated());
+            assertThat(chatNotifications()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void quietButAliveConnectionKeepsWatching() throws Exception {
+        try (var socket = new RawStompClient(port)) {
+            socket.connect(seller, 500);
+            assertThat(socket.await("CONNECTED")).contains("heart-beat:500,500");
+            socket.send("SUBSCRIBE\nid:alive\ndestination:/sub/chat-rooms/" + roomId + "\n\n");
+            awaitViewing(true);
+
+            // 확인 신호 세 번 치(1.5초)보다 오래 신호만 보낸다.
+            for (int i = 0; i < 12; i++) {
+                Thread.sleep(250);
+                socket.sendHeartbeat();
+            }
+
+            assertThat(presence.isViewing(roomId, SELLER)).isTrue();
+            assertThat(socket.closed).isNotDone();
+        }
+    }
+
+    /** 화면은 이 문구로 "권한 없음"과 "확인 신호가 늦어 끊김"을 구분해 뒤의 것만 다시 연결한다(offer-chat-api.md §5.1). */
+    @Test
+    void heartbeatTimeoutTellsClientWhyItClosed() throws Exception {
+        try (var socket = new RawStompClient(port)) {
+            socket.connect(seller, 500);
+            socket.await("CONNECTED");
+
+            assertThat(socket.await("ERROR")).contains("message:Session closed.");
+            socket.closed.get(10, TimeUnit.SECONDS);
+        }
     }
 
     /**
