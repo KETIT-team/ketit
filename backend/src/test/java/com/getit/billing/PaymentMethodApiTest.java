@@ -52,7 +52,7 @@ class PaymentMethodApiTest {
     private static final long PERFORMANCE = 4101L;
     private static final long SESSION = 4201L;
     private static final String CARD = """
-            "cardNumber":"1005760000008096","cardExpirationYear":"28",
+            "cardNumber":"1005760000008096","cardExpirationYear":"99",
             "cardExpirationMonth":"07","cardPassword":"12","customerIdentityNumber":"960101"
             """.replace("\n", "");
 
@@ -250,7 +250,7 @@ class PaymentMethodApiTest {
                         .header("Idempotency-Key", "key-bad-card")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"cardNumber":"1234","cardExpirationYear":"28",
+                                {"cardNumber":"1234","cardExpirationYear":"99",
                                  "cardExpirationMonth":"07","cardPassword":"12",
                                  "customerIdentityNumber":"960101","alias":"신한"}
                                 """))
@@ -271,7 +271,7 @@ class PaymentMethodApiTest {
                         .header("Idempotency-Key", "key-checksum")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"cardNumber":"1005760000008098","cardExpirationYear":"28",
+                                {"cardNumber":"1005760000008098","cardExpirationYear":"99",
                                  "cardExpirationMonth":"07","cardPassword":"12",
                                  "customerIdentityNumber":"960101","alias":"신한"}
                                 """))
@@ -290,7 +290,7 @@ class PaymentMethodApiTest {
                         .header("Idempotency-Key", "key-bad-month")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"cardNumber":"1005760000008096","cardExpirationYear":"28",
+                                {"cardNumber":"1005760000008096","cardExpirationYear":"99",
                                  "cardExpirationMonth":"13","cardPassword":"12",
                                  "customerIdentityNumber":"960101","alias":"신한"}
                                 """))
@@ -310,7 +310,7 @@ class PaymentMethodApiTest {
 
         mockMvc.perform(patchMethod(id, "key-replace-bad-patch", """
                         {"version":0,"cardNumber":"1005760000008096",\
-                        "cardExpirationYear":"28","cardExpirationMonth":"13",\
+                        "cardExpirationYear":"99","cardExpirationMonth":"13",\
                         "cardPassword":"12","customerIdentityNumber":"960101"}"""))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));

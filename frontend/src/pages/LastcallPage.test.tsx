@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useNavigate } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { StoreProvider } from '../data/store'
 
@@ -11,6 +11,15 @@ import { StoreProvider } from '../data/store'
 function renderPage(path = '/lastcall') {
   return render(<StoreProvider><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></StoreProvider>)
 }
+
+// 목업 공연은 2026년 9월에 놓여 있고 화면은 오늘이 든 달을 연다. 시계를 그 달에 고정하지
+// 않으면 10월부터 빈 달력이 열려 전부 깨진다. 타이머는 그대로 두고 날짜만 고정한다.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-09-01T12:00:00+09:00'))
+})
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('LastcallPage', () => {
   it('keeps the dated lastcall list on the standalone page', () => {

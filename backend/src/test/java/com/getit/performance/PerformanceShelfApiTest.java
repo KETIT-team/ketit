@@ -75,11 +75,11 @@ class PerformanceShelfApiTest {
                             VALUES(:id,CONCAT('shelf',:id,'@example.test'),'x',CONCAT('선반',:id),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                             """).param("id", id).update();
         }
-        insertPerformance(WITH_LISTING, 'A', "매물 있는 공연", "2026-12-01", "2026-12-31");
-        insertPerformance(SOLD_OUT, 'B', "매물 없는 공연", "2026-12-01", "2026-12-31");
+        insertPerformance(WITH_LISTING, 'A', "매물 있는 공연", "2099-12-01", "2099-12-31");
+        insertPerformance(SOLD_OUT, 'B', "매물 없는 공연", "2099-12-01", "2099-12-31");
         insertPerformance(ENDED, 'C', "끝난 공연", "2026-01-01", "2026-01-31");
 
-        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (59201,:p,'2026-12-01 10:00:00',UTC_TIMESTAMP(6))")
+        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (59201,:p,'2099-12-01 10:00:00',UTC_TIMESTAMP(6))")
                 .param("p", WITH_LISTING).update();
         insertListing(59301, 59201, 40000, "NORMAL");
         insertListing(59302, 59201, 52000, "NORMAL");

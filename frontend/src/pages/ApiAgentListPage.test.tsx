@@ -9,9 +9,11 @@ import ApiAgentListPage from './ApiAgentListPage'
 
 vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ token: 'access-token' }) }))
 
+// 진행 중인 자동구매의 만료는 언제나 앞으로 올 시각이다. 날짜를 박아 두면 그날이 지난 뒤로
+// 카드가 `만료됨`을 그려 탭 구분 테스트가 깨진다.
 const agent: AutomaticPurchase = {
   id: 41, performanceId: 214, sessionId: null, maxUnitPrice: 90000, quantity: 1, paymentMethodId: 9,
-  expiresAt: '2026-09-30T20:00:00+09:00', status: 'ACTIVE', version: 0, seatType: null, seatGrades: [],
+  expiresAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString(), status: 'ACTIVE', version: 0, seatType: null, seatGrades: [],
   minFloor: null, maxFloor: null, zones: [], minRowNo: null, maxRowNo: null, minFrontNumber: null, maxFrontNumber: null, adjacentOnly: false, deliveryMethods: [], minSellerReviewScore: null,
   createdAt: '2026-09-20T10:00:00+09:00', orderId: null, sourceAgentId: null,
 }
