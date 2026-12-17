@@ -347,6 +347,8 @@ pipeline {
                     cp deploy/docker-compose.yml deploy/nginx.conf \
                        deploy/.env.example deploy/.env.dev.example \
                        "${STACK_DIR}/deploy/"
+                    mkdir -p "${STACK_DIR}/deploy/backup"
+                    cp deploy/backup/backup.sh "${STACK_DIR}/deploy/backup/"
 
                     # index.html 같은 루트 파일은 교체하되 assets는 보존한다. 배포 전에 화면을
                     # 열어 둔 브라우저는 이전 해시 청크를 나중에 요청할 수 있다. assets까지 먼저
@@ -362,6 +364,24 @@ pipeline {
                     mkdir -p "${STACK_DIR}/deploy/web"
                     find "${STACK_DIR}/deploy/web" -mindepth 1 -maxdepth 1 ! -name assets -exec rm -rf {} +
                     cp -r frontend/dist/. "${STACK_DIR}/deploy/web/"
+                '''
+            }
+        }
+
+        // 새 백엔드는 뜨면서 DB 구조를 바꾼다(Flyway). 되돌릴 지점을 그 직전에 남기고, 남기지 못하면
+        // 배포하지 않는다. 되돌리는 순서는 deploy/backup/README.md에 있다.
+        stage('배포 전 백업') {
+            when { expression { env.TARGET_ENV != 'none' } }
+            steps {
+                // --no-deps가 없으면 compose가 백업보다 먼저 새 설정으로 MySQL을 다시 만들 수 있다.
+                sh '''
+                    set -e
+                    if ! docker volume inspect "${COMPOSE_PROJECT}_mysql-data" > /dev/null 2>&1; then
+                        echo "DB 볼륨이 아직 없다. 첫 배포라 백업할 것이 없다."
+                        exit 0
+                    fi
+                    cd "${STACK_DIR}/deploy"
+                    docker compose --env-file "${ENV_FILE}" -p "${COMPOSE_PROJECT}" run --rm --no-deps -T backup now deploy
                 '''
             }
         }
