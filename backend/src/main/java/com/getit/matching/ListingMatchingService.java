@@ -49,7 +49,12 @@ public class ListingMatchingService {
      * 에이전트 트리거 — 등록·수정·연장 직후 기존 매물을 훑는다(SEQ-01, {@code AP-MATCH-001}).
      *
      * <p>후보 매물을 오래된 순으로 돌며 매물마다 별도 트랜잭션으로 선점을 시도하고, 하나라도
-     * 성립하면 멈춘다. 에이전트 하나는 매물 하나만 산다.
+     * 성립하면 멈춘다.
+     *
+     * <p><b>찾은 매물은 이 에이전트가 아니라 먼저 기다린 사람부터 산다</b>({@code AP-MATCH-003}). 매물의 값이
+     * 내려간 직후처럼 아직 짝을 못 찾은 매물에는 앞사람이 있을 수 있다. 앞사람이 사 가면 이 에이전트는
+     * 계속 기다리고 다음 매물은 복구 스캔이 준다 — 등록 요청 하나가 남의 카드 승인을 줄줄이 기다리지
+     * 않는다.
      *
      * <p>조건이 맞는 매물만 잠근다. 후보가 수백 건이어도 등록 요청이 매물마다 트랜잭션을 열거나 남이
      * 사고 있는 매물을 기다리지 않는다. 잠근 뒤에 {@link MatchClaimService}가 같은 조건을 다시 본다.
@@ -68,7 +73,7 @@ public class ListingMatchingService {
             if (!MatchRules.matches(agent, candidate, now)) {
                 continue;
             }
-            Optional<Long> paymentId = claimService.claimForAgent(candidate.id(), agentId, now);
+            Optional<Long> paymentId = claimService.claimBestAgentInNewTransaction(candidate.id(), now);
             if (paymentId.isPresent()) {
                 // 커밋 이후다. 여기서부터 외부 호출이 나간다.
                 paymentOrchestrator.authorize(paymentId.get());

@@ -928,7 +928,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 | 즉시 탐색 결과 | 응답 `status` | 응답 `payment` / `orderId` |
 |---|---|---|
-| 체결 매물 없음 | `ACTIVE` | `payment: null`, `orderId: null` |
+| 체결 매물 없음, 또는 먼저 등록된 에이전트가 체결 | `ACTIVE` | `payment: null`, `orderId: null` |
 | 체결되어 승인이 성공 | `DONE` | `payment.state = PAID`, `orderId` non-null |
 | 체결되었으나 승인이 명확히 거절 | `PAYMENT_FAILED` | `payment.state = FAILED`, `orderId: null` |
 | 체결되었고 제공자 응답이 불명확해 대사가 필요 | `PAYMENT_PENDING` | `payment.state = AWAITING_RESULT`, `orderId: null` |

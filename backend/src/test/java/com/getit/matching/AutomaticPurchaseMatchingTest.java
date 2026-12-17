@@ -436,6 +436,68 @@ class AutomaticPurchaseMatchingTest {
     }
 
     @Test
+    @DisplayName("새로 등록한 사람이 남아 있던 매물을 찾아도 먼저 기다린 사람이 산다 (AP-MATCH-003)")
+    void registrationGivesListingToOlderAgent() throws Exception {
+        long l1 = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(600)));
+        long l2 = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(60)));
+        long older = insertAgent(a -> a.createdAt(Instant.now().minusSeconds(300)));
+        approvalSucceeds();
+
+        mockMvc.perform(post("/api/automatic-purchases")
+                        .header("Authorization", "Bearer " + tokenService.issueAccessToken(BUYER_2, Role.USER))
+                        .header("Idempotency-Key", "older-first-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"performanceId":%d,"maxUnitPrice":100000,"quantity":1,
+                                 "paymentMethodId":%d,"expiresAt":"%s"}
+                                """.formatted(PERFORMANCE, CARD_2, plusHours(3))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.orderId").isEmpty());
+
+        assertThat(agentStatus(older)).isEqualTo("DONE");
+        assertThat(paymentRepository.findByAgentId(older).orElseThrow().getListingId()).isEqualTo(l1);
+        assertThat(listingStatus(l2)).isEqualTo("AVAILABLE");
+        verify(cardPaymentGateway, times(1)).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+        assertThat(notificationCount(BUYER, "PURCHASE_DONE")).isEqualTo(1);
+        assertThat(notificationCount(BUYER_2, "PURCHASE_DONE")).isZero();
+    }
+
+    @Test
+    @DisplayName("먼저 기다린 사람에게 매물을 내준 새 에이전트는 다음 복구 스캔이 다음 매물을 찾아 준다")
+    void recoveryScanServesAgentThatYielded() {
+        insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(600)));
+        long l2 = insertListing(l -> l.price(100_000).createdAt(Instant.now().minusSeconds(60)));
+        insertAgent(a -> a.createdAt(Instant.now().minusSeconds(300)));
+        long newer = insertAgent(a -> a.userId(BUYER_2).paymentMethodId(CARD_2));
+        approvalSucceeds();
+        matchingService.matchForAgent(newer);
+        assertThat(agentStatus(newer)).isEqualTo("ACTIVE");
+
+        recoveryScanner().scan();
+
+        assertThat(paymentRepository.findByAgentId(newer).orElseThrow().getListingId()).isEqualTo(l2);
+        assertThat(agentStatus(newer)).isEqualTo("DONE");
+    }
+
+    @Test
+    @DisplayName("먼저 기다린 사람의 카드가 거절되면 새로 등록한 사람이 이어서 산다")
+    void registrationFallsBackWhenOlderAgentIsDeclined() {
+        long listingId = insertListing(l -> l.price(100_000));
+        long older = insertAgent(a -> a.createdAt(Instant.now().minusSeconds(300)));
+        long newer = insertAgent(a -> a.userId(BUYER_2).paymentMethodId(CARD_2));
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.FAILED, null))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-ok"));
+
+        matchingService.matchForAgent(newer);
+
+        assertThat(agentStatus(older)).isEqualTo("PAYMENT_FAILED");
+        assertThat(agentStatus(newer)).isEqualTo("DONE");
+        assertThat(listingStatus(listingId)).isEqualTo("SOLD");
+    }
+
+    @Test
     @DisplayName("매수가 다르거나 상한을 넘으면 체결되지 않는다")
     void prefilterExcludes() {
         long listingId = insertListing(l -> l.price(100_000).quantity(2));

@@ -213,6 +213,7 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
 - **AP-MATCH-002** 매물에서 시작한 매칭은 후보 에이전트를 `agent.created_at ASC, agent.id ASC`로 확인한다.
 - **AP-MATCH-003** 에이전트에서 시작한 매칭과 복구 스캔은 매물을 `listing.created_at ASC, listing.id ASC`로 확인하고, 각 매물에서 전체 에이전트 우선순위를 다시 적용한다.
   - 따라서 새 에이전트가 오래된 매물을 발견해도 더 먼저 등록된 에이전트가 있으면 그 에이전트가 체결된다.
+  - 새 에이전트의 탐색은 누가 샀든 한 건이 체결되면 끝난다. 등록 요청 하나가 다른 사람의 카드 승인을 여러 번 기다리지 않게 하려는 것이고, 남은 매물은 복구 스캔이 잇는다.
   - 에이전트는 공연 하나에만 걸리므로(`AP-REG-001`) 복구 스캔이 공연별로 나눠 확인해도 이 순서는 같다.
 - **AP-MATCH-004** SQL 후보 선별은 같은 공연, 선택된 경우의 회차, 정확히 일치하는 매수, `max_unit_price >= current_unit_price`, 에이전트 `ACTIVE`, 매물 `AVAILABLE`만 사용한다.
   - 전부 인덱스 조건이며 자식 테이블 JOIN을 만들지 않는다. 남은 후보는 **건수를 자르지 않고** 상세 매칭이 순서대로 확인한다. 앞쪽 후보가 상세 조건에서 떨어졌을 때 잘린 뒤쪽의 맞는 후보를 놓치지 않기 위해서다.
