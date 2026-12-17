@@ -105,4 +105,4 @@ SMS(솔라피)와 웹 푸시(VAPID) 둘 다 같은 패턴이다 — 필요한 �
 
 ## 테스트
 
-1074개 테스트, 110개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(2분) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.
+1096개 테스트, 110개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(2분) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.

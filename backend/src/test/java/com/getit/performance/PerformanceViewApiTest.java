@@ -301,6 +301,48 @@ class PerformanceViewApiTest {
     }
 
     @Test
+    @DisplayName("PERF-VIEW-002·005: 개수 제한은 거래 가능 여부와 장르를 거른 뒤에 건다")
+    void limitAppliesAfterEligibilityAndGenre() throws Exception {
+        long musical = performanceWithListing(MUSICAL, 'C', 58202, 58303, "뮤지컬");
+        long play = performanceWithListing(PLAY, 'D', 58203, 58304, "연극");
+        recordViewers(SOLD_OUT, 9);
+        recordViewers(play, 5);
+        recordViewers(musical, 3);
+
+        // 조회가 가장 많은 공연은 매물이 없다. 먼저 자르면 빈 목록이 나온다.
+        mvc.perform(get("/api/performances/popular").param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].performanceId").value(play));
+        mvc.perform(get("/api/performances/popular").param("limit", "1").param("genre", "뮤지컬"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].performanceId").value(musical));
+    }
+
+    @Test
+    @DisplayName("PERF-VIEW-002: 조회한 회원 수가 같으면 공연 번호순이고 매물 집계는 공연마다 따로다")
+    void tiesAreOrderedByIdWithTheirOwnListingSummary() throws Exception {
+        long dutch = performanceWithDutchListing(CARD_DUTCH_ONLY, 'F', 58206, 58307, "연극");
+        long musical = performanceWithListing(MUSICAL, 'C', 58202, 58303, "뮤지컬", 25000);
+        // 이미 시작한 회차의 매물은 순위에 오른 공연의 건수와 최저가에도 들어가지 않는다.
+        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (58208,:p,'2020-01-01 10:00:00',UTC_TIMESTAMP(6))")
+                .param("p", musical).update();
+        insertListing(58308, 58208, 1000);
+        recordViewers(dutch, 2);
+        recordViewers(musical, 2);
+        recordViewers(WITH_LISTING, 2);
+
+        mvc.perform(get("/api/performances/popular"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].performanceId").value(org.hamcrest.Matchers.contains(
+                        (int) WITH_LISTING, (int) musical, (int) dutch)))
+                .andExpect(jsonPath("$.items[*].listingCount").value(org.hamcrest.Matchers.contains(2, 1, 1)))
+                .andExpect(jsonPath("$.items[*].dutchListingCount").value(org.hamcrest.Matchers.contains(0, 0, 1)))
+                .andExpect(jsonPath("$.items[*].lowestUnitPrice").value(org.hamcrest.Matchers.contains(40000, 25000, 30000)));
+    }
+
+    @Test
     @DisplayName("PERF-VIEW-005: 없는 장르는 빈 목록이다")
     void unknownGenreIsEmpty() throws Exception {
         mvc.perform(get("/api/performances/popular").param("genre", "없는장르"))
