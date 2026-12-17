@@ -1361,13 +1361,15 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 |---|---|---|---|
 | (신규) | `ACTIVE` | 구매자 / API | 본인 소유 결제수단이 `ACTIVE`이고 `billing_key` non-null이며 `revocation_requested_at IS NULL`, 필수 조건 5종 충족, `expires_at` 두 상한 이내. `version = 0` |
 | `ACTIVE` | `ACTIVE` | 구매자(수정·연장) | `version` 일치, `status = 'ACTIVE'`. `created_at`을 현재로 갱신하고 `version`을 1 증가 |
-| `ACTIVE` | `PAYMENT_PENDING` | 매칭 서비스 | 매물 행 잠금 보유 상태에서 조건부 `UPDATE ... WHERE status = 'ACTIVE'`가 1행. 0행이면 후보를 건너뛴다 |
+| `ACTIVE` | `PAYMENT_PENDING` | 매칭 서비스 | 매물 행 잠금과 카드 공유 잠금 보유 상태에서 조건부 `UPDATE ... WHERE status = 'ACTIVE' AND version = :readVersion`이 1행. 0행이면 후보를 건너뛴다 |
 | `PAYMENT_PENDING` | `DONE` | 결제 결과 서비스 / 관리자 대사 | 같은 트랜잭션에서 `payment SUCCEEDED` + `order PAID` + `listing SOLD` |
 | `PAYMENT_PENDING` | `PAYMENT_FAILED` | 결제 결과 서비스 / 관리자 대사 | `payment FAILED`가 확정. 다른 카드로 재시도하지 않고 다음 후보 매칭을 실행한다 |
 | `PAYMENT_PENDING` | `PAYMENT_FAILED` | 보상 환불 복구 서비스 | 승인 후 확정 불가로 보상 환불이 `SUCCEEDED`가 되어 `payment CANCELLED`-상쇄가 확정된 시점. `listing PAYMENT_PENDING → AVAILABLE`과 같은 트랜잭션이며, 이 전이가 없으면 에이전트가 영원히 `PAYMENT_PENDING`에 갇힌다(AP-PAY-008) |
 | `ACTIVE` | `CANCELLED` | 구매자 | `version` 일치, `status = 'ACTIVE'` |
-| `ACTIVE` | `EXPIRED` | 만료 스케줄러 | `min(expires_at, 마지막 회차 시작시각)` 경과 **그리고** `status = 'ACTIVE'`. `PAYMENT_PENDING`은 건드리지 않는다 |
+| `ACTIVE` | `EXPIRED` | 만료 스케줄러 | `min(expires_at, 마지막 회차 시작시각)` 경과 **그리고** `status = 'ACTIVE'`. 두 조건을 갱신문에서 다시 확인하므로 대상으로 뽑힌 뒤 연장한 에이전트는 만료되지 않는다. `PAYMENT_PENDING`은 건드리지 않는다 |
 | `ACTIVE` | `PAYMENT_METHOD_INVALID` | 결제수단 해지 서비스 | **소유자의 해지 요청이 수락된 시점**(`DELETE /api/payment-methods/{id}`의 첫 트랜잭션)에 전이한다. 토스페이먼츠 빌링키 삭제 확정 이전이며, 지연 해지 여부와도 무관하다 |
+
+**모든 전이가 `version`을 1 올린다.** 사용자 요청뿐 아니라 매칭·만료·결제 확정도 그렇다. 올리지 않으면 먼저 읽어 둔 취소·수정이 `version` 검사를 통과해 선점이나 만료를 덮어쓴다(AP-REG-005).
 
 `ACTIVE → PAYMENT_METHOD_INVALID`의 기준 시각은 **해지 요청 수락 시각**이지 제공자 해지 확정 시각이 아니다. 해지 요청을 받은 트랜잭션에서 참조 `ACTIVE` 에이전트를 먼저 종료하고, 제공자 해지는 그 뒤에 이어진다(API §부수 효과와 순서, SEQ-12). `PAYMENT_PENDING` 에이전트가 있는 결제수단의 해지는 `revocation_requested_at`만 기록하고 지연한다. 결제가 확정되어 에이전트가 `DONE` 또는 `PAYMENT_FAILED`로 종결한 뒤 해지를 마무리한다. **보상 환불로 종결하는 경로도 같은 트리거를 만족시킨다** — 위 표의 `보상 환불 복구 서비스` 행이 에이전트를 `PAYMENT_FAILED`로 종결하므로, 확정 불가 승인 건 때문에 지연된 해지도 그 시점에 마무리된다. 종결 상태(`DONE`·`PAYMENT_FAILED`·`PAYMENT_METHOD_INVALID`·`CANCELLED`·`EXPIRED`)에서 나가는 전이는 없다. 같은 조건의 재사용은 새 `id`·`created_at`·`version = 0`의 새 행이다(AP-REG-007).
 

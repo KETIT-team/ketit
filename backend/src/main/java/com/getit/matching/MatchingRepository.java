@@ -139,21 +139,41 @@ public class MatchingRepository {
      * 영향 행 0을 받은 쪽은 그 후보를 건너뛴다. 잠금을 쓰면 매물 잠금과 순서가 엇갈려
      * 데드락이 생긴다.
      *
-     * @return 영향 행 수. 1이면 선점 성공, 0이면 다른 매물이 이미 가져갔거나 만료됐다
+     * <p><b>{@code version}은 조건에도 넣고 올리기도 한다.</b> 조건에 넣어야 매칭이 읽은 뒤 사용자가 고친
+     * 조건을 무시하고 옛 조건으로 사지 않는다. 올려야 먼저 읽어 둔 취소·수정이 {@code @Version}에 걸려
+     * 선점을 덮어쓰지 못한다. 아래 세 갱신이 {@code version}을 올리는 이유도 같다.
+     *
+     * @param version 매칭 조건을 판정할 때 읽은 {@code agent.version}
+     * @return 영향 행 수. 1이면 선점 성공, 0이면 다른 매물이 이미 가져갔거나 만료·취소·수정됐다
      */
-    public int claimAgent(Long agentId) {
+    public int claimAgent(Long agentId, int version) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = 'PAYMENT_PENDING', updated_at = UTC_TIMESTAMP(6)
-                        WHERE id = :id AND status = 'ACTIVE'
+                        UPDATE agent
+                        SET status = 'PAYMENT_PENDING', version = version + 1, updated_at = UTC_TIMESTAMP(6)
+                        WHERE id = :id AND status = 'ACTIVE' AND version = :version
                         """)
                 .param("id", agentId)
+                .param("version", version)
                 .update();
+    }
+
+    /**
+     * 선점할 에이전트의 카드를 공유 잠금으로 잡는다. {@link #claimAgent}보다 <b>먼저</b> 부른다.
+     *
+     * <p>카드 해지는 카드 → 에이전트 순으로 잠근다(SEQ-12). 선점이 에이전트를 먼저 잡으면 뒤이은
+     * {@code payment} INSERT의 외래 키 검사가 카드를 기다려 서로 교착한다.
+     */
+    public void lockPaymentMethodForClaim(Long paymentMethodId) {
+        jdbcClient.sql("SELECT id FROM payment_method WHERE id = :id FOR SHARE")
+                .param("id", paymentMethodId)
+                .query(Long.class)
+                .optional();
     }
 
     /** 선점을 되돌린다. 같은 트랜잭션 안에서 뒤 단계가 실패했을 때만 쓴다. */
     public int releaseAgent(Long agentId) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = 'ACTIVE', updated_at = UTC_TIMESTAMP(6)
+                        UPDATE agent SET status = 'ACTIVE', version = version + 1, updated_at = UTC_TIMESTAMP(6)
                         WHERE id = :id AND status = 'PAYMENT_PENDING'
                         """)
                 .param("id", agentId)
@@ -162,7 +182,7 @@ public class MatchingRepository {
 
     public int finishAgent(Long agentId, String terminalStatus) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = :status, updated_at = UTC_TIMESTAMP(6)
+                        UPDATE agent SET status = :status, version = version + 1, updated_at = UTC_TIMESTAMP(6)
                         WHERE id = :id AND status = 'PAYMENT_PENDING'
                         """)
                 .param("id", agentId)
@@ -173,13 +193,16 @@ public class MatchingRepository {
     /**
      * 만료. {@code PAYMENT_PENDING}은 건드리지 않는다 — 진행 중인 승인을 만료로 되돌리면
      * 이미 청구된 돈에 대응하는 에이전트가 사라진다({@code AP-REC-003}, SEQ-11).
+     *
+     * <p>만료시각을 다시 확인한다. 스케줄러가 대상을 뽑은 뒤 사용자가 연장했을 수 있다.
      */
-    public int expireAgent(Long agentId) {
+    public int expireAgent(Long agentId, Instant now) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = 'EXPIRED', updated_at = UTC_TIMESTAMP(6)
-                        WHERE id = :id AND status = 'ACTIVE'
+                        UPDATE agent SET status = 'EXPIRED', version = version + 1, updated_at = UTC_TIMESTAMP(6)
+                        WHERE id = :id AND status = 'ACTIVE' AND expires_at <= :now
                         """)
                 .param("id", agentId)
+                .param("now", Utc.toDb(now))
                 .update();
     }
 

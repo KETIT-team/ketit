@@ -179,6 +179,7 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
   - `created_at` 갱신으로 에이전트는 우선순위 대기열 뒤로 이동한다. 오래된 에이전트를 고쳐 쓰거나 반복 연장해 1순위를 영구 점유하는 것을 막기 위한 규칙이다.
 - **AP-REG-005** PAYMENT_PENDING 및 종결 상태는 수정·연장·취소를 거부한다.
   - `PAYMENT_PENDING`부터는 조회만 허용한다. 거부는 상태 충돌로 응답하며 어떤 상태도 바꾸지 않는다.
+  - **동시에 도착해도 먼저 커밋한 쪽만 성립한다.** 수정·연장·취소가 선점·만료·카드 해지와 겹치면 뒤에 온 쪽은 409이거나 후보를 건너뛴다. 취소된 에이전트에 결제가 생기거나, 고치기 전 조건으로 결제되거나, 만료된 에이전트가 되살아나는 일이 없어야 한다. 그래서 사용자 요청뿐 아니라 매칭·만료·결제 확정의 전이도 `version`을 올린다.
 - **AP-REG-006** 일시정지·자동 연장·자동 재생성은 제공하지 않으며, 사용자 호출 재생성은 AP-REG-007로만 수행한다.
   - 잠시 멈추려면 취소하고 다시 등록한다. 새 에이전트는 새 `created_at`으로 우선순위를 받는다.
 - **AP-REG-007** 본인 소유 ACTIVE 자동결제 카드로 조건을 복사해 새 id, created_at, version 0의 에이전트를 생성한다.
@@ -233,7 +234,7 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
 - **AP-MATCH-007** 부분 구매는 금지하고 매수는 정확히 일치해야 한다. 3매 매물을 2매만 살 수 없고, 2매 조건에 3매 매물은 잡히지 않는다.
 - **AP-MATCH-008** 매물 행 잠금이 조건부 에이전트 선점보다 앞서고, 매물에서 시작한 자동 매칭은 같은 매물에 대한 동시 수동 구매를 이긴다.
   - 매칭은 `SELECT ... FOR UPDATE`로 매물 한 줄만 짧게 잡는다. 여러 행을 잡지 않는다.
-  - 에이전트는 조회 잠금 없이 `UPDATE agent SET status = 'PAYMENT_PENDING' WHERE id = :id AND status = 'ACTIVE'`로 선점한다. 영향 행이 1인 트랜잭션만 결제를 계속하고, 0이면 해당 후보를 건너뛴다.
+  - 에이전트는 조회 잠금 없이 `UPDATE agent SET status = 'PAYMENT_PENDING', version = version + 1 WHERE id = :id AND status = 'ACTIVE' AND version = :readVersion`으로 선점한다. `:readVersion`은 상세 매칭이 조건을 읽은 시점의 값이다. 영향 행이 1인 트랜잭션만 결제를 계속하고, 0이면 해당 후보를 건너뛴다.
   - 수동 구매·가격제안 결제·예약 만료도 같은 매물 행 잠금을 지나므로, 먼저 잠금을 잡은 쪽이 이기고 진 쪽은 바뀐 상태를 보고 종료한다.
   - 자동 매칭이 동시 수동 구매를 이기는 근거는 매물 등록·수정 매칭이 그 매물의 등록·수정 트랜잭션 안에서, 이미 매물 행 잠금을 보유한 상태로 실행된다는 것이다. 따라서 그 경쟁에서는 자동 매칭이 항상 먼저 잠금을 보유한다.
   - 밀린 후보에게는 알림을 보내지 않는다.
@@ -378,7 +379,7 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
 | AC-AP-REG-002 | 한도가 소진된 ACTIVE 카드 | 에이전트 등록 | agent ACTIVE 생성, 한도 조회 기록 없음, payment 미생성 | 0 | 알림 없음 | 카드 승인 호출 없음, 한도 판단은 체결 시각으로 미룸 |
 | AC-AP-REG-003 | 마지막 회차가 3시간 뒤 시작하는 공연 | 만료시각을 24시간 뒤로 지정해 등록 | 422 도메인 검증 실패, agent 미생성, 3시간 이내 값은 정상 생성 | 0 | 알림 없음 | 카드 승인 호출 없음 |
 | AC-AP-REG-004 | created_at이 10분 전인 ACTIVE 에이전트와 더 늦게 등록된 다른 에이전트 | 최대가격을 수정하거나 만료시각을 연장 | agent created_at이 현재로, version이 1 증가, 매칭 우선순위는 늦게 등록된 에이전트가 앞섬 | 0 | 알림 없음 | 카드 승인 호출 없음 |
-| AC-AP-REG-005 | PAYMENT_PENDING 에이전트와 EXPIRED 에이전트 | 수정·연장·취소를 각각 요청 | 모두 409 상태 충돌, agent status와 version 불변, payment 불변 | 0 | 알림 없음 | 카드 승인 호출 없음 |
+| AC-AP-REG-005 | PAYMENT_PENDING 에이전트와 EXPIRED 에이전트, 그리고 요청이 읽은 직후 선점·만료가 먼저 커밋된 ACTIVE 에이전트 | 수정·연장·취소를 각각 요청 | 모두 409 상태 충돌, 요청이 agent status와 version을 바꾸지 않음, payment 불변 | 0 | 알림 없음 | 카드 승인 호출 없음 |
 | AC-AP-REG-006 | EXPIRED 에이전트를 가진 구매자 | 일시정지를 시도하고 만료 후 24시간 대기 | 일시정지 엔드포인트 부재로 404, EXPIRED 유지, 자동 연장·자동 재생성으로 만들어진 agent 0건 | 0 | 알림 없음 | 카드 승인 호출 없음 |
 | AC-AP-REG-007 | PAYMENT_FAILED 에이전트와 ACTIVE 카드 | 같은 조건으로 재생성 요청 | 새 agent가 새 id·현재 created_at·version 0·ACTIVE로 생성, 원본은 PAYMENT_FAILED 유지, 카드가 REVOKED면 409 상태 충돌이고 미생성, 같은 원본에 재생성을 두 번째로 요청하면 409 AGENT_ALREADY_RECREATED이고 agent 행은 늘지 않는다 | 0 | 알림 없음 | 카드 승인 호출 없음 |
 | AC-AP-REG-008 | 같은 카드를 참조하는 ACTIVE 에이전트 1건과 PAYMENT_PENDING 에이전트 1건 | 구매자가 결제수단 해지 요청 | payment_method REVOKED 즉시 커밋(빌링키 삭제 호출보다 먼저), ACTIVE agent PAYMENT_METHOD_INVALID, PAYMENT_PENDING agent는 결제 확정 후 종결 | 빌링키 삭제 1회. 실패해도 GETIT 쪽은 이미 REVOKED라 사용자 관점 해지는 성립 | 해지 웹 알림 저장 성공 후 스케줄러가 웹 푸시(기본) 또는 SMS(켠 경우)로 발송 | 해지 성공(제공자 쪽 삭제 실패는 감사 대상으로만 남음) |

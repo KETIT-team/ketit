@@ -28,9 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 경계를 빈 경계로 만들어 그 실수가 애초에 불가능하게 둔다.
  *
  * <h2>이 클래스의 순서는 바꾸면 안 된다</h2>
- * 매물 행 잠금 → 상태 확인 → 상세 매칭 → 조건부 에이전트 선점 → 매물 전이 → 결제 생성.
- * 잠금이 선점보다 앞서는 것이 {@code AP-MATCH-008}이고, 두 매처가 서로 다른 순서로 자원을
- * 잡으면 데드락이 난다.
+ * 매물 행 잠금 → 상태 확인 → 상세 매칭 → 카드 공유 잠금 → 조건부 에이전트 선점 → 매물 전이 → 결제 생성.
+ * 잠금이 선점보다 앞서는 것이 {@code AP-MATCH-008}이고, 두 매처나 카드 해지가 서로 다른 순서로
+ * 자원을 잡으면 데드락이 난다.
  */
 @Service
 public class MatchClaimService {
@@ -137,8 +137,10 @@ public class MatchClaimService {
      * 그 보상 경로는 실패할 수 있다. 잠금이 그 경로 자체를 없앤다.
      */
     private Optional<Long> claim(ListingRow listing, Agent agent, Instant now) {
-        if (matchingRepository.claimAgent(agent.getId()) == 0) {
-            // 다른 매물이 이 에이전트를 먼저 가져갔거나 그 사이 만료·취소됐다(SEQ-10·SEQ-11).
+        matchingRepository.lockPaymentMethodForClaim(agent.getPaymentMethodId());
+        if (matchingRepository.claimAgent(agent.getId(), agent.getVersion()) == 0) {
+            // 다른 매물이 먼저 가져갔거나 그 사이 만료·취소·수정됐다(SEQ-10·SEQ-11). 수정된 것은 수정
+            // 커밋 뒤의 탐색이나 복구 스캔이 새 조건으로 다시 본다.
             return Optional.empty();
         }
         if (matchingRepository.transitionListing(listing.id(), "AVAILABLE", "PAYMENT_PENDING") == 0) {

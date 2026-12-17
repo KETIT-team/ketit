@@ -1,6 +1,7 @@
 package com.getit.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -22,7 +23,7 @@ class AgentExpiryServiceTest {
         NotificationService notificationService = mock(NotificationService.class);
         Agent agent = mock(Agent.class);
         when(agent.getUserId()).thenReturn(9L);
-        when(matchingRepository.expireAgent(1L)).thenReturn(1);
+        when(matchingRepository.expireAgent(eq(1L), any())).thenReturn(1);
         when(agentRepository.findById(1L)).thenReturn(Optional.of(agent));
 
         boolean expired = new AgentExpiryService(agentRepository, matchingRepository, notificationService)

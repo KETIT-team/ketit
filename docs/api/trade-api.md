@@ -937,7 +937,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 1. 검증 통과 후 `agent` 행을 `status = ACTIVE`, `version = 0`으로 커밋한다. 이 트랜잭션의 외부 호출은 없다(제공자 호출 0회, `financial_operation` 0건).
 2. 커밋 이후(`afterCommit`) **에이전트 활성화 트리거**로 기존 매물을 즉시 탐색한다(AP-MATCH-001). 매칭은 매물을 `listing.created_at, listing.id` 순으로 확인하고 각 매물에서 에이전트 우선순위를 다시 적용한다(AP-MATCH-003).
-3. 매칭이 체결되면 매물 행 잠금 안에서 `agent ACTIVE → PAYMENT_PENDING` 조건부 갱신이 1행일 때만 결제가 진행된다(AP-MATCH-008). 이어지는 카드 승인은 §1.7의 마커 절차로 정확히 1회다.
+3. 매칭이 체결되면 매물 행 잠금 안에서 `agent ACTIVE → PAYMENT_PENDING` 조건부 갱신(조건을 읽은 시점의 `version` 일치 포함)이 1행일 때만 결제가 진행된다(AP-MATCH-008). 이어지는 카드 승인은 §1.7의 마커 절차로 정확히 1회다.
 4. **응답은 이 즉시 탐색이 끝난 뒤에 반환한다.** 따라서 위 표의 해소된 상태를 싣는다. 제공자 대사가 필요한 경우에만 `PAYMENT_PENDING`으로 남으며, 그 이후의 확정(`DONE` 또는 `PAYMENT_FAILED`)은 알림과 `GET /api/automatic-purchases/{agentId}`로 확인한다. 정본 흐름은 SEQ-01이다.
 
 오류
@@ -1230,7 +1230,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 { "id": 4821, "status": "CANCELLED", "version": 3 }
 ```
 
-상태 선행조건: `status = 'ACTIVE'`만 취소 가능하다. `PAYMENT_PENDING`과 종결 상태는 `409 AGENT_NOT_MUTABLE`이며 상태를 바꾸지 않는다(AP-REG-005). `version` 불일치는 409 `VERSION_CONFLICT`다.
+상태 선행조건: `status = 'ACTIVE'`만 취소 가능하다. `PAYMENT_PENDING`과 종결 상태는 `409 AGENT_NOT_MUTABLE`이며 상태를 바꾸지 않는다(AP-REG-005). `version` 불일치는 409 `VERSION_CONFLICT`다. 요청을 처리하는 사이 매칭이나 만료가 먼저 커밋해도 `VERSION_CONFLICT`이며 취소되지 않는다 — 수정·연장도 같다.
 
 부수 효과: `status = CANCELLED`, `version + 1`. 외부 호출 0회, 알림 없음. **일시정지는 존재하지 않으므로** 잠시 멈추려면 취소하고 다시 등록한다. 새 에이전트는 새 `created_at`으로 우선순위를 받는다(AP-REG-006). `POST /api/automatic-purchases/{agentId}/pause` 같은 경로는 존재하지 않으므로 404다.
 
@@ -2065,7 +2065,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
   "state": "PAID",
   "orderId": 9107,
   "listing": { "id": 5120, "status": "SOLD", "version": 4 },
-  "agent": { "id": 4835, "status": "DONE", "version": 1 }
+  "agent": { "id": 4835, "status": "DONE", "version": 2 }
 }
 ```
 
@@ -2077,7 +2077,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
   "state": "FAILED",
   "orderId": null,
   "listing": { "id": 5120, "status": "AVAILABLE", "version": 4 },
-  "agent": { "id": 4835, "status": "PAYMENT_FAILED", "version": 1 }
+  "agent": { "id": 4835, "status": "PAYMENT_FAILED", "version": 2 }
 }
 ```
 
