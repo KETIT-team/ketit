@@ -33,9 +33,6 @@ public class MatchingRepository {
     private static final TypeReference<List<Integer>> INT_LIST = new TypeReference<>() {
     };
 
-    /** 후보를 한 번에 몇 건까지 훑을지. 한 트리거가 무한정 도는 것을 막는 안전장치다. */
-    private static final int CANDIDATE_LIMIT = 200;
-
     private final JdbcClient jdbcClient;
     private final ObjectMapper objectMapper;
 
@@ -75,8 +72,9 @@ public class MatchingRepository {
     }
 
     /**
-     * 에이전트 트리거·복구 스캔의 후보 매물. {@code listing.created_at, listing.id} 순이다
-     * ({@code AP-MATCH-003}) — 먼저 올라온 매물이 먼저 팔린다.
+     * 에이전트 트리거의 후보 매물 <b>전부</b>. {@code listing.created_at, listing.id} 순이다
+     * ({@code AP-MATCH-003}) — 먼저 올라온 매물이 먼저 팔린다. 건수를 자르면 앞쪽이 상세 조건에서
+     * 떨어졌을 때 뒤쪽의 맞는 매물을 놓친다. 한 공연·한 매수로 좁힌 뒤라 양은 그 공연의 매물 수가 정한다.
      *
      * <p>SQL 프리필터는 공연·회차·매수·최대가격·상태만 본다({@code AP-MATCH-004}). 나머지
      * 조건은 {@link MatchRules}가 애플리케이션에서 판정한다. JSON 배열 조건을 SQL로 내리면
@@ -96,7 +94,7 @@ public class MatchingRepository {
                   AND (:sessionId IS NULL OR l.session_id = :sessionId)
                   AND (l.price IS NULL OR l.price <= :maxUnitPrice)
                 ORDER BY l.created_at ASC, l.id ASC
-                """ + "LIMIT " + CANDIDATE_LIMIT);
+                """);
 
         return jdbcClient.sql(sql)
                 .param("quantity", quantity)
@@ -115,17 +113,50 @@ public class MatchingRepository {
                 .optional();
     }
 
-    /** 복구 스캔 대상 — 아직 팔리지 않은 매물을 오래된 것부터({@code ix_listing_recovery}). */
-    public List<Long> findAvailableListingIds(Instant createdBefore, int limit) {
+    /**
+     * 복구 스캔이 볼 공연 — 에이전트와 매물이 SQL 후보 조건({@code AP-MATCH-004})으로 한 쌍이라도 이어지는
+     * 곳. 나머지 공연은 상세 매칭을 볼 필요가 없으므로 매물도 에이전트도 읽지 않는다.
+     *
+     * <p>에이전트를 회차·매수별 최고가 한 줄로 먼저 묶는다. 그 값에도 안 되는 매물은 누구에게도 안 된다.
+     * 묶지 않으면 대기자와 매물이 한 공연에 몰렸을 때 둘을 곱한 만큼 짝을 세어 수십 초가 걸린다.
+     */
+    public List<Long> findPerformanceIdsWithCandidates() {
         return jdbcClient.sql("""
-                        SELECT id FROM listing
-                        WHERE status = 'AVAILABLE' AND deleted_at IS NULL AND created_at <= :before
-                        ORDER BY created_at ASC, id ASC
-                        LIMIT :limit
+                        SELECT DISTINCT wanted.performance_id
+                        FROM (SELECT performance_id, session_id, quantity, MAX(max_unit_price) AS max_unit_price
+                              FROM agent
+                              WHERE status = 'ACTIVE'
+                              GROUP BY performance_id, session_id, quantity) wanted
+                        WHERE EXISTS (
+                                SELECT 1
+                                FROM performance_session s
+                                JOIN listing l ON l.session_id = s.id
+                                WHERE s.performance_id = wanted.performance_id
+                                  AND (wanted.session_id IS NULL OR s.id = wanted.session_id)
+                                  AND l.status = 'AVAILABLE'
+                                  AND l.deleted_at IS NULL
+                                  AND l.quantity = wanted.quantity
+                                  AND (l.price IS NULL OR l.price <= wanted.max_unit_price))
                         """)
-                .param("before", Utc.toDb(createdBefore))
-                .param("limit", limit)
                 .query(Long.class)
+                .list();
+    }
+
+    /**
+     * 복구 스캔 대상 — 한 공연에서 아직 팔리지 않은 매물 전부를 오래된 것부터({@code AP-MATCH-003}).
+     * 잠그지 않는다.
+     */
+    public List<ListingRow> findAvailableListings(Long performanceId, Instant createdBefore) {
+        return jdbcClient.sql(selectListing("""
+                        WHERE l.status = 'AVAILABLE'
+                          AND l.deleted_at IS NULL
+                          AND s.performance_id = :performanceId
+                          AND l.created_at <= :before
+                        ORDER BY l.created_at ASC, l.id ASC
+                        """))
+                .param("performanceId", performanceId)
+                .param("before", Utc.toDb(createdBefore))
+                .query(this::mapListing)
                 .list();
     }
 

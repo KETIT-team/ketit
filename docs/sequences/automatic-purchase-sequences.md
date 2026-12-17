@@ -126,8 +126,9 @@ sequenceDiagram
     end
     API->>LM: afterCommit 에이전트 활성화 트리거. AP-MATCH-001
     LM->>DB: SQL 프리필터 — 같은 공연, 선택 회차, 정확히 일치하는 매수, max_unit_price 이상 조건, agent ACTIVE, listing AVAILABLE
-    DB-->>LM: 후보 매물을 listing.created_at, listing.id 순으로 반환. AP-MATCH-003
-    loop 후보 매물마다 건별 트랜잭션
+    DB-->>LM: 후보 매물 전부를 listing.created_at, listing.id 순으로 반환. AP-MATCH-003
+    LM->>LM: 잠그지 않고 상세 매칭. 맞지 않는 매물은 잠그지 않고 건너뛴다
+    loop 맞는 후보 매물마다 건별 트랜잭션
         rect rgb(226, 240, 255)
             Note over LM,DB: 선점 트랜잭션. 매물 행 잠금이 조건부 에이전트 선점보다 앞선다
             LM->>DB: SELECT listing FOR UPDATE
@@ -185,7 +186,7 @@ sequenceDiagram
         DB-->>LS: 매물 행 잠금 획득
         LS->>LM: 매물 트리거 매칭 실행. 같은 트랜잭션·같은 잠금
         LM->>DB: SQL 프리필터 — 같은 공연, 선택 회차, 정확히 일치하는 매수, max_unit_price 이상, agent ACTIVE, listing AVAILABLE
-        DB-->>LM: 후보 에이전트를 agent.created_at, agent.id 순으로 반환. AP-MATCH-002
+        DB-->>LM: 후보 에이전트 번호 전부를 agent.created_at, agent.id 순으로 반환. 조건은 묶음으로 나눠 읽는다. AP-MATCH-002
         loop 후보 에이전트 우선순위 순
             LM->>LM: 상세 매칭 — 좌석유형·좌석등급, 층, 앞번호 상한, 연석, 거래방식 교집합, 판매자 평점
             Note right of LM: AP-MATCH-006 구매자 NULL 과 빈 배열은 제한 없음. 매칭에 필요한 판매자 값이 없으면 불일치
@@ -241,10 +242,14 @@ sequenceDiagram
             DT->>LM: onListingAvailable 매물 트리거 매칭
         end
     and AVAILABLE 복구 스캔 — 주기 실행
-        RS->>DB: AVAILABLE 매물을 listing.created_at, listing.id 순으로 재검사. AP-MATCH-003
-        DB-->>RS: 이벤트 유실·서버 중단 구간을 포함한 전체 목록
-        loop 매물마다 건별 트랜잭션
-            RS->>LM: onListingAvailable 매물 트리거 매칭
+        RS->>DB: ACTIVE 에이전트와 AVAILABLE 매물이 SQL 프리필터로 이어지는 공연 조회. AP-MATCH-004
+        loop 공연마다
+            RS->>DB: 그 공연의 AVAILABLE 매물 전부를 listing.created_at, listing.id 순으로 조회. 잠그지 않는다. AP-MATCH-003
+            RS->>DB: 그 공연의 ACTIVE 에이전트를 agent.created_at, agent.id 순으로 조회
+            RS->>RS: 상세 매칭으로 맞는 에이전트가 있는 매물만 고른다
+            loop 고른 매물마다 건별 트랜잭션
+                RS->>LM: onListingAvailable 매물 트리거 매칭
+            end
         end
     end
 
@@ -305,7 +310,7 @@ sequenceDiagram
     end
     LM->>PO: 승인 위임. payment_method.billing_key 와 스냅샷 총액 전달
 
-    PO->>DB: 같은 결제수단에 REQUESTED 또는 UNKNOWN 결제가 있는지 확인
+    PO->>DB: 같은 결제수단에 REQUESTED 또는 UNKNOWN 선행 결제가 있는지 확인. 나보다 늦게 만든 미발행 에이전트 결제는 세지 않는다
     DB-->>PO: 없음. 직렬화 불변식 충족. AP-PAY-002
     Note over PO,DB: 선행 결제가 있어 승인을 미룬 건은 payment REQUESTED 이고 provider_idempotency_key 는 아직 커밋되지 않은 채로 남는다. 지연 승인 재개 스케줄러가 ix_payment_recovery 로 그 집합을 스캔해 선행 결제가 해소된 순간 이 지점부터 다시 진행한다. API 6.2
     rect rgb(226, 240, 255)

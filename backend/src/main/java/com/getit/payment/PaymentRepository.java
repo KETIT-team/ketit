@@ -21,6 +21,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
      *
      * <p>있으면 승인을 발행하지 않고 미룬다. 한 카드에 두 승인이 동시에 떠 있으면 한도 판정이
      * 순서에 따라 달라져 재현되지 않는 실패가 생긴다. {@code ix_payment_method_open}을 탄다.
+     *
+     * <p><b>나보다 늦게 만들어졌고 아직 승인을 보내지 않은 자동구매 결제는 세지 않는다.</b> 그 결제도 이
+     * 조회로 나를 기다리므로, 서로 세면 둘 다 영원히 승인되지 않고 매물 두 건이 묶인다.
      */
     @Query("""
             select count(p) from Payment p
@@ -28,6 +31,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
               and p.id <> :selfId
               and p.status in (com.getit.payment.PaymentStatus.REQUESTED,
                                com.getit.payment.PaymentStatus.UNKNOWN)
+              and (p.id < :selfId or p.agentId is null or p.providerIdempotencyKey is not null)
             """)
     long countOpenOnPaymentMethod(
             @Param("paymentMethodId") Long paymentMethodId, @Param("selfId") Long selfId);
