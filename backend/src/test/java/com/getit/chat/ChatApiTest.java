@@ -494,6 +494,61 @@ class ChatApiTest {
                 .andExpect(jsonPath("$.items[0].roomId").value(roomId));
     }
 
+    /** OFFER-CHAT-011: 산 방과 판 방이 한 목록에 최신순으로 섞이고, 숨김과 커서도 두 쪽에 똑같이 걸린다. */
+    @Test
+    void roomsBoughtAndSoldShareOneOrderedList() throws Exception {
+        long soldFirst = roomSoldByBuyer();
+        long soldSecond = roomSoldByBuyer();
+        // 시각이 모두 같으면 방 번호 역순이다. 산 방(roomId)이 판 방들보다 먼저 만들어졌다.
+        jdbc.sql("UPDATE chat_room SET created_at='2026-09-03 00:00:00.000000'").update();
+        assertThat(roomIds(buyer, Map.of())).containsExactly(soldSecond, soldFirst, roomId);
+        assertThat(roomIds(buyer, Map.of("role", "BUYER"))).containsExactly(roomId);
+        assertThat(roomIds(buyer, Map.of("role", "SELLER"))).containsExactly(soldSecond, soldFirst);
+        // 상대가 판 방, 상대가 산 방은 각자의 목록에만 있다.
+        assertThat(roomIds(seller, Map.of())).containsExactly(roomId);
+        assertThat(roomIds(outsider, Map.of())).containsExactly(soldSecond, soldFirst);
+
+        // 한 건씩 넘겨도 두 쪽을 오가며 빠지거나 겹치지 않는다.
+        jdbc.sql("UPDATE chat_room SET created_at='2026-09-04 00:00:00.000000' WHERE id=:id").param("id", soldFirst).update();
+        jdbc.sql("UPDATE chat_room SET created_at='2026-09-05 00:00:00.000000' WHERE id=:id").param("id", roomId).update();
+        List<Long> walked = new ArrayList<>();
+        String cursor = null;
+        do {
+            var request = get("/api/chat-rooms").param("limit", "1").header("Authorization", bearer(buyer));
+            if (cursor != null) { request.param("cursor", cursor); }
+            JsonNode page = json.readTree(mvc.perform(request).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString());
+            page.get("items").forEach(item -> walked.add(item.get("roomId").asLong()));
+            cursor = page.get("hasNext").asBoolean() ? page.get("nextCursor").asText() : null;
+        } while (cursor != null && walked.size() < 10);
+        assertThat(walked).containsExactly(roomId, soldFirst, soldSecond);
+
+        // 숨김은 내 쪽 표시만 본다. 상대가 숨긴 방은 내 목록에 그대로 있다.
+        jdbc.sql("UPDATE chat_room SET seller_hidden_at=NOW(6) WHERE id IN (:a,:b)")
+                .param("a", soldFirst).param("b", roomId).update();
+        assertThat(roomIds(buyer, Map.of())).containsExactly(roomId, soldSecond);
+        assertThat(roomIds(buyer, Map.of("hidden", "true"))).containsExactly(soldFirst);
+        assertThat(roomIds(seller, Map.of("hidden", "true"))).containsExactly(roomId);
+    }
+
+    /** 구매자가 판매자로 나선 방. 산 사람은 outsider다. */
+    private long roomSoldByBuyer() {
+        long listing = listing("NORMAL", OUTSIDER);
+        jdbc.sql("UPDATE listing SET seller_id=:seller WHERE id=:id").param("seller", BUYER).param("id", listing).update();
+        var payment = payments.saveAndFlush(Payment.forHuman(listing,OUTSIDER,null,90000,2,3000,0,"chat-"+UUID.randomUUID(),null,null));
+        long order = orders.saveAndFlush(Order.paid(payment.getId(),listing,OUTSIDER,null,90000,2,3000,183000,"SHIPPING")).getId();
+        return tx().execute(status -> opening.openForOrder(order, listing, OUTSIDER));
+    }
+
+    private List<Long> roomIds(String token, Map<String, String> params) throws Exception {
+        var request = get("/api/chat-rooms").header("Authorization", bearer(token));
+        params.forEach(request::param);
+        List<Long> ids = new ArrayList<>();
+        json.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("items").forEach(item -> ids.add(item.get("roomId").asLong()));
+        return ids;
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"type\":\"VOICE\"}", "{\"type\":\"TEXT\",\"text\":\"  \"}",
             "{\"type\":\"TEXT\"}"})

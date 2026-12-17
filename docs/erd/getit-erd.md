@@ -1132,9 +1132,9 @@ erDiagram
 | 컬럼 | MySQL 타입 | NULL/기본값 | PK/FK | 유니크/인덱스 | API 노출 | 설명 |
 |---|---|---|---|---|---|---|
 | `id` | `BIGINT` | NOT NULL, AI | PK | — | 비노출 | 조회 기록 식별자 |
-| `user_id` | `BIGINT` | NOT NULL | FK → `user.id` | `ix_view_dedup` | 비노출 | 조회한 회원. 비로그인 조회는 기록하지 않는다(`PERF-VIEW-001`) |
+| `user_id` | `BIGINT` | NOT NULL | FK → `user.id` | `ix_view_dedup`·`ix_view_ranking` | 비노출 | 조회한 회원. 비로그인 조회는 기록하지 않는다(`PERF-VIEW-001`) |
 | `performance_id` | `BIGINT` | NOT NULL | FK → `performance.id` | `ix_view_dedup`·`ix_view_ranking` | 비노출 | 조회한 공연 |
-| `viewed_at` | `DATETIME(6)` | NOT NULL | — | `ix_view_dedup (user_id, performance_id, viewed_at)`·`ix_view_ranking (viewed_at, performance_id)` | 비노출 | 조회 시각. 한 시간 창 중복 판정과 24시간 순위 창의 근거 |
+| `viewed_at` | `DATETIME(6)` | NOT NULL | — | `ix_view_dedup (user_id, performance_id, viewed_at)`·`ix_view_ranking (viewed_at, performance_id, user_id)` | 비노출 | 조회 시각. 한 시간 창 중복 판정과 24시간 순위 창의 근거 |
 
 **방문자 정보를 더 두지 않는다**(`PERF-VIEW-003`). IP·기기·유입 경로 컬럼이 없다 — 인기 순위가 필요로 하지 않고, 남기면 목적이 늘어난다.
 
@@ -1262,7 +1262,7 @@ CREATE UNIQUE INDEX ux_notification_delivery_dedup ON notification_delivery (use
 | `ux_seller_violation_sequence` | `seller_violation (seller_id, sequence_no)` | 누적 횟수의 중복 부여 방지 |
 | `ux_session_performance_starts` | `performance_session (performance_id, starts_at)` | 회차 "없으면 생성, 있으면 재사용" |
 | `ix_view_dedup` | `performance_view (user_id, performance_id, viewed_at)` | PERF-VIEW-001 같은 회원·공연의 한 시간 창 중복 판정, PERF-VIEW-004 본인의 최근 본 공연 조회 |
-| `ix_view_ranking` | `performance_view (viewed_at, performance_id)` | PERF-VIEW-002 최근 24시간 조회 수 집계 |
+| `ix_view_ranking` | `performance_view (viewed_at, performance_id, user_id)` | PERF-VIEW-002 최근 24시간 조회 회원 수 집계. 회원 번호까지 인덱스에 있어 원본 행을 읽지 않는다 |
 | `ux_wish_member` | `performance_wish (user_id, performance_id)` | PERF-WISH-001 회원별·공연별 찜 유일성. 찜 목록 조회도 이 인덱스를 탄다 |
 | `PRIMARY` | `performance_view_hide (user_id, performance_id)` | PERF-VIEW-008 회원·공연당 표시 하나. 최근 본 목록(PERF-VIEW-004)이 지운 공연을 빼는 판정도 이 키를 탄다 |
 | `uk_performance_seat_zone_name` | `performance_seat_zone (performance_id, name)` UNIQUE | PERF-ZONE-001 공연 안 구역 이름 유일성. 선두 컬럼이 PERF-ZONE-002의 공연별 조회도 받는다(정렬 `display_order`는 filesort, 공연당 최대 100행) |
