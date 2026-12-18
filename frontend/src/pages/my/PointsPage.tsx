@@ -9,7 +9,7 @@ import Button from '../../features/common/Button'
 import { cardClass, EmptyNote } from '../../features/my/ui'
 import { recordAt } from '../../features/common/datetime'
 
-const reasons = { PENALTY_COMPENSATION: '판매 취소 보상 적립', PURCHASE_REDEMPTION: '구매 사용', REDEMPTION_REVERSED: '환불 사용분 복원' }
+const reasons = { PENALTY_COMPENSATION: '판매자 페널티 보상 적립', PURCHASE_REDEMPTION: '구매 사용', REDEMPTION_REVERSED: '환불 사용분 복원' }
 export default function PointsPage() {
   const { token } = useAuth()
   return <PointHistory key={token ?? 'anonymous'} token={token} />

@@ -31,6 +31,8 @@ import com.getit.payment.ProviderOrderIds;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -252,6 +254,24 @@ class RefundExecutionTest {
         assertThat(jdbcClient.sql("SELECT body FROM notification WHERE user_id = :id AND type = 'PENALTY_COMPENSATION'")
                 .param("id", BUYER).query(String.class).single())
                 .isEqualTo("21,300P가 적립되었습니다.");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "SELLER_CANCEL, 취소 보상 포인트가 적립되었습니다",
+            "DISPUTE_BUYER_WON, 분쟁 보상 포인트가 적립되었습니다"})
+    @DisplayName("보상 알림 제목은 페널티가 생긴 사유를 말한다 — 분쟁 환불을 취소라고 부르지 않는다(ESCROW-PT-004)")
+    void penaltyNotificationNamesItsCause(RefundCause cause, String title) {
+        newRefund(cause);
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-pen"));
+
+        penaltyExecutor.execute(penaltyId);
+
+        assertThat(jdbcClient.sql("SELECT title FROM notification WHERE user_id = :id AND type = 'PENALTY_COMPENSATION'")
+                .param("id", BUYER).query(String.class).single())
+                .isEqualTo(title);
     }
 
     @Test

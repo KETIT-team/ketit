@@ -121,3 +121,12 @@ it('recovers a rejected cursor by starting again at the first page', async () =>
   await screen.findByText('70,000 P')
   expect(list).toHaveBeenLastCalledWith('owner', undefined)
 })
+it('names penalty compensation so it also fits a dispute refund, not only a seller cancellation', async () => {
+  // 원장 줄은 사유 코드와 페널티 ID만 갖는다. 판매자 취소와 판매자 귀책 분쟁 환불(ESCROW-PT-004)을 가를 수 없으니
+  // 둘 다에 맞는 말을 쓴다 — "판매 취소"라고 쓰면 분쟁으로 받은 보상이 취소 보상으로 읽힌다.
+  vi.spyOn(pointsWorkspace, 'balance').mockResolvedValue(5000)
+  vi.spyOn(pointsWorkspace, 'list').mockResolvedValue({ items: [{ id: 1, amount: 5000, reason: 'PENALTY_COMPENSATION', refId: 2, createdAt: '2026-12-18T18:37:00+09:00' }], hasNext: false, nextCursor: null })
+  render(view())
+  expect(await screen.findByText('판매자 페널티 보상 적립')).toBeInTheDocument()
+  expect(screen.queryByText(/판매 취소/)).not.toBeInTheDocument()
+})

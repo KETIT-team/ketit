@@ -1194,7 +1194,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `ORDER_TICKET_RECEIVED` | 판매자 | 켠 채널 | 구매자가 수령을 기록 | ESCROW-STATE-010 |
 | `ORDER_CONFIRMED` | 구매자·판매자 | 켠 채널 | 구매확정 또는 자동확정 | ESCROW-STATE-002, ESCROW-STATE-003 |
 | `ORDER_SELLER_CANCELLED` | 구매자 | 켠 채널 | 판매자 취소 | ESCROW-STATE-005 |
-| `PENALTY_COMPENSATION` | 구매자 | 켠 채널 | 판매자 취소 페널티 청구가 성공해 포인트 적립 | ESCROW-PT-003 |
+| `PENALTY_COMPENSATION` | 구매자 | 켠 채널 | 판매자 페널티 청구가 성공해 포인트 적립. 판매자 취소면 제목이 `취소 보상 포인트가 적립되었습니다`, 판매자 귀책 분쟁 환불이면 `분쟁 보상 포인트가 적립되었습니다`다(사유는 그 주문 `refund.cause`) | ESCROW-PT-003, ESCROW-PT-004 |
 | `REFUND_COMPLETED` | 구매자 | 켠 채널 | 환불(카드 취소) 완료 | ESCROW-PT-005 |
 | `DISPUTE_OPENED` | 구매자·판매자 | 켠 채널 | 분쟁 접수 | ESCROW-DISPUTE-001 |
 | `DISPUTE_RESOLVED` | 구매자·판매자 | 켠 채널 | 관리자 판정 | ESCROW-STATE-007 |
@@ -1461,7 +1461,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 ```
 
 - 정렬은 `created_at` 내림차순, 최신 내역부터다.
-- `reason`은 `PENALTY_COMPENSATION`(취소 페널티 보상, `ESCROW-PT-003`)·`PURCHASE_REDEMPTION`(구매 시 사용)·`REDEMPTION_REVERSED`(환불로 사용분 복원, 둘 다 `ESCROW-PT-005`) 셋뿐이다.
+- `reason`은 `PENALTY_COMPENSATION`(판매자 페널티 보상 — 판매자 취소와 판매자 귀책 분쟁 환불 둘 다, `ESCROW-PT-003`·`ESCROW-PT-004`)·`PURCHASE_REDEMPTION`(구매 시 사용)·`REDEMPTION_REVERSED`(환불로 사용분 복원, 둘 다 `ESCROW-PT-005`) 셋뿐이다.
 - `refId`는 `reason`에 따라 `cancellation_penalty.id` 또는 `` `order`.id ``를 가리키는 논리 참조다. 어느 리소스를 가리키는지는 `reason`으로 판정한다 — 별도 타입 필드를 두지 않는다.
 - 원장 행은 수정·삭제되지 않는다. 이 API는 조회 전용이며 원장에 쓰기를 하는 경로가 아니다.
 
