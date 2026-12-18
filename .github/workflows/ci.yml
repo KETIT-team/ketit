@@ -146,6 +146,16 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      # 테스트가 쓸 이미지를 JDK 설치·Gradle 컴파일과 겹쳐 받는다. 테스트 안에서 받으면 묶음마다 첫 클래스가
+      # 받기를 기다린다 — PR #16 로그에서 mysql 10.2초, rabbitmq 3.3초. 이미지 이름은 Testcontainers 설정에서
+      # 읽어 둘이 어긋나지 않게 한다. 받기가 아직 진행 중이면 Docker가 같은 받기에 합류시키고, 실패해도
+      # 테스트가 다시 받으므로 결과에는 영향이 없다.
+      - name: 컨테이너 이미지 미리 받기
+        run: |
+          grep -oE 'DockerImageName\.parse\("[^"]+"\)' src/test/java/com/getit/TestcontainersConfiguration.java \
+            | sed -E 's/.*\("([^"]+)"\)/\1/' | sort -u | tee /tmp/test-images
+          test -s /tmp/test-images
+          while read -r image; do nohup docker pull -q "$image" > /dev/null 2>&1 & done < /tmp/test-images
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

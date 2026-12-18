@@ -14,6 +14,7 @@ import org.springframework.boot.amqp.autoconfigure.RabbitConnectionDetails;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -75,9 +76,11 @@ public class TestcontainersConfiguration {
 
 	private static List<String> templateCopies;
 
+	// 둘을 동시에 띄운다. 차례로 띄우면 CI에서 MySQL(받기 10.2초 + 생성·기동 13.9초) 뒤에 RabbitMQ(받기 3.3초 +
+	// 기동 4.9초)가 줄을 섰다(2026-12-18 PR #16 로그). 백엔드 CI 잡마다 이 시간을 낸다. 이미지는 CI가 잡 시작 때
+	// 미리 받아 둔다(.github/workflows/ci.yml) — 그 단계가 이 파일의 DockerImageName.parse 문자열을 읽는다.
 	static {
-		MYSQL.start();
-		RABBIT.start();
+		Startables.deepStart(MYSQL, RABBIT).join();
 	}
 
 	/**
