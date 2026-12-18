@@ -58,7 +58,8 @@ describe('admin dispute review', () => {
   it('renders detail, related members and no unnecessary personal fields', async () => {
     open('/admin/disputes/88'); await screen.findByText('구매자 예시'); await screen.findByText('판매자 예시')
     expect(screen.getByText(/통로를 사이에 둔/)).toBeInTheDocument()
-    expect(screen.getByText('version 0 · orderVersion 2')).toBeInTheDocument()
+    // 충돌 뒤 다시 읽었는지 확인하는 표지일 뿐이다. 화면 낭독기가 `version 0`을 읽어 주면 안 된다.
+    expect(screen.getByText('version 0 · orderVersion 2')).not.toBeVisible()
     expect(screen.queryByText('preview@example.test')).not.toBeInTheDocument()
   })
   it('loads the linked trade chat as read-only dispute evidence', async () => {
