@@ -121,8 +121,10 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
      *
      * <p>{@code sessionId is null}인 에이전트는 그 공연의 전 회차를 받는다.
      *
-     * <p>만료시각이 지난 에이전트를 여기서 거르지 않는 것은 의도적이다. 만료는 만료 스케줄러가
-     * 소유하는 전이이고, 조건부 선점이 어차피 {@code status = 'ACTIVE'}에서만 성립한다.
+     * <p>만료시각이 지난 에이전트는 후보에서 뺀다. 상태 전이({@code ACTIVE → EXPIRED})는 여전히 만료
+     * 스케줄러가 소유하지만, 그 스케줄러는 1분에 200건씩만 바꾼다. 상태만 보면 인기 공연에서 한꺼번에
+     * 기한이 지난 수천 건까지 번호를 읽어 묶음마다 상세 조건을 판정하게 된다. 최종 방어선은
+     * {@code claimAgent}의 같은 조건이다.
      */
     @Query("""
             select a.id from Agent a
@@ -131,13 +133,15 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
               and (a.sessionId is null or a.sessionId = :sessionId)
               and a.quantity = :quantity
               and a.maxUnitPrice >= :unitPrice
+              and a.expiresAt > :now
             order by a.createdAt asc, a.id asc
             """)
     List<Long> findCandidateIds(
             @Param("performanceId") Long performanceId,
             @Param("sessionId") Long sessionId,
             @Param("quantity") int quantity,
-            @Param("unitPrice") int unitPrice);
+            @Param("unitPrice") int unitPrice,
+            @Param("now") java.time.Instant now);
 
     /** 후보 번호 한 묶음을 우선순위 그대로 읽는다({@code AP-MATCH-002}). */
     List<Agent> findByIdInOrderByCreatedAtAscIdAsc(Collection<Long> ids);

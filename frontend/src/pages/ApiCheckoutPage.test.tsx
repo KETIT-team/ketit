@@ -497,6 +497,8 @@ describe('결제 버튼 문구', () => {
     renderCheckout()
     expect(await screen.findByText('결제창을 준비하고 있어요')).toBeInTheDocument()
     expect(payButton()).toBeDisabled()
+    // 준비 문구는 주문을 읽는 동안에도 뜬다. 결제창 요청이 나간 뒤에야 ready가 생긴다.
+    await waitFor(() => expect(mountTossWidget).toHaveBeenCalled())
     ready()
     await waitFor(() => expect(payButton()).toBeEnabled())
     expect(screen.queryByText('결제창을 준비하고 있어요')).not.toBeInTheDocument()

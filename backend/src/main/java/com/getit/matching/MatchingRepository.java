@@ -93,6 +93,7 @@ public class MatchingRepository {
                   AND s.performance_id = :performanceId
                   AND (:sessionId IS NULL OR l.session_id = :sessionId)
                   AND (l.price IS NULL OR l.price <= :maxUnitPrice)
+                  AND s.starts_at > UTC_TIMESTAMP(6)
                 ORDER BY l.created_at ASC, l.id ASC
                 """);
 
@@ -105,9 +106,15 @@ public class MatchingRepository {
                 .list();
     }
 
-    /** 매물이 속한 공연. 매물은 회차를 통해서만 공연에 이어져 있다(ERD §3.7). */
-    public Optional<Long> findPerformanceIdOfSession(Long sessionId) {
-        return jdbcClient.sql("SELECT performance_id FROM performance_session WHERE id = :id")
+    /**
+     * 매물이 속한 공연. 매물은 회차를 통해서만 공연에 이어져 있다(ERD §3.7).
+     *
+     * <p>회차가 이미 시작했으면 비어 있다. {@link #findCandidateListings}와 같은 기준이다.
+     * 에이전트 만료는 공연의 마지막 회차까지라서, 앞 회차가 시작한 뒤에도 그 회차 에이전트가
+     * 살아 있을 수 있다.
+     */
+    public Optional<Long> findPerformanceIdOfUpcomingSession(Long sessionId) {
+        return jdbcClient.sql("SELECT performance_id FROM performance_session WHERE id = :id AND starts_at > UTC_TIMESTAMP(6)")
                 .param("id", sessionId)
                 .query(Long.class)
                 .optional();
@@ -174,6 +181,10 @@ public class MatchingRepository {
      * 조건을 무시하고 옛 조건으로 사지 않는다. 올려야 먼저 읽어 둔 취소·수정이 {@code @Version}에 걸려
      * 선점을 덮어쓰지 못한다. 아래 세 갱신이 {@code version}을 올리는 이유도 같다.
      *
+     * <p>만료시각도 여기서 본다. 만료 전이는 만료 스케줄러가 1분에 200건씩만 하므로, 인기 공연의
+     * 에이전트 수천 건이 회차 시작으로 한꺼번에 만료되면 그 뒤 수십 분 동안 {@code ACTIVE}로 남는다.
+     * 상태만 보면 회원이 정한 기한(AP-REG-003)이 지난 에이전트로 카드가 승인된다.
+     *
      * @param version 매칭 조건을 판정할 때 읽은 {@code agent.version}
      * @return 영향 행 수. 1이면 선점 성공, 0이면 다른 매물이 이미 가져갔거나 만료·취소·수정됐다
      */
@@ -182,6 +193,7 @@ public class MatchingRepository {
                         UPDATE agent
                         SET status = 'PAYMENT_PENDING', version = version + 1, updated_at = UTC_TIMESTAMP(6)
                         WHERE id = :id AND status = 'ACTIVE' AND version = :version
+                          AND expires_at > UTC_TIMESTAMP(6)
                         """)
                 .param("id", agentId)
                 .param("version", version)

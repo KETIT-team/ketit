@@ -1,8 +1,11 @@
 package com.getit.agent;
 
 import com.getit.agent.dto.AgentResponse;
+import com.getit.agent.dto.AgentStateResponse;
 import com.getit.agent.dto.CreateAgentRequest;
+import com.getit.agent.dto.ExtendAgentRequest;
 import com.getit.agent.dto.RecreateAgentRequest;
+import com.getit.agent.dto.UpdateAgentRequest;
 import org.springframework.stereotype.Service;
 
 /**
@@ -24,6 +27,11 @@ import org.springframework.stereotype.Service;
  * 응답 DTO가 트리거보다 <b>먼저</b> 만들어져 체결됐는데도 {@code ACTIVE}를 돌려줬다. §3의
  * 응답 표(체결 시 {@code DONE}·{@code PAYMENT_FAILED}·{@code PAYMENT_PENDING})가 성립하지
  * 않던 원인이다.
+ *
+ * <p>수정·연장도 같은 길을 탄다. 둘은 2026-11까지 {@code afterCommit}에 남아 있었는데,
+ * {@code afterCommit}은 바깥 트랜잭션의 커넥션을 반납하기 <b>전에</b> 불린다. 그 위에서 매칭이
+ * {@code REQUIRES_NEW}로 커넥션을 하나 더 잡고 토스 승인(최대 13초)까지 기다렸다. 동시 수정이
+ * 풀 크기만큼 오면 요청마다 커넥션 하나를 쥔 채 두 번째를 기다려 풀 전체가 교착됐다.
  */
 @Service
 public class AgentRegistrationService {
@@ -46,5 +54,17 @@ public class AgentRegistrationService {
         Long agentId = agentService.recreate(sourceAgentId, request);
         activationTrigger.activate(agentId);
         return agentService.createdResponse(agentId);
+    }
+
+    public AgentResponse update(Long agentId, UpdateAgentRequest request) {
+        agentService.update(agentId, request);
+        activationTrigger.activate(agentId);
+        return agentService.createdResponse(agentId);
+    }
+
+    public AgentStateResponse extend(Long agentId, ExtendAgentRequest request) {
+        agentService.extend(agentId, request);
+        activationTrigger.activate(agentId);
+        return agentService.extendedResponse(agentId);
     }
 }

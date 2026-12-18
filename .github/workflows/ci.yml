@@ -1,0 +1,65 @@
+# Jenkinsfile의 '프론트엔드 테스트'·'백엔드 테스트' 단계를 옮긴 것이다. 배포 단계는 옮기지 않았다 —
+# 배포 서버(j15b105.p.ssafy.io)가 내려가 있다. 서버가 다시 생기면 deploy/와 Jenkinsfile이 그 절차다.
+#
+# develop·master로 가는 PR과 두 브랜치 push에서만 돈다. Jenkins 때와 같은 이유다 — 작업 브랜치를
+# 여러 개 동시에 올려도 무료 실행 시간을 쓰지 않게 한다.
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, master]
+  push:
+    branches: [develop, master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: 프론트엔드 테스트·빌드
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # 테스트는 MODE=test라 환경 변수와 무관하게 목업을 쓴다(src/config/runtime.ts).
+      - run: npm run test
+      # 빌드는 배포본과 같은 조건(실제 API)으로 한다. 키가 없어도 빌드는 된다.
+      - run: npm run build
+        env:
+          VITE_API_BASE_URL: ''
+          VITE_USE_MOCK_API: 'false'
+
+  backend:
+    name: 백엔드 테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      # Testcontainers가 테스트마다 MySQL 8.4를 띄운다. ubuntu 러너에는 Docker가 있다.
+      # 재시도를 두지 않는다 — 플래키를 재시도로 덮으면 진짜 회귀도 같이 덮인다(Jenkins 때와 같다).
+      - run: ./gradlew --no-daemon cleanTest test bootJar
+      - name: 테스트 결과 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: backend/build/test-results/test/*.xml
+          retention-days: 14

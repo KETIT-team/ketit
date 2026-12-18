@@ -12,16 +12,15 @@ function renderPage(path = '/lastcall') {
   return render(<StoreProvider><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></StoreProvider>)
 }
 
-// 목업 공연은 2026년 9월에 놓여 있고 화면은 오늘이 든 달을 연다. 시계를 그 달에 고정하지
-// 않으면 10월부터 빈 달력이 열려 전부 깨진다. 타이머는 그대로 두고 날짜만 고정한다.
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date('2026-09-01T12:00:00+09:00'))
-})
-
-afterEach(() => { vi.useRealTimers() })
-
 describe('LastcallPage', () => {
+  // 목업 임박 공연이 2026년 9월 날짜다. 실제 오늘을 쓰면 달이 넘어가는 순간 달력 기본 달과 남은 공연이
+  // 바뀌어 테스트가 깨진다(2026-11에 실제로 깨졌다). Date만 고정하고 타이머는 그대로 둔다.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-01T09:00:00+09:00'))
+  })
+  afterEach(() => vi.useRealTimers())
+
   it('keeps the dated lastcall list on the standalone page', () => {
     render(<StoreProvider><MemoryRouter initialEntries={['/']}><App /></MemoryRouter></StoreProvider>)
     // 이름으로 가르지 않는다. 홈 배너도 `임박 공연`이라 부르게 되면서(S15P21B105-200)

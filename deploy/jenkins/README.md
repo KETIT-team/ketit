@@ -1,5 +1,7 @@
 # Jenkins
 
+> **지금은 쓰지 않는다.** 2026-11-25 리포를 GitHub로 옮겼고(지금은 `KETIT-team/ketit`) CI는 GitHub Actions(`.github/workflows/ci.yml`)다. 배포 서버가 내려가 있어 이 문서는 서버를 다시 세울 때의 기록으로 남긴다. 아래의 GitLab·MR 설명은 이관 전 기준이다.
+
 앱 스택(`deploy/docker-compose.yml`)과 분리해서 띄운다. 앱 배포가 CI를 재시작하면 안 되고,
 CI를 손보다가 앱이 내려가도 안 된다.
 

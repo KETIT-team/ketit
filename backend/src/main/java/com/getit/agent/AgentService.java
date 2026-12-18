@@ -29,8 +29,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 자동구매 에이전트의 등록·조회·수정·연장·취소·재생성. 정본은 docs/api/trade-api.md §3이다.
@@ -38,8 +36,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * <p>이 서비스는 <b>외부 호출을 하지 않는다.</b> 제공자 호출 0회, {@code financial_operation} 0건이며
  * 등록 시 카드 한도도 조회하지 않는다({@code AP-REG-002}). 결제는 매칭이 체결된 뒤에만 일어난다.
  *
- * <p>대신 커밋 이후 {@link AgentActivationTrigger}로 즉시 탐색을 건다. 트랜잭션 안에서 부르면
- * 매물 행 잠금 구간에 외부 승인 호출이 끼어들고, 커밋 전에 부르면 아직 없는 행을 매칭하게 된다.
+ * <p>즉시 탐색({@link AgentActivationTrigger})은 이 서비스가 걸지 않는다. 트랜잭션이 끝난 뒤
+ * {@link AgentRegistrationService}가 건다. 트랜잭션 안에서 부르면 매물 행 잠금 구간에 외부 승인
+ * 호출이 끼어들고, 커밋 전에 부르면 아직 없는 행을 매칭하게 된다. {@code afterCommit}도 안 된다 —
+ * 그 시점에도 이 트랜잭션의 커넥션이 아직 반납되지 않았다.
  */
 @Service
 public class AgentService {
@@ -47,7 +47,6 @@ public class AgentService {
     private final AgentRepository agentRepository;
     private final AgentValidator validator;
     private final PaymentMethodReader paymentMethodReader;
-    private final AgentActivationTrigger activationTrigger;
     private final CurrentUserProvider currentUserProvider;
     private final CursorCodec cursorCodec;
     private final OrderRepository orderRepository;
@@ -57,7 +56,6 @@ public class AgentService {
             AgentRepository agentRepository,
             AgentValidator validator,
             PaymentMethodReader paymentMethodReader,
-            AgentActivationTrigger activationTrigger,
             CurrentUserProvider currentUserProvider,
             CursorCodec cursorCodec,
             OrderRepository orderRepository,
@@ -65,7 +63,6 @@ public class AgentService {
         this.agentRepository = agentRepository;
         this.validator = validator;
         this.paymentMethodReader = paymentMethodReader;
-        this.activationTrigger = activationTrigger;
         this.currentUserProvider = currentUserProvider;
         this.cursorCodec = cursorCodec;
         this.paymentRepository = paymentRepository;
@@ -167,6 +164,12 @@ public class AgentService {
                 paymentSummaryOf(agent, AgentPaymentSummary::listItem));
     }
 
+    /** 연장 뒤 즉시 탐색이 끝난 상태로 응답을 다시 만든다. {@link #createdResponse}와 같은 이유다. */
+    @Transactional(readOnly = true)
+    public AgentStateResponse extendedResponse(Long agentId) {
+        return AgentStateResponse.extended(agentRepository.findById(agentId).orElseThrow());
+    }
+
     // ---- 조회 -----------------------------------------------------------
 
     @Transactional(readOnly = true)
@@ -262,7 +265,6 @@ public class AgentService {
                 merged.deliveryMethods(), merged.minSellerReviewScore(), merged.expiresAt(), now);
 
         flushForVersion();
-        activateAfterCommit(agent);
         return AgentResponse.created(agent, recreatedOf(agent), orderIdOf(agent),
                 paymentSummaryOf(agent, AgentPaymentSummary::listItem));
     }
@@ -287,7 +289,6 @@ public class AgentService {
 
         agent.extend(expiresAt, now);
         flushForVersion();
-        activateAfterCommit(agent);
         return AgentStateResponse.extended(agent);
     }
 
@@ -419,24 +420,6 @@ public class AgentService {
         if (requested != agent.getVersion()) {
             throw ApiException.of(ErrorCode.VERSION_CONFLICT);
         }
-    }
-
-    /**
-     * 커밋 이후에 즉시 탐색을 건다({@code AP-MATCH-001}).
-     *
-     * <p>트랜잭션이 없으면(테스트 등) 곧바로 부른다.
-     */
-    private void activateAfterCommit(Agent agent) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            activationTrigger.activate(agent.getId());
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                activationTrigger.activate(agent.getId());
-            }
-        });
     }
 
     private Agent toNewAgent(Long userId, AgentValidator.Candidate c) {
