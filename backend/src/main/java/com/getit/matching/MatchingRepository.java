@@ -105,9 +105,15 @@ public class MatchingRepository {
                 .list();
     }
 
-    /** 매물이 속한 공연. 매물은 회차를 통해서만 공연에 이어져 있다(ERD §3.7). */
-    public Optional<Long> findPerformanceIdOfSession(Long sessionId) {
-        return jdbcClient.sql("SELECT performance_id FROM performance_session WHERE id = :id")
+    /**
+     * 매물이 속한 공연. 매물은 회차를 통해서만 공연에 이어져 있다(ERD §3.7).
+     *
+     * <p>회차가 이미 시작했으면 비어 있다. {@link #findCandidateListings}와 같은 기준이다.
+     * 에이전트 만료는 공연의 마지막 회차까지라서, 앞 회차가 시작한 뒤에도 그 회차 에이전트가
+     * 살아 있을 수 있다.
+     */
+    public Optional<Long> findPerformanceIdOfUpcomingSession(Long sessionId) {
+        return jdbcClient.sql("SELECT performance_id FROM performance_session WHERE id = :id AND starts_at > UTC_TIMESTAMP(6)")
                 .param("id", sessionId)
                 .query(Long.class)
                 .optional();
