@@ -88,6 +88,7 @@ public record OrderDetailResponse(
                         context.zone(),
                         context.rowNo(),
                         context.seatNumbers(),
+                        context.entryNo(),
                         context.sellerAttestedAdjacent(),
                         context.listingStatus()),
                 order.getPrice(),
@@ -166,6 +167,7 @@ public record OrderDetailResponse(
             String zone,
             String rowNo,
             List<Integer> seatNumbers,
+            List<Integer> entryNo,
             boolean sellerAttestedAdjacent,
             String status) {
     }

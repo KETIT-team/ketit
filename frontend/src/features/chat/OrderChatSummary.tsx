@@ -6,7 +6,7 @@ import { catalogApi } from '../../api/catalog'
 import { tradeApi, type Order } from '../../api/commerce'
 import { won } from '../../data/mockData'
 import { recordAt, sessionAt } from '../common/datetime'
-import { zoneLabel } from '../common/zoneLabel'
+import { seatLabel } from '../ticket/seatLabel'
 import { ApiError } from '../../api/client'
 import { USE_MOCK_API } from '../../config/runtime'
 import { reviewWorkspace } from '../reviews/workspace'
@@ -20,17 +20,6 @@ import { limitText } from '../common/textLength'
 import Modal from '../common/Modal'
 import { deliveryLabel } from '../common/deliveryLabels'
 
-
-/** `1층 A구역 9열` — 없는 칸은 건너뛴다. 좌석 지정이 아닌 스탠딩은 등급만 남는다. */
-function seatLine(listing: NonNullable<Order['listing']>): string {
-  const parts = [
-    listing.seatGrade,
-    listing.floor == null ? null : `${listing.floor}층`,
-    zoneLabel(listing.zone),
-    listing.rowNo == null ? null : `${listing.rowNo}열`,
-  ].filter(Boolean)
-  return parts.join(' ')
-}
 
 /** 판매자 취소 페널티 — 주문 총액의 10%, 원 미만 버림(ESCROW-PT-001). */
 function cancellationPenalty(totalAmount: number): number {
@@ -132,7 +121,7 @@ export default function OrderChatSummary({ orderId }: { orderId: number }) {
           <p className="mt-1 text-sm text-ink-secondary">{sessionAt(data.listing.sessionStartsAt)}</p>
         </div>
         <dl className="grid grid-cols-2 gap-2 text-sm">
-          <div><dt className="text-xs text-ink-secondary">좌석</dt><dd className="font-bold">{seatLine(data.listing)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">좌석</dt><dd className="font-bold">{seatLabel(data.listing)}</dd></div>
           <div><dt className="text-xs text-ink-secondary">매수</dt><dd className="font-bold">{data.quantity}매</dd></div>
           {data.deliveryMethod && <div><dt className="text-xs text-ink-secondary">전달 방법</dt><dd className="font-bold">{deliveryLabel(data.deliveryMethod)}</dd></div>}
           <div><dt className="text-xs text-ink-secondary">결제 금액</dt><dd className="font-bold">{won(data.totalAmount)}</dd></div>

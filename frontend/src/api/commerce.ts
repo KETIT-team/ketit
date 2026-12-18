@@ -91,7 +91,7 @@ export type Order = {
     id: number; performanceId: number; sessionId: number; sessionStartsAt: string
     seatType: 'RESERVED' | 'STANDING'; seatGrade: string
     floor: number | null; zone: string | null; rowNo: string | null
-    seatNumbers?: number[] | null; sellerAttestedAdjacent: boolean; status: string
+    seatNumbers?: number[] | null; entryNo?: number[] | null; sellerAttestedAdjacent: boolean; status: string
   }
   deliveryMethod?: 'PIN' | 'ONSITE' | 'SHIPPING' | 'OTHER'
   autoConfirmAt?: string | null

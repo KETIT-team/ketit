@@ -118,6 +118,23 @@ class OrderStateApiTest {
     // ---- 조회 -----------------------------------------------------------
 
     @Test
+    @DisplayName("스탠딩 주문은 좌석 번호 대신 입장번호를 싣는다")
+    void standingOrderCarriesEntryNumbers() throws Exception {
+        jdbcClient.sql("""
+                UPDATE listing SET seat_type = 'STANDING', floor = NULL, row_no = NULL, seat_numbers = NULL,
+                       seller_attested_adjacent = FALSE, entry_no = '[12,13]'
+                WHERE id = :id
+                """).param("id", listingId).update();
+
+        // 입장번호가 없으면 구매자는 산 티켓의 자리를 주문 화면에서 확인할 수 없다.
+        mockMvc.perform(get("/api/orders/" + orderId).header("Authorization", "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.listing.seatType").value("STANDING"))
+                .andExpect(jsonPath("$.listing.entryNo[0]").value(12))
+                .andExpect(jsonPath("$.listing.entryNo[1]").value(13));
+    }
+
+    @Test
     @DisplayName("당사자만 볼 수 있고 제삼자는 403이다")
     void onlyPartiesCanRead() throws Exception {
         mockMvc.perform(get("/api/orders/" + orderId).header("Authorization", "Bearer " + buyerToken))
