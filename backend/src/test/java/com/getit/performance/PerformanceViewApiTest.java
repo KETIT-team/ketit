@@ -40,6 +40,13 @@ class PerformanceViewApiTest {
     private static final long CARD_NORMAL = 58105L;
     private static final long CARD_DUTCH_ONLY = 58106L;
 
+    /**
+     * 거래 가능한 회차의 시작 시각. 순위는 {@code s.starts_at > :now}인 매물만 센다(PERF-VIEW-002).
+     * 날짜를 박아 두면 그날이 지나는 순간 회차가 "이미 시작한" 것이 되어 테스트가 깨진다 — 2026-12-01로
+     * 박았던 값이 12월 들어 10건을 실패시켰다. 실행 시각 기준으로 잡는다.
+     */
+    private static final String FUTURE_SESSION = "UTC_TIMESTAMP(6) + INTERVAL 30 DAY";
+
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired JwtTokenService tokens;
@@ -85,7 +92,7 @@ class PerformanceViewApiTest {
         insertPerformance(WITH_LISTING, 'A', "매물 있는 공연", "대중음악");
         insertPerformance(SOLD_OUT, 'B', "매물 없는 공연", "대중음악");
         // 매물은 한쪽 공연에만 둔다 — 인기 목록이 거래 가능한 공연만 담는지 보려는 것이다.
-        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (58201,:p,'2026-12-01 10:00:00',UTC_TIMESTAMP(6))")
+        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (58201,:p," + FUTURE_SESSION + ",UTC_TIMESTAMP(6))")
                 .param("p", WITH_LISTING).update();
         insertListing(58301, 58201, 40000);
         insertListing(58302, 58201, 52000);
@@ -373,7 +380,7 @@ class PerformanceViewApiTest {
     private long performanceWithListing(long id, char suffix, long sessionId, long listingId, String genre,
             int price) {
         insertPerformance(id, suffix, genre + " 공연", genre);
-        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (:s,:p,'2026-12-01 10:00:00',UTC_TIMESTAMP(6))")
+        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (:s,:p," + FUTURE_SESSION + ",UTC_TIMESTAMP(6))")
                 .param("s", sessionId).param("p", id).update();
         insertListing(listingId, sessionId, price);
         return id;
@@ -382,7 +389,7 @@ class PerformanceViewApiTest {
     /** NORMAL 매물 없이 DUTCH 매물만 있는 공연 — {@code lowestNormalPrice} null 검증 전용. */
     private long performanceWithDutchListing(long id, char suffix, long sessionId, long listingId, String genre) {
         insertPerformance(id, suffix, genre + " 공연", genre);
-        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (:s,:p,'2026-12-01 10:00:00',UTC_TIMESTAMP(6))")
+        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (:s,:p," + FUTURE_SESSION + ",UTC_TIMESTAMP(6))")
                 .param("s", sessionId).param("p", id).update();
         insertListing(listingId, sessionId, 30000);
         jdbc.sql("UPDATE listing SET type = 'DUTCH', price = NULL WHERE id = :id").param("id", listingId).update();
