@@ -5,6 +5,14 @@ spring:
   application:
     name: getit
 
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+    # 릴레이가 RabbitTemplate.invoke + waitForConfirmsOrDie로 컨펌을 기다린다.
+    publisher-confirm-type: simple
+
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:getit}?characterEncoding=UTF-8&serverTimezone=UTC&rewriteBatchedStatements=true
     username: ${DB_USERNAME:getit}
@@ -77,6 +85,16 @@ spring:
     virtual:
       enabled: true
 
+management:
+  endpoint:
+    health:
+      group:
+        # 브로커 상태는 /actuator/health/notify에서 본다. 루트 /actuator/health에서는 뺀다
+        # (NotificationRabbitConfig#notifyBrokerOutOfRootHealth) — 브로커가 죽어도 거래는 아웃박스에만 쓰므로
+        # 계속되고(설계 §7), 배포 게이트(Jenkinsfile)는 루트가 UP인지 본다.
+        notify:
+          include: rabbit
+
 server:
   port: ${SERVER_PORT:8080}
   tomcat:
@@ -117,6 +135,20 @@ getit:
     # account-api.md §2가 응답에 적는 expiresAt과 어긋난다.
     access-token-ttl: PT24H
     refresh-token-ttl: P14D
+
+  notification:
+    # DB: 기존 DB 폴링 일꾼이 발송. RABBIT: 릴레이가 RabbitMQ 큐로 보내고 소비자가 발송(설계 §4.2).
+    transport: ${GETIT_NOTIFICATION_TRANSPORT:RABBIT}
+    relay-batch: 20
+    relay-tick: PT1S
+    chat-coalesce-window: PT3S
+    confirm-timeout: PT10S
+    # 소비자가 DB 같은 기반 장애로 처리하지 못한 메시지를 큐로 돌려보내기 전 대기. 연속 실패마다 다음 값,
+    # 마지막 값에서 멈춘다. nack이라 쿼럼 큐 배달 횟수를 올리지 않는다(ConsumerBackoff).
+    consumer-backoff: PT1S,PT2S,PT5S
+    # 웹 푸시를 동시에 보내는 수. 한 건의 시간은 거의 푸시 서비스 응답 대기(중앙값 약 125ms)라 수를 늘린 만큼
+    # 빨라진다. 문자는 같은 문자를 둘이 동시에 처리하면 이중 과금이 되므로 항상 1이다.
+    push-concurrency: ${GETIT_NOTIFICATION_PUSH_CONCURRENCY:5}
 
   scheduling:
     # 대사·만료·복구 스캔. 끄면 UNKNOWN 결제가 영원히 미확정으로 남으므로 운영에서는 켜 둔다.

@@ -5,10 +5,12 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.boot.amqp.autoconfigure.RabbitConnectionDetails;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.testcontainers.mysql.MySQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
@@ -44,10 +46,15 @@ public class TestcontainersConfiguration {
 					// 컨텍스트 로딩이 "Too many connections"로 깨진다.
 					.withCommand("--max-connections=500");
 
+	/** MySQL과 같은 이유로 정적 공유다. 알림 큐 토폴로지 테스트와 릴레이 테스트가 쓴다(설계 §4.2). */
+	private static final RabbitMQContainer RABBIT =
+			new RabbitMQContainer(DockerImageName.parse("rabbitmq:4.3-management-alpine"));
+
 	private static final AtomicInteger CONTEXTS = new AtomicInteger();
 
 	static {
 		MYSQL.start();
+		RABBIT.start();
 	}
 
 	/**
@@ -81,6 +88,59 @@ public class TestcontainersConfiguration {
 				return MYSQL.getPassword();
 			}
 		};
+	}
+
+	/** 접속 정보를 빈으로 준다. MySQL과 같은 이유다. */
+	@Bean
+	RabbitConnectionDetails rabbitConnectionDetails() {
+		return new RabbitConnectionDetails() {
+			@Override
+			public String getUsername() {
+				return RABBIT.getAdminUsername();
+			}
+
+			@Override
+			public String getPassword() {
+				return RABBIT.getAdminPassword();
+			}
+
+			@Override
+			public String getVirtualHost() {
+				return null;
+			}
+
+			@Override
+			public java.util.List<Address> getAddresses() {
+				return java.util.List.of(new Address(RABBIT.getHost(), RABBIT.getAmqpPort()));
+			}
+		};
+	}
+
+	/**
+	 * 공유 브로커 컨테이너 안에서 {@code rabbitmqctl}을 실행한다. 장애 주입 테스트가 {@code stop_app}·
+	 * {@code start_app}으로 브로커를 껐다 켜는 데 쓴다. 끈 테스트는 반드시 {@code start_app}으로 되돌려야 한다.
+	 */
+	public static void rabbitCtl(String... args) {
+		String[] command = new String[args.length + 1];
+		command[0] = "rabbitmqctl";
+		System.arraycopy(args, 0, command, 1, args.length);
+		try {
+			var result = RABBIT.execInContainer(command);
+			if (result.getExitCode() != 0) {
+				throw new IllegalStateException("rabbitmqctl " + String.join(" ", args) + " 실패: "
+						+ result.getStderr() + result.getStdout());
+			}
+		} catch (java.io.IOException e) {
+			throw new IllegalStateException("rabbitmqctl 실행 실패", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("rabbitmqctl 실행이 중단됐다", e);
+		}
+	}
+
+	/** 관리 API 주소. 큐 인자 검증용이다. */
+	public static String rabbitManagementUrl() {
+		return "http://" + RABBIT.getHost() + ":" + RABBIT.getHttpPort();
 	}
 
 	/**

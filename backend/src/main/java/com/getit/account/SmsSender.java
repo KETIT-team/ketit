@@ -1,5 +1,8 @@
 package com.getit.account;
 
+import java.time.Instant;
+import java.util.Optional;
+
 /**
  * SMS 한 통 발송. <b>DB 트랜잭션 밖에서만 부른다.</b>
  *
@@ -16,9 +19,21 @@ public interface SmsSender {
 
     /**
      * @param phoneNumber 수신 번호(숫자만)
-     * @param text        본문. 실패(전송 실패든 제공자의 접수 거절이든)는 {@link RuntimeException}으로
-     *                    던진다 — 그 실패를 참을지는 발송기가 아니라 호출자의 사정이다. 거래 알림은
-     *                    스케줄러가 재시도를 판단해야 한다({@code AP-NOTIFY-002})
+     * @param text        본문
+     * @param deliveryKey 아웃박스 줄의 {@code delivery_key}. 솔라피 {@code customFields}에 실어
+     *                    나중에 접수 여부를 조회하는 열쇠로 쓴다(솔라피에는 멱등키가 없다)
+     * @return 접수·제한·거절. 응답을 받지 못한 HTTP 수준 실패(연결·시간초과·5xx)는
+     *         {@link RuntimeException}이다 — 접수됐는지 모르는 상태이므로 호출자가 조회로 확인한다
      */
-    void send(String phoneNumber, String text);
+    SmsSendResult send(String phoneNumber, String text, String deliveryKey);
+
+    /**
+     * 이 발송 키로 이미 접수된 메시지가 있는지 묻는다. 발송 직후 비정상 종료한 뒤 중복 발송을
+     * 피하려는 조회다.
+     *
+     * @param since 이 시각 이후의 메시지만 본다
+     * @return 일치하는 메시지의 {@code messageId}. 없으면 비어 있다. HTTP 수준 실패는
+     *         {@link RuntimeException}이다
+     */
+    Optional<String> findAccepted(String phoneNumber, Instant since, String deliveryKey);
 }

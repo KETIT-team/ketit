@@ -23,6 +23,7 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-security'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	implementation 'org.springframework.boot:spring-boot-starter-amqp'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
 	implementation 'org.springframework.boot:spring-boot-starter-websocket'
 	implementation 'org.apache.commons:commons-fileupload2-jakarta-servlet6:2.0.0-M5'
@@ -36,6 +37,7 @@ dependencies {
 	implementation 'com.github.gotson:webp-imageio:0.2.2'
 	runtimeOnly 'com.mysql:mysql-connector-j'
 	annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
+	testImplementation 'org.springframework.boot:spring-boot-starter-amqp-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-flyway-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
@@ -44,16 +46,33 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
 	testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
 	testImplementation 'org.testcontainers:testcontainers-mysql'
+	testImplementation 'org.testcontainers:testcontainers-rabbitmq'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('test') {
-	useJUnitPlatform()
+	// perf 태그(전후 재측정 하네스)는 수 분이 걸려 기본 실행에서 뺀다. perfTest로 따로 돌린다.
+	useJUnitPlatform {
+		excludeTags 'perf'
+	}
 	// 기본값(512MB)에 기대지 않는다. Spring은 테스트 설정 조합마다 컨텍스트를 하나씩 캐시에 쌓는데
 	// (Testcontainers MySQL 연결 풀·Tomcat·HttpClient 포함), 고유 설정을 쓰는 테스트가 하나 늘었을 때
 	// 전체 실행이 OutOfMemoryError로 결과 없이 40분 넘게 멈췄다(S15P21B105-303 작업 중 실측).
 	// 새 테스트는 가능하면 기존 설정 조합(@SpringBootTest @AutoConfigureMockMvc @Import(TestcontainersConfiguration))을 쓴다.
 	maxHeapSize = '1g'
+}
+
+// 알림 전송 방식(db·rabbit)의 수락 알림 지연 재측정. test와 같은 JVM·Testcontainers 설정에 perf 태그만 돌린다.
+tasks.register('perfTest', Test) {
+	description = 'Runs @Tag("perf") measurement harnesses (excluded from test).'
+	group = 'verification'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'perf'
+	}
+	maxHeapSize = '1g'
+	shouldRunAfter tasks.named('test')
 }
 
 // 로컬 실행에만 backend/.env를 읽어 환경 변수로 넘긴다.

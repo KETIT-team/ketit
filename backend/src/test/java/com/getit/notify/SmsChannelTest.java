@@ -1,11 +1,15 @@
 package com.getit.notify;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.getit.account.SmsSendResult;
 import com.getit.account.SmsSender;
 import com.getit.account.User;
 import com.getit.account.UserRepository;
@@ -61,11 +65,15 @@ class SmsChannelTest {
         when(user.getPhoneVerifiedAt()).thenReturn(NOW);
         when(users.findById(USER)).thenReturn(Optional.of(user));
 
-        channel.send(USER, NotificationDelivery.create(
-                USER, "SMS", 11L, "체결", "아이유 콘서트 1석", "/trade/9107", null, NOW));
+        when(smsSender.send(anyString(), anyString(), any()))
+                .thenReturn(new SmsSendResult.Accepted("M1"));
+        NotificationDelivery delivery = NotificationDelivery.create(
+                USER, "SMS", 11L, "체결", "아이유 콘서트 1석", "/trade/9107", null, NOW);
+        channel.send(USER, delivery);
 
         verify(smsSender).send("01055556666",
-                "체결\n아이유 콘서트 1석\nhttps://j15b105.p.ssafy.io/trade/9107");
+                "체결\n아이유 콘서트 1석\nhttps://j15b105.p.ssafy.io/trade/9107",
+                delivery.getDeliveryKey());
     }
 
     @Test
@@ -76,9 +84,34 @@ class SmsChannelTest {
         when(user.getPhoneVerifiedAt()).thenReturn(NOW);
         when(users.findById(USER)).thenReturn(Optional.of(user));
 
-        channel.send(USER, NotificationDelivery.create(
-                USER, "SMS", 11L, "체결", "아이유 콘서트 1석", null, null, NOW));
+        when(smsSender.send(anyString(), anyString(), any()))
+                .thenReturn(new SmsSendResult.Accepted("M1"));
+        NotificationDelivery delivery = NotificationDelivery.create(
+                USER, "SMS", 11L, "체결", "아이유 콘서트 1석", null, null, NOW);
+        channel.send(USER, delivery);
 
-        verify(smsSender).send("01055556666", "체결\n아이유 콘서트 1석");
+        verify(smsSender).send("01055556666", "체결\n아이유 콘서트 1석", delivery.getDeliveryKey());
+    }
+
+    @Test
+    @DisplayName("접수되지 않은 결과는 던진다 — 번호와 본문은 메시지에 없다")
+    void throwsUnlessAccepted() {
+        User user = mock(User.class);
+        when(user.getPhoneNumber()).thenReturn("01055556666");
+        when(user.getPhoneVerifiedAt()).thenReturn(NOW);
+        when(users.findById(USER)).thenReturn(Optional.of(user));
+        when(smsSender.send(anyString(), anyString(), any()))
+                .thenReturn(new SmsSendResult.Rejected("3059", "미등록 발신번호"))
+                .thenReturn(new SmsSendResult.RateLimited());
+        NotificationDelivery delivery = NotificationDelivery.create(
+                USER, "SMS", 11L, "체결", "아이유 콘서트 1석", null, null, NOW);
+
+        assertThatThrownBy(() -> channel.send(USER, delivery))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("3059")
+                .hasMessageNotContaining("01055556666")
+                .hasMessageNotContaining("아이유");
+        assertThatThrownBy(() -> channel.send(USER, delivery))
+                .isInstanceOf(RuntimeException.class);
     }
 }

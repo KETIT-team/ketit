@@ -12,7 +12,7 @@
 docs/         설계 산출물
 backend/      Spring Boot 백엔드(Java 21). 지침은 backend/CLAUDE.md
 frontend/     React 프론트엔드. 지침은 frontend/CLAUDE.md
-deploy/       배포 compose·nginx·Jenkins 기동. 실제 값(.env·.env.dev)과 web/은 추적하지 않는다. 서버가 내려가 지금은 쓰지 않는다
+deploy/       배포 compose(mysql·rabbitmq·backend 등)·nginx·Jenkins 기동. 실제 값(.env·.env.dev)과 web/은 추적하지 않는다. 서버가 내려가 지금은 쓰지 않는다
 .github/      GitHub Actions CI(아래 "브랜치·커밋·PR")
 Jenkinsfile   옛 배포 파이프라인. 서버가 내려가 지금은 돌지 않는다
 getit.html    최초 시안. **프론트의 현재 기준은 frontend/design/prototype_04_lastcall.html이다**

@@ -61,7 +61,7 @@ class WebPushChannelTest {
 
         channel.send(USER, delivery());
 
-        verify(subscriptions).delete(gone);
+        verify(subscriptions).deleteIfPresent(gone.getId());
     }
 
     @Test
@@ -73,7 +73,7 @@ class WebPushChannelTest {
 
         channel.send(USER, delivery());
 
-        verify(subscriptions).delete(gone);
+        verify(subscriptions).deleteIfPresent(gone.getId());
     }
 
     @Test

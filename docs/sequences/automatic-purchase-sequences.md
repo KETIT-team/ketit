@@ -27,7 +27,7 @@
 | `TOSS` | 토스페이먼츠 | 카드결제 외부 제공자 — 빌링키 발급·자동청구·결제승인·결제취소 |
 | `FIN` | SSAFY 교육용 금융망 | 계좌 인증(1원 인증)·판매자 정산 이체 전용 외부 제공자. 카드결제 경계에는 더 이상 관여하지 않는다 |
 | `OS` | `OrderService` | `order`·`settlement`·`refund` 전이 |
-| `NS` | `NotificationService` | 웹 알림·대기줄 저장(트랜잭션 안), 발송은 스케줄러가 커밋 밖에서(`AP-NOTIFY-001`) |
+| `NS` | `NotificationService` | 웹 알림·대기줄 저장(트랜잭션 안), 발송은 커밋 뒤 릴레이·브로커·소비자가(`AP-NOTIFY-001`) |
 | `SMS` | SMS Provider | 보조 알림 채널 |
 
 ### 0.2 트랜잭션과 외부 호출의 표기
@@ -330,14 +330,14 @@ sequenceDiagram
         NS->>DB: 보낼 수 있는 채널마다 INSERT notification_delivery(대기줄). AP-NOTIFY-001
         DB-->>PO: commit
     end
-    Note over NS,SMS: 발송은 이 트랜잭션 밖, 스케줄러가 대기줄을 비우며 한다. AP-NOTIFY-001
+    Note over NS,SMS: 발송은 이 트랜잭션 밖, 커밋 뒤 릴레이가 대기줄을 브로커로 옮기고 소비자가 한다. AP-NOTIFY-001
     Note over PO,SMS: 카드 승인금은 구매확정 또는 자동확정 전까지 논리적 에스크로로 보유하며 판매자에게 정산하지 않는다. AP-ORDER-001
 ```
 
 확정 사항
 
 - 트랜잭션 경계는 세 개다. 선점, 마커 커밋(`provider_idempotency_key`·`provider_order_id`), 결과 확정. **외부 호출은 트랜잭션 밖이며 정확히 한 건**이다. `financial_operation`도 자식 조회 작업도 없다.
-- 외부 호출 횟수: 빌링 승인 1회. 재승인 0회. 토스페이먼츠 응답이 승인 결과를 그 자리에서 확정하므로 SSAFY 시절의 사전 이력 조회가 필요 없다. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 스케줄러가 나중에 한다(AP-NOTIFY-001).
+- 외부 호출 횟수: 빌링 승인 1회. 재승인 0회. 토스페이먼츠 응답이 승인 결과를 그 자리에서 확정하므로 SSAFY 시절의 사전 이력 조회가 필요 없다. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001).
 - 상태 소유자: `payment REQUESTED → SUCCEEDED`, `listing PAYMENT_PENDING → SOLD`, `agent PAYMENT_PENDING → DONE`은 결제 결과 서비스, `order (신규) → PAID`는 `OrderService`다.
 
 > SEQ-05는 제공자의 명확한 거절이 에이전트를 종결시키고 매물을 즉시 재공개해 다음 후보로 넘어가는 경로를 보인다. 요구사항: AP-PAY-004, AP-MATCH-002, AP-NOTIFY-003, AP-REG-007.
@@ -374,7 +374,7 @@ sequenceDiagram
         NS->>DB: 보낼 수 있는 채널마다 INSERT notification_delivery(대기줄). 같은 조건 재등록 안내. AP-NOTIFY-001
         DB-->>PO: commit
     end
-    Note over NS,SMS: 발송은 이 트랜잭션 밖, 스케줄러가 대기줄을 비우며 한다. AP-NOTIFY-001
+    Note over NS,SMS: 발송은 이 트랜잭션 밖, 커밋 뒤 릴레이가 대기줄을 브로커로 옮기고 소비자가 한다. AP-NOTIFY-001
     Note over PO,TOSS: 다른 카드로 차례차례 승인하지 않는다. 재시도는 AP-REG-007 의 사용자 호출 재생성뿐이다
 
     PO->>LM: 커밋 이후 다음 후보 매칭 실행
@@ -393,7 +393,7 @@ sequenceDiagram
 확정 사항
 
 - 트랜잭션 경계는 세 개다. 마커, 결과 확정, 다음 후보 선점.
-- 외부 호출 횟수: 에이전트 A 승인 1회 실패, 같은 카드·다른 카드 재시도 0회. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 스케줄러가 나중에 한다(AP-NOTIFY-001). 에이전트 B는 별도의 새 마커로 승인 1회.
+- 외부 호출 횟수: 에이전트 A 승인 1회 실패, 같은 카드·다른 카드 재시도 0회. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001). 에이전트 B는 별도의 새 마커로 승인 1회.
 - 상태 소유자: 세 전이 모두 결제 결과 서비스이며 `agent`는 `PAYMENT_FAILED`로 종결해 다시 나가는 전이가 없다.
 
 > SEQ-06은 타임아웃이 실패가 아니라 `UNKNOWN`이라는 점, 그리고 같은 `provider_idempotency_key`로 재시도해 토스페이먼츠가 원 응답을 재생하는 것만으로 성공을 확정하는 경로를 보인다. 이 경로는 자동구매·수동구매·가격제안 결제 셋 다 동일하다(`docs/integrations/toss-payments-contract.md`). 요구사항: AP-PAY-005, AP-PAY-006, AP-PAY-003, AP-PAY-010.
@@ -452,13 +452,13 @@ sequenceDiagram
         NS->>DB: 보낼 수 있는 채널마다 INSERT notification_delivery(대기줄). AP-NOTIFY-001
         DB-->>RC: commit
     end
-    Note over NS,SMS: 발송은 이 트랜잭션 밖, 스케줄러가 대기줄을 비우며 한다. AP-NOTIFY-001
+    Note over NS,SMS: 발송은 이 트랜잭션 밖, 커밋 뒤 릴레이가 대기줄을 브로커로 옮기고 소비자가 한다. AP-NOTIFY-001
 ```
 
 확정 사항
 
 - 트랜잭션 경계: 결과 기록, 확정 트랜잭션. 재시도·조회 호출은 전부 트랜잭션 밖이다. `financial_operation`도 자식 조회 작업도 없다.
-- 외부 호출 횟수: 최초 승인 1회, `Idempotency-Key` 재시도 1회(1차 수단), 그래도 판별 안 되면 `GET /v1/payments/orders/{provider_order_id}` 조회 1회(2차 수단). 두 번째 승인은 토스페이먼츠 자체의 멱등 보장으로 발생하지 않는다. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 스케줄러가 나중에 한다(AP-NOTIFY-001).
+- 외부 호출 횟수: 최초 승인 1회, `Idempotency-Key` 재시도 1회(1차 수단), 그래도 판별 안 되면 `GET /v1/payments/orders/{provider_order_id}` 조회 1회(2차 수단). 두 번째 승인은 토스페이먼츠 자체의 멱등 보장으로 발생하지 않는다. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001).
 - 상태 소유자: `payment REQUESTED → UNKNOWN`은 결제 결과 서비스, `UNKNOWN → SUCCEEDED`는 대사 스케줄러다.
 
 > SEQ-07은 `Idempotency-Key` 재시도와 주문 조회로도 판별하지 못한 결제만 즉시 `REVIEW_REQUIRED`가 되고(고정 폴링 일정 없음) 매물·에이전트는 `PAYMENT_PENDING`에 머물며, 관리자가 정상 성공·실패 전이로만 해소한다는 것을 보인다. 이 경로는 자동구매·수동구매·가격제안 결제 셋 다 동일하다. 요구사항: AP-PAY-007, AP-REC-001, AP-NOTIFY-003, AP-PAY-004.
@@ -488,7 +488,7 @@ sequenceDiagram
         NS->>DB: 보낼 수 있는 채널마다 INSERT notification_delivery(대기줄). AP-NOTIFY-001
         DB-->>RC: commit
     end
-    Note over NS,SMS: 발송은 이 트랜잭션 밖, 스케줄러가 대기줄을 비우며 한다. AP-NOTIFY-001
+    Note over NS,SMS: 발송은 이 트랜잭션 밖, 커밋 뒤 릴레이가 대기줄을 브로커로 옮기고 소비자가 한다. AP-NOTIFY-001
 
     Admin->>API: GET /api/admin/payments/review-required
     API-->>Admin: 목록. operationRef 없이 payment 자신의 provider_order_id·provider_idempotency_key 기준으로 표시한다
@@ -526,14 +526,14 @@ sequenceDiagram
         end
         API->>LM: 커밋 이후 그 매물에 대한 다음 후보 매칭 실행
     end
-    Note over NS,SMS: 발송은 이 트랜잭션 밖, 스케줄러가 대기줄을 비우며 한다. AP-NOTIFY-001
+    Note over NS,SMS: 발송은 이 트랜잭션 밖, 커밋 뒤 릴레이가 대기줄을 브로커로 옮기고 소비자가 한다. AP-NOTIFY-001
     API-->>Admin: 200 OK. 관리자 전용 상태를 새로 만들지 않는다. AP-REC-001
 ```
 
 확정 사항
 
 - 트랜잭션 경계: 보류 트랜잭션과 관리자 확정 트랜잭션. 조회는 모두 트랜잭션 밖이다. `financial_operation`은 이 경로에 관여하지 않는다.
-- 외부 호출 횟수: 관리자 근거 조회 최대 1회, 승인 **0회**. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 스케줄러가 나중에 한다(AP-NOTIFY-001). 이 경로는 토스페이먼츠의 멱등 보장 덕에 극히 드물게만 발생한다(AP-PAY-007).
+- 외부 호출 횟수: 관리자 근거 조회 최대 1회, 승인 **0회**. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001). 이 경로는 토스페이먼츠의 멱등 보장 덕에 극히 드물게만 발생한다(AP-PAY-007).
 - 상태 소유자: `payment UNKNOWN → REVIEW_REQUIRED`는 대사 스케줄러, `REVIEW_REQUIRED → SUCCEEDED|FAILED`와 그에 딸린 `listing`·`agent` 전이는 관리자다.
 
 ---
@@ -804,7 +804,7 @@ sequenceDiagram
                 DB-->>LM: commit
             end
         end
-        Note over NS,LM: 만료 SMS 발송은 이 트랜잭션 밖, 스케줄러가 대기줄을 비우며 한다. AP-NOTIFY-001
+        Note over NS,LM: 만료 SMS 발송은 이 트랜잭션 밖, 커밋 뒤 릴레이가 대기줄을 브로커로 옮기고 소비자가 한다. AP-NOTIFY-001
         Note over LM,PO: 이 경로의 금융망 호출은 0회다
     end
 
@@ -868,7 +868,7 @@ sequenceDiagram
         NS->>DB: 보낼 수 있는 채널마다 INSERT notification_delivery(대기줄). AP-NOTIFY-001
         DB-->>RVK: commit
     end
-    Note over NS,SMS: 발송은 이 트랜잭션 밖, 스케줄러가 대기줄을 비우며 한다. AP-NOTIFY-001
+    Note over NS,SMS: 발송은 이 트랜잭션 밖, 커밋 뒤 릴레이가 대기줄을 브로커로 옮기고 소비자가 한다. AP-NOTIFY-001
 
     rect rgb(255, 244, 229)
         Note over RVK,TOSS: 외부 호출 구간 — DB 트랜잭션 밖. 빌링키 삭제 1회. 재호출 안전성은 원문 미확인이므로 GETIT 쪽 상태는 이미 REVOKED로 확정된 뒤에만 이 호출을 시도한다
@@ -886,11 +886,11 @@ sequenceDiagram
 
 - 트랜잭션 경계는 두 개다. 참조 에이전트 정리, 해지 확정. 지연된 경우 두 번째 트랜잭션은 결제 확정 뒤로 미뤄진다. `financial_operation` 마커는 없다 — `payment_method`는 이 테이블을 쓰지 않는다.
 - **순서가 SSAFY 시절과 반대다.** GETIT 쪽 `REVOKED` 커밋이 먼저이고 빌링키 삭제 호출은 그 뒤를 잇는다. 삭제 호출이 실패하거나 유실돼도 재시도하지 않는다 — GETIT 쪽 상태는 이미 확정돼 있으므로 사용자 응답에 영향이 없다.
-- 외부 호출 횟수: 빌링키 삭제 1회. 지연 판정 시점의 제공자 호출은 **0회**. 삭제 실패 시 추가 재호출은 **0회**(재호출 안전성이 원문 미확인이라 함부로 재시도하지 않는다). 웹 푸시·SMS 발송은 이 트랜잭션 밖, 스케줄러가 나중에 한다(AP-NOTIFY-001).
+- 외부 호출 횟수: 빌링키 삭제 1회. 지연 판정 시점의 제공자 호출은 **0회**. 삭제 실패 시 추가 재호출은 **0회**(재호출 안전성이 원문 미확인이라 함부로 재시도하지 않는다). 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001).
 - 상태 소유자: `agent ACTIVE → PAYMENT_METHOD_INVALID`는 결제수단 해지 서비스, `payment_method ACTIVE → REVOKED`는 해지 마무리 작업이다.
 - 지연 해지의 해소 조건은 "`PAYMENT_PENDING` 에이전트가 종결할 것" 하나다. 승인 후 확정 불가로 보상 환불이 끝나는 경로도 에이전트를 `PAYMENT_FAILED`로 종결하므로(SEQ-08, ERD §5.2 `보상 환불 복구 서비스` 행) 같은 트리거로 마무리된다. **`PAYMENT_PENDING`에서 나가는 전이가 `DONE`과 `PAYMENT_FAILED` 둘뿐이므로 지연 해지가 영구히 남는 경우는 없다.**
 
-> SEQ-13은 웹 알림 원본과 발송 대기줄이 결과 트랜잭션 안에서 함께 저장되고, 발송은 그 트랜잭션 밖에서 스케줄러가 하며, 발송 실패가 거래 상태를 전혀 바꾸지 않음을 보인다. 요구사항: AP-NOTIFY-001, AP-NOTIFY-002, AP-NOTIFY-003, AP-TEST-004.
+> SEQ-13은 웹 알림 원본과 발송 대기줄(아웃박스)이 결과 트랜잭션 안에서 함께 저장되고, 발송은 커밋 뒤 릴레이가 메시지 브로커로 옮기고 소비자가 하며, 발송 실패가 거래 상태를 전혀 바꾸지 않고 재시도가 아웃박스로 돌아옴을 보인다. 요구사항: AP-NOTIFY-001, AP-NOTIFY-002, AP-NOTIFY-003, AP-TEST-004.
 
 ### SEQ-13 대기줄 등록과 발송 실패
 ```mermaid
@@ -900,7 +900,9 @@ sequenceDiagram
     participant PO as PaymentOrchestrator
     participant DB as MySQL
     participant NS as NotificationService
-    participant WK as NotificationDeliveryWorker
+    participant RL as OutboxRelay
+    participant MQ as RabbitMQ
+    participant CS as 소비자(PushConsumer·SmsConsumer)
     participant SMS as SMS Provider
     actor Buyer as 구매자
 
@@ -914,12 +916,23 @@ sequenceDiagram
     end
     Note over PO,DB: 상태 소유자는 결제 결과 서비스이며 이 커밋으로 네 상태가 확정된다
 
-    Note over WK,SMS: 이 트랜잭션 밖. 스케줄러가 대기줄을 비우며 발송한다. AP-NOTIFY-001
-    WK->>DB: 발송할 대기줄 줄 조회
-    WK->>SMS: 발송 1회
-    SMS--xWK: 발송 실패
-    WK->>WK: 결과를 기록하지 않고 재시도 예정 시각을 늦춘다. 대기줄 줄만 갱신한다
-    Note over WK,DB: 롤백 0회. payment SUCCEEDED·order PAID·listing SOLD·agent DONE 이 모두 그대로 유지된다. notification 행도 유지된다. AP-NOTIFY-002
+    Note over RL,MQ: 커밋 경계 밖. 릴레이는 커밋 뒤 깨어나(없으면 주기적으로) 대기줄을 브로커로 옮긴다. AP-NOTIFY-001
+    RL->>DB: 발송 시각이 된 줄 조회
+    RL->>MQ: 채널별 큐로 발행
+    MQ-->>RL: 수신 확인
+    RL->>DB: 확인된 줄 삭제
+    MQ->>CS: 메시지 전달
+    rect rgb(226, 240, 255)
+        Note over CS,DB: 문자 소비자만. 솔라피에 멱등키가 없어 부르기 전에 시작 기록을 자기 트랜잭션으로 커밋한다(설계 2026-12-05 §6.3)
+        CS->>DB: INSERT sms_send_attempt(delivery_key, started_at). 이미 있으면 덮어쓰지 않는다
+        DB-->>CS: commit
+    end
+    Note over CS,SMS: 시작 기록만 있고 완료가 없으면(앞 시도가 발송 뒤 죽음) 보내기 전에 솔라피 목록을 delivery_key로 조회해, 접수됐으면 보내지 않고 completed_at만 채운다
+    CS->>SMS: 발송 1회
+    SMS--xCS: 발송 실패
+    CS->>DB: 결과를 기록하지 않고 재시도 줄을 대기줄에 다시 등록한다(재시도 시각을 늦춤)
+    Note over DB,RL: 재시도는 브로커가 아니라 아웃박스로 돌아와 릴레이가 다음 차례에 다시 옮긴다
+    Note over CS,DB: 롤백 0회. payment SUCCEEDED·order PAID·listing SOLD·agent DONE 이 모두 그대로 유지된다. notification 행도 유지된다. AP-NOTIFY-002
     Buyer->>DB: 웹 알림함 조회
     DB-->>Buyer: 같은 내용의 알림 확인. 웹 푸시·SMS 는 보조 채널이며 거래 상태의 원본이 아니다
 
@@ -932,15 +945,15 @@ sequenceDiagram
         NS->>DB: INSERT notification_delivery(대기줄)
         DB--xPO: 예외로 전체 롤백
     end
-    Note over WK,SMS: 롤백된 트랜잭션은 notification 0건, notification_delivery 0건이므로 스케줄러가 보낼 것이 없다. AP-NOTIFY-001
+    Note over RL,SMS: 롤백된 트랜잭션은 notification 0건, notification_delivery 0건이므로 릴레이가 옮길 것이 없다. AP-NOTIFY-001
     Note over PO,SMS: 실패 알림은 재등록 안내, 확인 대기 알림은 관리자 확인 중 안내만 담는다. AP-NOTIFY-003
 ```
 
 확정 사항
 
-- 트랜잭션 경계: 결과 트랜잭션 하나. 웹 알림 원본과 발송 대기줄이 그 안에서 함께 저장된다. 발송은 그 밖에서 스케줄러가 한다.
-- 외부 호출 횟수: 스케줄러의 발송 1회 실패, 재승인 **0회**, 롤백 경로에서는 스케줄러가 읽을 대기줄 자체가 없다.
-- 상태 소유자: `notification`과 `notification_delivery`는 결과 트랜잭션의 주체가 함께 쓰고, 발송 실패는 어떤 상태의 소유자도 아니므로 아무 전이도 만들지 않으며 대기줄 줄의 재시도 시각만 바뀐다.
+- 트랜잭션 경계: 결과 트랜잭션 하나. 웹 알림 원본과 발송 대기줄이 그 안에서 함께 저장된다. 커밋 → 릴레이 → 브로커 → 소비자는 그 밖이며 각 단계가 별도 경계다. 문자 소비자는 솔라피 호출 **전에** `sms_send_attempt` 시작 기록을 자기 트랜잭션으로 커밋하고, 접수를 확인한 뒤 또 다른 트랜잭션에서 `completed_at`을 채운다.
+- 외부 호출 횟수: 소비자의 발송 1회 실패, 재승인 **0회**, 롤백 경로에서는 릴레이가 읽을 대기줄 자체가 없다. 문자 재시도는 보내기 전에 접수 조회 1회가 붙는다.
+- 상태 소유자: `notification`과 `notification_delivery`는 결과 트랜잭션의 주체가 함께 쓰고, 발송 실패는 어떤 상태의 소유자도 아니므로 아무 전이도 만들지 않으며 아웃박스 줄의 재시도 시각만 바뀐다.
 
 ---
 
@@ -1088,7 +1101,7 @@ sequenceDiagram
             end
         end
     end
-    ST->>NS: 정산 결과 알림 저장 요청. 알림 원본과 발송 대기줄을 같은 트랜잭션에서 함께 저장하고, 발송은 그 밖에서 스케줄러가 한다(AP-NOTIFY-001)
+    ST->>NS: 정산 결과 알림 저장 요청. 알림 원본과 발송 대기줄을 같은 트랜잭션에서 함께 저장하고, 발송은 그 밖에서 커밋 뒤 릴레이·소비자가 한다(AP-NOTIFY-001)
     Note over Buyer,NS: 판매자는 매물 등록 시점에 이미 인증 계좌를 확보했어야 하므로(LIST-REG-007, 2026-09-01 개정) settlement 생성 시점에 계좌가 없어 보류되는 경우가 없다
 ```
 

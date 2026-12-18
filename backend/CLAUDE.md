@@ -4,12 +4,15 @@ Spring Boot 4.1.1 + JPA/Hibernate + Flyway + MySQL 8.4, Java 21. 리포 전체 �
 
 ## 명령어
 
-**테스트는 로컬에서 돌린다.** Docker(macOS는 Docker Desktop)가 떠 있으면 Testcontainers가 테스트마다 MySQL 8.4를 띄운다.
+**테스트는 로컬에서 돌린다.** Docker(macOS는 Docker Desktop)가 떠 있으면 Testcontainers가 테스트마다 MySQL 8.4를 띄우고, 알림 경로 때문에 RabbitMQ 컨테이너(`rabbitmq:4.3-management-alpine`)도 MySQL 곁에 함께 띄운다(테스트 전체가 하나를 공유한다).
 
 ```bash
 cd backend && ./gradlew --no-daemon cleanTest test
 ./gradlew test --tests "com.getit.account.*"   # 일부만
+./gradlew perfTest                              # perf 태그 지연 비교(test에서는 빠진다)
 ```
+
+**알림 전송 방식 스위치.** `getit.notification.transport`(환경변수 `GETIT_NOTIFICATION_TRANSPORT`)는 `db` 또는 `rabbit`이고 기본은 `rabbit`이다. `rabbit`이면 아웃박스 릴레이가 줄을 RabbitMQ로 옮기고 소비자가 발송하며, `db`이면 예전 DB 폴링 일꾼이 보낸다. 릴레이·소비자·DB 일꾼은 `getit.scheduling.enabled=true`일 때만 뜬다. 접속은 `SPRING_RABBITMQ_HOST`·`PORT`·`USERNAME`·`PASSWORD`이고 로컬 값은 `backend/.env.example`에 있다. `perfTest`는 두 방식의 지연을 비교하는 측정이라 수 분이 걸려 기본 `test`에서 뺐다.
 
 **PR을 열면 GitHub Actions도 같은 것을 돌린다**(`.github/workflows/ci.yml`의 `backend` 잡 — `cleanTest test bootJar`). 재시도는 없다. 그래도 로컬 실행은 남는다 — PR을 올리기 전에 자기 브랜치에서 확인하려면 CI를 기다릴 이유가 없고, 특정 테스트만 돌릴 수 있다.
 
@@ -64,13 +67,14 @@ V60 ~       BE-3  매물·탐색
 
 ## 트랜잭션 규약
 
-**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`, `NotificationDeliveryWorker`/`NotificationDeliveryService`가 같은 모양이다.
+**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`, `NotificationDeliveryWorker`/`NotificationDeliveryService`(전송 방식이 `db`일 때)가 같은 모양이다. 기본 `rabbit`에서는 `OutboxRelay`가 대기 항목을 브로커로 옮기고 `PushConsumer`·`SmsConsumer`가 바깥 호출을 맡는다.
 
 알림이 그 대표 사례다(`AP-NOTIFY-001`, `com.getit.notify` 패키지).
 
 1. 결과 확정 트랜잭션 안에서 `NotificationPublisher`(계약은 `com.getit.contract.NotificationService`)를 호출한다. `@Transactional`을 붙이지 않는다 — 호출자의 트랜잭션에 그대로 얹혀야 롤백이 알림까지 되돌린다. `notification` 행 하나와, 그 순간 회원이 켠 채널 수만큼의 `notification_delivery` 행을 같은 트랜잭션에 커밋한다(`NotificationChannel.canSend`는 이 트랜잭션 안에서 불리므로 로컬 조회만 해야 한다 — 외부 호출·무거운 조회를 넣으면 결제·주문 확정이 알림 판정 때문에 실패할 수 있다).
-2. `NotificationDeliveryWorker`가 `getit.scheduling.notification-delivery-interval`(기본 5초)마다 만기 항목을 훑어 `NotificationDeliveryService.deliver`(각 항목 `REQUIRES_NEW`)에 넘긴다. 채널 발송은 여기서, 트랜잭션 밖에서 일어난다.
-3. 실패하면 5분 뒤 재시도, 5회째에 `abandoned_at`을 남기고 포기한다(행은 지우지 않는다 — 알림함 원본은 남아 있다). 웹 푸시가 404·410을 주면 그 `push_subscription`을 지운다.
+2. 커밋 뒤 `OutboxRelay`가 깨어나(`NotificationEnqueuedEvent`의 `afterCommit`, 놓치면 1초 주기) 만기 줄을 `notify.push`·`notify.sms`에 발행하고, 퍼블리셔 컨펌을 받고 반송(mandatory)되지 않은 줄만 지운다. `PushConsumer`·`SmsConsumer`가 트랜잭션 밖에서 보낸다(설계 `docs/superpowers/specs/2026-12-05-notification-mq-design.md` §6). 전송 방식이 `db`면 `NotificationDeliveryWorker`가 5초마다 훑는 예전 경로다.
+3. 발송 실패는 큐 재배달이 아니라 아웃박스로 되돌린다(`DeliveryRescheduler` — 같은 `delivery_key`, 5분 뒤, 5회째 `abandoned_at`, 행은 지우지 않는다). 웹 푸시 404·410은 구독을 지운다(`ACC-PUSH-002`). 문자는 솔라피에 멱등키가 없어 부르기 전에 `sms_send_attempt` 시작 기록을 커밋하고, 시작만 남은 재시도는 목록 조회로 접수부터 확인한다 — 못 찾으면 다시 보낸다(누락보다 중복). 1069는 횟수를 세지 않고 1분 뒤로(첫 시도부터 60분이 지나면 포기), 확정 거절은 재시도 없이 포기한다(설계 §6.3, `docs/integrations/solapi-sms-contract.md`).
+4. 소비자가 처리 자체에 실패하면 ACK하지 않는다(`ConsumerBackoff`). DB 연결 실패 같은 기반 장애는 잠시 기다렸다 nack — 쿼럼 큐 배달 횟수를 올리지 않아 DB가 오래 내려가도 DLQ로 가지 않는다. 메시지 변환 실패 같은 독 메시지는 reject해 배달 한도(3) 뒤 `notify.dlq`로 간다. 다시 보내기는 아래 "알림 브로커 운영"의 절차다.
 
 토스페이먼츠(카드결제·환불)는 `Idempotency-Key`가 진짜 멱등성을 보장하므로 재시도마다 같은 `provider_idempotency_key`만 재사용하면 된다. SSAFY 금융망(정산·1원 인증)은 이 보장이 없어 `financial_operation` 마커(`PREPARED→STARTED`)를 커밋하고 조회 기반으로 복구한다 — 두 제공자의 마커 규약이 다르다는 점은 루트 `CLAUDE.md`가 이미 적었다.
 
@@ -80,7 +84,7 @@ V60 ~       BE-3  매물·탐색
 
 | 전제 | 어디 | 늘릴 때 필요한 것 |
 |---|---|---|
-| 알림 발송 대기줄 | `NotificationDeliveryWorker`/`NotificationDeliveryRepository.findDue` (설계 §5.2) | 잠금도 리스도 없다. `FOR UPDATE SKIP LOCKED`나 `locked_until` 리스 컬럼 |
+| 알림 발송 대기줄 | `OutboxRelay`·`PushConsumer`·`SmsConsumer`(기본 `rabbit`), `NotificationDeliveryWorker`(`db`), 공통으로 `NotificationDeliveryRepository.findDue` (설계 2026-12-05 §10) | 아웃박스 조회에 잠금도 리스도 없다. `FOR UPDATE SKIP LOCKED`나 `locked_until` 리스 컬럼. 푸시 소비자는 `getit.notification.push-concurrency`(기본 5)로 늘려도 되지만 prefetch 1은 지킨다 — 미리 쥔 메시지에는 우선순위가 듣지 않는다. 문자 소비자는 1개로 고정한다(둘이면 이중 과금) |
 | 채팅 브로커 | `ChatWebSocketConfig` — STOMP `/ws-chat`, `enableSimpleBroker("/sub")` | 인메모리 브로커라 인스턴스끼리 메시지가 건너가지 않는다. 외부 브로커(Relay) |
 | 분쟁 증빙 | `getit.evidence.root` (앱 서버 로컬 디스크) | 오브젝트 스토리지. 교체 지점은 `EvidenceStorage` 하나다 |
 | 채팅 이미지 원본 | `app.chat.image-dir` | 같음 |
@@ -91,6 +95,25 @@ V60 ~       BE-3  매물·탐색
 
 **연결 풀이 사실상 유일한 동시성 상한이다.** 가상 스레드라 톰캣 스레드 수가 동시 요청을 막지 못한다. 그래서 `spring.datasource.hikari`를 명시하고(`DB_POOL_SIZE` 기본 30, 대기 5초, 누수 탐지 20초) **트랜잭션 안에서, 그리고 `afterCommit` 안에서 외부 호출을 하지 않는다** — `afterCommit`도 바깥 트랜잭션의 커넥션을 아직 쥔 채 불린다.
 
+
+## 알림 브로커 운영
+
+**루트 `/actuator/health`에는 브로커가 없다.** 브로커가 죽어도 거래는 아웃박스에만 쓰므로 계속되고(설계 §7), 배포 게이트(`Jenkinsfile`)는 루트가 UP인지 본다. 브로커 상태는 `/actuator/health/notify`에서 본다. `management.endpoint.health.group.notify.include=rabbit`이 그룹을 만들고 `NotificationRabbitConfig#notifyBrokerOutOfRootHealth`(`HealthEndpointGroupsPostProcessor`)가 루트에서만 `rabbit`을 뺀다 — Boot 4.1에는 루트에서 지표를 빼는 프로퍼티가 없다. `management.health.rabbit.enabled=false`로 바꾸지 않는다. 그룹에서도 사라진다.
+
+**`notify.dlq` 다시 보내기는 수동이다**(설계 §7·§10). 원인을 고쳐 배포한 뒤에 한다.
+
+1. 관리 UI(호스트 루프백 `RABBITMQ_MGMT_PORT`, SSH 터널)에서 `notify.dlq` → Get messages로 들여다본다. Ack mode는 **Nack message requeue true**로 둔다. Reject로 보면 배달 횟수가 올라가고, DLQ에도 쿼럼 큐 기본 배달 한도(20)가 있어 쌓이면 메시지가 버려진다. `deliveryKey` 헤더로 아웃박스·로그를 찾는다.
+2. 원래 큐로 옮긴다. 컨테이너 이름은 운영 `getit-rabbitmq`, 개발 `getit-dev-rabbitmq`다.
+
+```bash
+docker exec getit-rabbitmq rabbitmq-plugins enable rabbitmq_shovel
+docker exec getit-rabbitmq rabbitmqctl set_parameter shovel notify-dlq-redrive \
+  '{"src-protocol":"amqp091","src-uri":"amqp://","src-queue":"notify.dlq","src-delete-after":"queue-length","dest-protocol":"amqp091","dest-uri":"amqp://","dest-exchange":""}'
+```
+
+`dest-exchange`는 반드시 `""`(기본 교환기)로 준다. 데드레터된 메시지의 교환기는 `notify.dlx`라서 비우면 그리로 다시 나가 DLQ로 돌아온다. 라우팅 키는 데드레터 때 원래 큐 이름(`x-dead-letter-routing-key`)으로 바뀌어 있어 기본 교환기가 원래 큐로 보낸다. `queue-length`는 시작 시점의 개수만 옮기고 shovel을 스스로 지운다. 2026-12-05 `rabbitmq:4.3-management-alpine`에서 푸시·문자 각 1건이 원래 큐로 가고 DLQ가 비며 shovel이 사라지는 것을 확인했다. 다시 받은 문자는 `sms_send_attempt`가 이미 보낸 것을 거르고, 웹 푸시는 한 번 더 나갈 수 있다(기기 태그로 합쳐진다).
+
+**전송 방식을 `rabbit`에서 `db`로 되돌리기 전에 `notify.push`·`notify.sms`가 비기를 기다린다**(`docker exec getit-rabbitmq rabbitmqctl list_queues name messages`, 쿼럼 큐 통계는 몇 초 늦으므로 한 번 더 본다). 릴레이가 컨펌 뒤 아웃박스 줄을 지운 메시지는 큐에만 있고, `db`에서는 소비자가 뜨지 않는다. 남은 메시지는 사라지지 않지만 `rabbit`으로 되돌릴 때까지 나가지 않는다.
 
 ## 설정 스위치와 조건부 빈
 

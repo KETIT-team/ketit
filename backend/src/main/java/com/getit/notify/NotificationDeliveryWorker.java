@@ -13,7 +13,8 @@ import org.springframework.stereotype.Component;
  *
  * <p><b>이 일꾼이 멈추면 알림이 조용히 멈춘다.</b> 오류가 나지 않고 대기줄만 쌓이므로,
  * 대기 건수가 한도를 넘으면 경고 로그를 남긴다. {@code getit.scheduling.enabled=false}로
- * 끄면 발송이 전혀 일어나지 않는다.
+ * 끄면 발송이 전혀 일어나지 않는다. {@code getit.notification.transport=db}일 때만 뜬다 —
+ * 기본값 {@code rabbit}에서는 릴레이가 큐로 보낸다(설계 §7).
  *
  * <p>PK만 읽어 줄마다 {@link NotificationDeliveryService}에 넘긴다. 거기서 자기 트랜잭션이
  * 열리므로 한 줄의 실패가 나머지를 되돌리지 않는다({@code AutoConfirmScheduler}와 같은 방식).
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(name = "getit.scheduling.enabled", havingValue = "true",
         matchIfMissing = true)
+@ConditionalOnProperty(name = "getit.notification.transport", havingValue = "db")
 public class NotificationDeliveryWorker {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationDeliveryWorker.class);
