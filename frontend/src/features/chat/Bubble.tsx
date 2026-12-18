@@ -24,3 +24,4 @@ export default function Bubble({
     </div>
   )
 }
+// CI 범위 측정용(병합하지 않는다)
