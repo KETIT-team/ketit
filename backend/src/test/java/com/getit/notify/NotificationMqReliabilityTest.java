@@ -31,6 +31,7 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.amqp.core.AmqpAdmin;
@@ -69,6 +70,8 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>브로커 정지 테스트는 공유 컨테이너를 끈다. 끝나면 항상 {@code start_app}으로 되돌린다.
  */
+// 실제 대기로 수십 초를 쓴다. CI는 PR에서 빼고 develop·master push에서만 돌린다(build.gradle의 skipSlow).
+@Tag("slow")
 @SpringBootTest(properties = {
         "getit.scheduling.enabled=true",
         "getit.notification.transport=rabbit",

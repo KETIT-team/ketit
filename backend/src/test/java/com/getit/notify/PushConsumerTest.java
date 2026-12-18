@@ -16,6 +16,7 @@ import com.getit.common.time.Utc;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Tag;
 import org.mockito.Mockito;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.junit.jupiter.api.AfterEach;
@@ -37,6 +38,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
  * 웹 푸시 소비자(설계 §6.2). 실제 RabbitMQ·MySQL을 쓰고 {@link WebPushSender}만 목으로 바꾼다.
  * 릴레이 틱은 한 시간으로 늘려 테스트 중 아웃박스 줄이 큐로 다시 나가지 않게 한다.
  */
+// 실제 대기로 수십 초를 쓴다. CI는 PR에서 빼고 develop·master push에서만 돌린다(build.gradle의 skipSlow).
+@Tag("slow")
 @SpringBootTest(properties = {
         "getit.scheduling.enabled=true",
         "getit.notification.relay-tick=PT1H",
