@@ -68,7 +68,7 @@
 | `chat_message_image` | 이미지 메시지의 파일 메타데이터 | 발신 참여자 | 공유 계약 §3이 선언. 파일은 앱 서버 로컬 디스크, DB에는 경로·원본명·MIME·크기만 남는다 |
 | `review` | 구매확정 주문에 대한 구매자의 판매자 평가 1건 | 구매자 | 공유 계약 §3이 선언. `user.review_score`가 이 테이블의 평균 캐시다 |
 | `point_transaction` | 포인트 적립·사용·복원 1건(2026-09-01 신설) | 취소 페널티 청구 성공 트랜잭션, 구매·환불 트랜잭션 | 자동구매 흐름 밖. `user.point_balance`가 이 테이블 합계의 캐시다. 자동구매 에이전트는 포인트를 쓰지 않는다 |
-| `cancellation_penalty` | 판매자 취소 시 카드로 걷는 페널티 청구 1건(2026-09-01 신설) | 판매자 취소 트랜잭션, 청구 복구 서비스 | 자동구매 흐름 밖이지만 `payment_method`(빌링키)를 공유한다. 환불 실행을 막지 않는다 |
+| `cancellation_penalty` | 판매자 취소, 또는 판매자 귀책 분쟁의 환불 승인 시 카드로 걷는 페널티 청구 1건(2026-09-01 신설, `ESCROW-PT-004`) | 판매자 취소 트랜잭션, 분쟁 판정 트랜잭션, 청구 복구 서비스 | 자동구매 흐름 밖이지만 `payment_method`(빌링키)를 공유한다. 환불 실행을 막지 않는다 |
 
 위 표의 `phone_verification`부터 `cancellation_penalty`까지 아홉 엔터티(`phone_verification`, `user_session`, `performance_sync_run`, `chat_room`, `chat_message`, `chat_message_image`, `review`, `point_transaction`, `cancellation_penalty`)는 **자동구매 흐름 밖**이며 각각 계정·공연 카탈로그·채팅·리뷰·에스크로 주문 영역이 소유한다. 자동구매는 이 중 `user.review_score`(리뷰 평균의 캐시)로만 접하며, `chat_room`은 주문 생성 시 `order_id`를 채우는 것 말고는, `cancellation_penalty`는 `payment_method`(빌링키)를 공유하는 것 말고는 접점이 없다. 스키마 정본을 한 곳에 두기 위해 카탈로그·다이어그램·컬럼 카탈로그에 함께 싣는다.
 
@@ -1068,13 +1068,13 @@ erDiagram
 | 컬럼 | MySQL 타입 | NULL/기본값 | PK/FK | 유니크/인덱스 | API 노출 | 설명 |
 |---|---|---|---|---|---|---|
 | `id` | `BIGINT` | NOT NULL, AI | PK | — | 본인(판매자)·ADMIN | 페널티 청구 식별자 |
-| `order_id` | `BIGINT` | NOT NULL | FK → `` `order`.id `` | `ux_cancellation_penalty_order` | 본인·ADMIN | 대상 주문. 판매자 취소로 종결된 주문당 정확히 하나 |
+| `order_id` | `BIGINT` | NOT NULL | FK → `` `order`.id `` | `ux_cancellation_penalty_order` | 본인·ADMIN | 대상 주문. 판매자 취소 또는 판매자 귀책 분쟁 환불(`ESCROW-PT-004`)로 종결된 주문당 정확히 하나 |
 | `seller_id` | `BIGINT` | NOT NULL | FK → `user.id` | `ix_cancellation_penalty_seller (seller_id, status)` | 본인·ADMIN | 청구 대상 판매자 |
 | `amount` | `INT` | NOT NULL | — | — | 본인·ADMIN | `floor(order.total_amount × 0.1)` |
 | `provider_idempotency_key` | `VARCHAR(80)` | NULL | — | `ux_cancellation_penalty_provider_idem` | 비노출 | 빌링 청구 호출의 `Idempotency-Key`. 재시도는 항상 같은 값을 재사용한다(다른 빌링 승인과 같은 규칙) |
 | `provider_payment_key` | `VARCHAR(64)` | NULL | — | — | 비노출 | 청구 성공 시 토스가 반환하는 `paymentKey` |
 | `status` | `VARCHAR(30)` | NOT NULL, DEFAULT `'REQUESTED'` | — | `ix_cancellation_penalty_recovery (status, updated_at)` | 본인·ADMIN | `REQUESTED`·`UNKNOWN`·`SUCCEEDED`·`FAILED`·`REVIEW_REQUIRED`(`payment.status`와 같은 어휘) |
-| `created_at` | `DATETIME(6)` | NOT NULL | — | — | 본인·ADMIN | 판매자 취소 트랜잭션 시각 |
+| `created_at` | `DATETIME(6)` | NOT NULL | — | — | 본인·ADMIN | 판매자 취소 또는 분쟁 판정 트랜잭션 시각 |
 | `updated_at` | `DATETIME(6)` | NOT NULL | — | `ix_cancellation_penalty_recovery` | 비노출 | 갱신 시각 |
 
 `payment`를 재사용하지 않는 이유: `payment`는 "구매자가 매물에 결제"라는 의미로 `listing_id`·`buyer_id`가 고정 개념인데, 이 청구는 판매자가 플랫폼에 내는 돈이라 의미가 다르다. 청구 대상 `billing_key`는 `payment_method`(§3.5)에서 그 판매자의 `status = 'ACTIVE'`인 행을 그대로 쓴다 — 페널티 전용 결제수단을 따로 두지 않는다. 유실 복구는 `payment`와 동일하게 `provider_idempotency_key` 재시도가 1차 수단이며 `financial_operation`을 쓰지 않는다. 근거는 `ESCROW-PT-001`·`ESCROW-PT-002`다.

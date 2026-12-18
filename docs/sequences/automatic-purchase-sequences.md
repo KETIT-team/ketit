@@ -1156,7 +1156,7 @@ sequenceDiagram
             DB-->>API: commit
         end
         Note over Admin,DB: 임시 정지가 끝나면 정지 만료 스케줄러가 seller_status 를 ACTIVE 로 되돌리지만 매물은 자동 재활성화하지 않는다. 판매자가 직접 수동 재활성화하고 그 즉시 매칭이 재실행된다
-        Note over Admin,DB: 사유가 FALSE_ADJACENCY 가 아닌 BUYER_WON 은 환불만 만들고 제재를 기록하지 않는다. SELLER_WON 은 order 를 CONFIRMED 로 바꾸고 전액 정산한다
+        Note over Admin,DB: 사유가 FALSE_ADJACENCY 가 아닌 BUYER_WON 은 제재를 기록하지 않는다. 판매자 귀책 사유(TICKET_NOT_DELIVERED·TICKET_INFO_MISMATCH·UNUSABLE_OR_DUPLICATE_TICKET·FALSE_FACE_VALUE)면 같은 판정 트랜잭션에 cancellation_penalty REQUESTED 를 넣고 청구는 커밋 이후 판매자 취소와 같은 절차로 한다. OTHER 는 환불만 만든다. ESCROW-PT-004. SELLER_WON 은 order 를 CONFIRMED 로 바꾸고 전액 정산한다
     end
 
     Note over RF,TOSS: 공통 취소 단계. 두 브랜치 모두 같은 절차를 쓴다. 카드로 낸 금액이 있으면 payment.provider_payment_key 는 항상 이미 있고, 대기 없이 곧바로 진입한다. 전액 포인트면 외부 호출을 건너뛴다

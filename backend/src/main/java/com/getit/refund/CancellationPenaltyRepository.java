@@ -11,7 +11,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface CancellationPenaltyRepository extends JpaRepository<CancellationPenalty, Long> {
 
-    /** 판매자 취소로 종결된 주문당 정확히 하나({@code ux_cancellation_penalty_order}). */
+    /** 판매자 취소 또는 판매자 귀책 분쟁 환불로 종결된 주문당 정확히 하나({@code ux_cancellation_penalty_order}). */
     Optional<CancellationPenalty> findByOrderId(Long orderId);
 
     /**
