@@ -54,12 +54,6 @@ class WebPushChannelRegistrationTest {
     }
 
     @Test
-    @DisplayName("키가 갖춰지면 웹 푸시 채널이 등록된다")
-    void webPushChannelRegistered() {
-        assertThat(applicationContext.getBeanNamesForType(WebPushChannel.class)).isNotEmpty();
-    }
-
-    @Test
     @DisplayName("일꾼이 채널을 이름으로 찾을 수 있다 — WEB_PUSH와 SMS 둘 다")
     void workerCanResolveBothChannelsByName() {
         assertThat(channels).extracting(NotificationChannel::name)

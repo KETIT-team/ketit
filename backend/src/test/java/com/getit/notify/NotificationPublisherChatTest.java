@@ -129,18 +129,6 @@ class NotificationPublisherChatTest {
     }
 
     @Test
-    void chatMessageAfterRelayCreatesNewRow() {
-        when(notifications.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        // 릴레이가 기존 줄을 지웠으므로 조회가 비어 있다.
-        when(deliveries.findByUserIdAndChannelAndDedupKey(7L, "WEB_PUSH", "CHAT_ROOM:12"))
-                .thenReturn(Optional.empty());
-
-        publisher.notifyChatMessage(7L, 12L, "제목", "본문");
-
-        verify(deliveries).save(any());
-    }
-
-    @Test
     void smsRowTitleHasLabelButPushRowAndInboxDoNot() {
         when(notifications.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 

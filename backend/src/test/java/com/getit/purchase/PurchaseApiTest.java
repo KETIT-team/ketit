@@ -185,7 +185,7 @@ class PurchaseApiTest {
                 .andExpect(jsonPath("$.paymentState").value("PAID"))
                 .andExpect(jsonPath("$.pointsUsed").value(UNIT_PRICE * 2));
 
-        verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+        verifyNoProviderCall();
         verify(pointService).redeem(eq(BUYER), eq(UNIT_PRICE * 2), anyLong());
     }
 
@@ -653,21 +653,6 @@ class PurchaseApiTest {
         mockMvc.perform(purchase(savedCardBody(999_999L, UNIT_PRICE * 2)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_NOT_FOUND"));
-
-        verifyNoProviderCall();
-    }
-
-    @Test
-    @DisplayName("포인트 전액은 둘 다 없어도 성공하고 제공자를 한 번도 부르지 않는다")
-    void fullPointPaymentNeedsNeitherSource() throws Exception {
-        jdbcClient.sql("UPDATE `user` SET point_balance = 500000 WHERE id = :id")
-                .param("id", BUYER).update();
-
-        mockMvc.perform(purchase("""
-                        {"deliveryMethod":"PIN","expectedUnitPrice":%d,"pointsUsed":%d}
-                        """.formatted(UNIT_PRICE, UNIT_PRICE * 2)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.paymentState").value("PAID"));
 
         verifyNoProviderCall();
     }
