@@ -2,7 +2,9 @@ import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, accountApi, refreshAuthSession, type LoginResponse, type UserProfile } from '../api'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { AuthProvider, useAuth } from './AuthProvider'
+import RequireAuth from './RequireAuth'
 
 function LogoutButton() {
   const { logout } = useAuth()
@@ -99,4 +101,39 @@ describe('AuthProvider refresh policy', () => {
       expect(localStorage.getItem('ketit.auth')).toBeNull()
     },
   )
+})
+
+describe('where a protected screen goes when the session ends', () => {
+  function LoginPage() {
+    const from = (useLocation().state as { from?: string } | null)?.from
+    return <p>로그인 화면 {from ?? '(돌아갈 곳 없음)'}</p>
+  }
+  function TradeScreen() {
+    const { logout } = useAuth()
+    return <button type="button" onClick={() => void logout()}>로그아웃</button>
+  }
+  function renderAt(path: string) {
+    return render(<AuthProvider><MemoryRouter initialEntries={[path]}><Routes>
+      <Route path="/" element={<p>홈</p>} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route element={<RequireAuth />}><Route path="/trade/:id" element={<TradeScreen />} /></Route>
+    </Routes></MemoryRouter></AuthProvider>)
+  }
+
+  it('goes home after the user logs out, without keeping their page as a return path', async () => {
+    // 그 주소를 들고 로그인 화면으로 가면, 다음에 로그인한 다른 계정이 앞 사람의 주문 화면으로 간다.
+    vi.spyOn(accountApi, 'logout').mockResolvedValue({ loggedOut: true })
+    renderAt('/trade/1')
+    await userEvent.click(await screen.findByRole('button', { name: '로그아웃' }))
+    expect(await screen.findByText('홈')).toBeInTheDocument()
+    expect(screen.queryByText(/로그인 화면/)).not.toBeInTheDocument()
+  })
+
+  it('still returns to login with the page when the server ends the session', async () => {
+    // 만료는 보통 같은 사람이 다시 로그인한다 — 보던 화면으로 돌려보낸다.
+    vi.mocked(accountApi.me).mockRejectedValue(new ApiError(401, 'UNAUTHORIZED', '인증 만료'))
+    vi.spyOn(accountApi, 'logout').mockResolvedValue({ loggedOut: true })
+    renderAt('/trade/1')
+    expect(await screen.findByText('로그인 화면 /trade/1')).toBeInTheDocument()
+  })
 })

@@ -15,6 +15,12 @@ type AuthState = {
   token: string | null
   user: UserProfile | null
   loading: boolean
+  /**
+   * 사용자가 직접 로그아웃해 세션이 끝났는지. 보호 화면은 이때 로그인 화면이 아니라 홈으로 보낸다 —
+   * 보던 주소를 들고 로그인 화면으로 가면 다음에 로그인한 다른 계정이 앞 사람의 화면으로 간다.
+   * 서버가 세션을 끝낸 경우(만료·401)는 `false`라 보던 화면으로 돌아오는 길을 남긴다.
+   */
+  signedOut?: boolean
   login(email: string, password: string): Promise<void>
   signup(email: string, password: string, nickname: string, phoneVerificationId: number, code: string): Promise<void>
   logout(): Promise<void>
@@ -75,6 +81,7 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<StoredAuth | null>(() => readStoredAuth())
   const [user, setUser] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(Boolean(session))
+  const [signedOut, setSignedOut] = useState(false)
   const sessionRef = useRef(session)
 
   useEffect(() => {
@@ -88,16 +95,21 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
     setLoading(false)
   }, [])
 
-  const logout = useCallback(async () => {
+  const endSession = useCallback(async (byUser: boolean) => {
     const refreshToken = session?.refreshToken
+    setSignedOut(byUser)
     clearSession()
     if (refreshToken) await accountApi.logout(refreshToken).catch(() => undefined)
   }, [clearSession, session?.refreshToken])
+  const logout = useCallback(() => endSession(true), [endSession])
+  /** 서버가 401로 세션을 끝냈다. 사용자의 로그아웃이 아니다. */
+  const expire = useCallback(() => endSession(false), [endSession])
 
   const saveSession = useCallback((next: StoredAuth) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     sessionRef.current = next
     setSession(next)
+    setSignedOut(false)
     setLoading(true)
   }, [])
 
@@ -127,10 +139,10 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
     try {
       setUser(await accountApi.me(session.accessToken))
     } catch (error) {
-      if (error instanceof Error && 'status' in error && error.status === 401) await logout()
+      if (error instanceof Error && 'status' in error && error.status === 401) await expire()
       throw error
     }
-  }, [logout, session])
+  }, [expire, session])
 
   useEffect(() => {
     if (!session) return
@@ -138,11 +150,11 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
     accountApi.me(session.accessToken)
       .then((profile) => { if (active) setUser(profile) })
       .catch((error: unknown) => {
-        if (active && error instanceof Error && 'status' in error && error.status === 401) void logout()
+        if (active && error instanceof Error && 'status' in error && error.status === 401) void expire()
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [logout, session])
+  }, [expire, session])
 
   useEffect(() => {
     if (!session) return
@@ -159,6 +171,7 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
     token: session?.accessToken ?? null,
     user,
     loading,
+    signedOut,
     async login(email, password) { saveSession(await accountApi.login({ email, password })) },
     async signup(email, password, nickname, phoneVerificationId, code) {
       await accountApi.signup({ email, password, nickname, phoneVerificationId, code })
@@ -166,7 +179,7 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
     },
     logout,
     refreshUser,
-  }), [loading, logout, refreshUser, saveSession, session?.accessToken, session?.role, user])
+  }), [loading, logout, refreshUser, saveSession, session?.accessToken, session?.role, signedOut, user])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
