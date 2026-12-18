@@ -177,7 +177,7 @@ public class PenaltyExecutor {
             if (buyerId != null) {
                 pointService.award(buyerId, penalty.getAmount(), penalty.getId());
                 notificationService.notify(buyerId, "PENALTY_COMPENSATION", penalty.getOrderId(),
-                        "취소 보상 포인트가 적립되었습니다",
+                        compensationTitle(penalty.getOrderId()),
                         String.format(Locale.ROOT, "%,d", penalty.getAmount()) + "P가 적립되었습니다.",
                         "/trade/" + penalty.getOrderId());
             }
@@ -198,6 +198,20 @@ public class PenaltyExecutor {
         @Transactional(propagation = Propagation.REQUIRES_NEW)
         public void escalate(Long penaltyId) {
             penaltyRepository.findById(penaltyId).ifPresent(CancellationPenalty::requireReview);
+        }
+
+        /**
+         * 페널티가 생긴 사유를 제목에 쓴다. 판매자 귀책 분쟁 환불({@code ESCROW-PT-004})을 "취소"라고 부르면
+         * 구매자는 취소한 적 없는 거래의 알림으로 읽는다. 사유는 같은 트랜잭션에서 만든 환불 행의 {@code cause}다.
+         */
+        private String compensationTitle(Long orderId) {
+            boolean dispute = jdbcClient.sql("SELECT cause FROM refund WHERE order_id = :id")
+                    .param("id", orderId)
+                    .query(String.class)
+                    .optional()
+                    .filter(RefundCause.DISPUTE_BUYER_WON.name()::equals)
+                    .isPresent();
+            return dispute ? "분쟁 보상 포인트가 적립되었습니다" : "취소 보상 포인트가 적립되었습니다";
         }
 
         private Long findBuyerId(Long orderId) {
