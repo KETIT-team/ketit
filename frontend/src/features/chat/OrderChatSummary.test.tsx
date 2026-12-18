@@ -186,3 +186,26 @@ it.each([
   )
   await vi.waitFor(() => expect(setParent).toHaveBeenLastCalledWith(parent))
 })
+
+it('결제 화면과 같은 좌석 줄을 보인다 — 좌석 번호까지', async () => {
+  // 결제 화면은 `4열 9, 10번`인데 주문 화면은 `4열`에서 끊겨, 산 자리가 맞는지 대조할 수 없었다.
+  vi.mocked(tradeApi.order).mockResolvedValue({
+    ...order,
+    quantity: 2,
+    listing: { ...order.listing, seatType: 'RESERVED', seatGrade: 'R석', floor: 1, zone: 'A', rowNo: '4', seatNumbers: [9, 10] },
+  } as Order)
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  expect(await screen.findByText('R석 1층 A구역 4열 9, 10번')).toBeInTheDocument()
+})
+
+it('스탠딩 주문은 좌석 대신 입장번호를 보인다', async () => {
+  vi.mocked(tradeApi.order).mockResolvedValue({
+    ...order,
+    quantity: 2,
+    listing: { ...order.listing, seatType: 'STANDING', seatGrade: '스탠딩', floor: null, zone: null, rowNo: null, seatNumbers: [], entryNo: [12, 13] },
+  } as unknown as Order)
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  expect(await screen.findByText('스탠딩 · 입장번호 12, 13')).toBeInTheDocument()
+})

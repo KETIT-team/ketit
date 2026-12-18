@@ -1641,6 +1641,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
     "zone": "A",
     "rowNo": "12",
     "seatNumbers": [5, 7],
+    "entryNo": null,
     "sellerAttestedAdjacent": true,
     "status": "SOLD"
   },
@@ -1664,6 +1665,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 - `settlement`는 판매자와 `ADMIN`에게만, `refund`는 구매자와 `ADMIN`에게만 노출한다. 각각 §1.13의 노출 상태(`REQUESTED`·`AWAITING_RESULT`·`SUCCEEDED`·`FAILED`·`UNDER_REVIEW`)를 쓴다.
 - `allowedActions`는 §1.13의 허용 다음 행동을 요청자 역할로 필터한 값이다. 판매자 시점의 `PAID`는 `["MARK_TICKET_SENT", "CANCEL"]`, `TICKET_SENT`는 `[]`다. 구매자 시점의 `PAID`에는 `MARK_TICKET_RECEIVED`(아래 `POST /api/orders/{orderId}/ticket-received`)가 들어간다.
 - `unitPrice`는 `` `order`.price `` 컬럼의 API 표기다(§1.9).
+- `listing`의 좌석 칸은 `listing` 행 그대로다. 지정석은 `floor`·`rowNo`·`seatNumbers`를 싣고 `entryNo`가 `null`, 스탠딩은 `entryNo`(입장번호 배열)를 싣고 `floor`·`rowNo`가 `null`, `seatNumbers`가 `[]`다(ERD §3.6 `entry_no`).
 - 빌링키·제공자 멱등키·주문 식별자·결제 키·취소 키, 그리고 SSAFY 경계의 기관거래고유번호·내부 요청 ID·제공자 거래 식별자는 어떤 역할에도 노출하지 않는다.
 
 오류: 403 `FORBIDDEN`(당사자가 아님), 404 `ORDER_NOT_FOUND`, 401.

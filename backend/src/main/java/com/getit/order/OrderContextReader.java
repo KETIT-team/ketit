@@ -37,7 +37,7 @@ public class OrderContextReader {
     public Optional<OrderContext> find(Long listingId) {
         return jdbcClient.sql("""
                         SELECT l.id, l.seller_id, l.session_id, s.performance_id, s.starts_at,
-                               l.seat_type, l.seat_grade, l.floor, l.zone, l.row_no, l.seat_numbers,
+                               l.seat_type, l.seat_grade, l.floor, l.zone, l.row_no, l.seat_numbers, l.entry_no,
                                l.seller_attested_adjacent, l.status
                         FROM listing l
                         JOIN performance_session s ON s.id = l.session_id
@@ -82,6 +82,7 @@ public class OrderContextReader {
 
     private OrderContext map(ResultSet rs, int rowNum) throws SQLException {
         String seatNumbers = rs.getString("seat_numbers");
+        String entryNo = rs.getString("entry_no");
         Integer floor = rs.getInt("floor");
         if (rs.wasNull()) {
             floor = null;
@@ -98,6 +99,7 @@ public class OrderContextReader {
                 rs.getString("zone"),
                 rs.getString("row_no"),
                 seatNumbers == null ? List.of() : objectMapper.readValue(seatNumbers, INT_LIST),
+                entryNo == null ? null : objectMapper.readValue(entryNo, INT_LIST),
                 rs.getBoolean("seller_attested_adjacent"),
                 rs.getString("status"));
     }
@@ -119,6 +121,7 @@ public class OrderContextReader {
             String zone,
             String rowNo,
             List<Integer> seatNumbers,
+            List<Integer> entryNo,
             boolean sellerAttestedAdjacent,
             String listingStatus) {
     }
