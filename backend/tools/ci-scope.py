@@ -6,8 +6,8 @@
 출력: GITHUB_OUTPUT 형식(key=value)으로 표준 출력에 쓴다. 판정 이유는 표준 오류로 남긴다.
 
 규칙
-- 공통(Jenkinsfile '변경 범위'와 같다): docs/·*.md만 바뀌면 아무것도 돌리지 않는다. frontend/·backend/
-  밖의 코드(.github/·deploy/ 등)가 바뀌면 둘 다 전체를 돈다.
+- 공통: docs/·*.md와 테스트·빌드가 읽지 않는 파일(IGNORED — Jenkinsfile·deploy/·backend/.env.example 등)만
+  바뀌면 아무것도 돌리지 않는다. 그 밖에 frontend/·backend/ 밖의 파일(.github/ 등)이 바뀌면 둘 다 전체를 돈다.
 - PR(--event pull_request)은 바뀐 쪽과 관련된 것만 돈다. 놓친 회귀는 병합 직후 push 실행(전체)이 잡는다.
   - 프론트: frontend/src/ 아래(src/test/ 제외)만 바뀌었고 지우거나 옮긴 파일이 없으면 `vitest related`로
     관련 테스트만 돈다. 지운 파일을 쓰던 테스트는 관련 목록에 안 잡히므로 그때는 전체를 돈다.
@@ -28,6 +28,14 @@ SHARED_PACKAGES = {"common", "contract"}
 # 직접 쓰는 패키지까지 넓혔을 때 이 수를 넘으면 나눠 돌리는 전체 실행이 더 빠르다.
 MAX_SCOPED_PACKAGES = 6
 FULL_FRONTEND_SHARDS = 3
+# 테스트·빌드가 읽지 않아 바뀌어도 테스트 결과가 같은 파일. docs/·*.md처럼 판정에서 뺀다. 새로 넣을 때는
+# 테스트 소스·build.gradle·vite 설정이 그 경로를 읽지 않는지 먼저 확인한다(.github/·리소스·빌드 설정은 넣지 않는다).
+# 근거: 병합된 MR 466건을 다시 판정하니 백엔드가 돈 194건 중 전체가 70%였고, 이 목록을 빼면 51%였다(2026-12-19).
+IGNORED = re.compile(
+    r"^(Jenkinsfile|deploy/|assets/|\.agents/|skills-lock\.json|getit\.html|\.gitignore$"
+    r"|backend/(\.env\.example|Dockerfile|\.dockerignore|docker-compose\.yml|\.gitattributes|\.gitignore)$"
+    r"|frontend/(design|qa|verification)/)"
+)
 BACKEND_GROUPS = ["mq-chat", "notify-account", "rest"]
 
 
@@ -96,7 +104,8 @@ def main():
                 entries.append((status, path))
     pr = args.event == "pull_request"
 
-    code = [(s, p) for s, p in entries if not (p.startswith("docs/") or p.endswith(".md"))]
+    code = [(s, p) for s, p in entries
+            if not (p.startswith("docs/") or p.endswith(".md") or IGNORED.match(p))]
     other = [p for _, p in code if not p.startswith(("frontend/", "backend/"))]
     everything = args.all or not entries or bool(other)
     if args.all or not entries:
