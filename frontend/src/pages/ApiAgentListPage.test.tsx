@@ -26,7 +26,7 @@ async function renderWith(status: AutomaticPurchase['status'], payment?: Automat
 
 beforeEach(() => { vi.spyOn(catalogApi, 'sessions').mockResolvedValue({ items: [], nextCursor: null, hasNext: false }) })
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 // 종결 상태별 안내 문구(결제가 승인되지 않아 / 카드 탓 아님 / 결제수단 관리)는
 // AgentEndedCard로 옮겨 갔다 — src/features/agents/AgentEndedCard.test.tsx에 있다.
@@ -131,6 +131,9 @@ describe('ApiAgentListPage 재등록 성공', () => {
 
 describe('ApiAgentListPage 탭·등록·취소', () => {
   it('진행 중과 지난 것을 탭으로 가른다', async () => {
+    // 목업 에이전트의 만료가 2026-09-30이라, 실제 오늘이 그 뒤면 ACTIVE도 지난 것으로 간다.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-25T12:00:00+09:00'))
     vi.spyOn(tradeApi, 'automaticPurchases').mockResolvedValue({
       items: [{ ...agent, id: 1, status: 'ACTIVE' }, { ...agent, id: 2, status: 'EXPIRED' }],
       nextCursor: null, hasNext: false,

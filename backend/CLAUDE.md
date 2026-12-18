@@ -4,21 +4,16 @@ Spring Boot 4.1.1 + JPA/Hibernate + Flyway + MySQL 8.4, Java 21. 리포 전체 �
 
 ## 명령어
 
-**테스트는 배포 서버 `j15b105`에서 돈다.** 로컬 WSL 셸이 docker 그룹 자격을 얻지 못하는 환경이 있어(`newgrp`/`sg` 없음) Testcontainers가 뜨지 않기 때문이다. JDK나 Docker가 갖춰진 환경이라면 `./gradlew test`를 로컬에서 돌려도 되지만, **기준선 숫자는 배포 서버에서 잰 값이다.**
-
-**푸시하면 Jenkins도 같은 것을 돌린다**(`Jenkinsfile`의 `백엔드 테스트` 단계 — `cleanTest test bootJar`, 모든 브랜치). 실패하면 배포가 멈추고 재시도는 없다. 그래도 아래 수동 실행은 남는다 — MR을 올리기 전에 자기 브랜치에서 확인하려면 CI를 기다릴 이유가 없고, 특정 테스트만 돌릴 수 있다.
-
-리포에 체크인된 실행 스크립트는 없다(`.superpowers/`는 `.gitignore` 대상이라 그 안의 헬퍼는 각자의 작업 디렉터리에만 있다). 명령은 이 형태다.
+**테스트는 로컬에서 돌린다.** Docker(macOS는 Docker Desktop)가 떠 있으면 Testcontainers가 테스트마다 MySQL 8.4를 띄운다.
 
 ```bash
-rsync -az --delete -e "ssh -i ~/J15B105T.pem" --exclude build --exclude .gradle \
-  backend/ ubuntu@j15b105.p.ssafy.io:~/rtest/backend/
-ssh -i ~/J15B105T.pem ubuntu@j15b105.p.ssafy.io "sudo docker run --rm --network host \
-  -v /var/run/docker.sock:/var/run/docker.sock -v getit-gradle-cache:/root/.gradle \
-  -v \$HOME/rtest/backend:/w -w /w eclipse-temurin:21-jdk ./gradlew --no-daemon cleanTest test"
+cd backend && ./gradlew --no-daemon cleanTest test
+./gradlew test --tests "com.getit.account.*"   # 일부만
 ```
 
-`--network host`는 서버 방화벽이 막는 Testcontainers Ryuk 연결에 필요하다. 특정 태스크만 돌리려면 마지막 gradle 인자만 바꾼다(예: `test --tests "com.getit.account.*"`).
+**PR을 열면 GitHub Actions도 같은 것을 돌린다**(`.github/workflows/ci.yml`의 `backend` 잡 — `cleanTest test bootJar`). 재시도는 없다. 그래도 로컬 실행은 남는다 — PR을 올리기 전에 자기 브랜치에서 확인하려면 CI를 기다릴 이유가 없고, 특정 테스트만 돌릴 수 있다.
+
+예전에는 배포 서버 `j15b105`에서 돌렸다(로컬 WSL 셸이 docker 그룹 자격을 얻지 못하는 환경이 있었다). 그 서버는 2026-11 기준 내려가 있다.
 
 로컬 실행(`bootRun`)은 `backend/.env`(`.env.example`을 복사)로 DB·시크릿을 채운다. 로컬 MySQL은 `docker-compose.yml`이 띄우지만, 통합 테스트는 이 컨테이너를 쓰지 않는다 — Testcontainers가 테스트마다 별도 MySQL을 띄운다(잠금·예약어·JSON·`DATETIME(6)` 동작을 H2로 대체하지 않는다).
 
@@ -101,4 +96,4 @@ SMS(솔라피)와 웹 푸시(VAPID) 둘 다 같은 패턴이다 — 필요한 �
 
 ## 테스트
 
-724개 테스트, 81개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`). 배포 서버가 정본이지만 이 값은 Docker Desktop이 뜬 macOS에서 잰 것이다(1분 25초) — Testcontainers가 뜨는 환경이면 로컬에서도 같은 수가 나온다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.
+959개 테스트, 103개 클래스, 실패 0건이 develop의 기준선이다(`cleanTest test`, 2026-11-25). GitHub Actions ubuntu 러너에서 6분 13초, Docker Desktop이 뜬 macOS에서 약 2분 40초다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.

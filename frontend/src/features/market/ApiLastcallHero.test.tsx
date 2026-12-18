@@ -51,6 +51,9 @@ describe('임박 공연 배너', () => {
   })
 
   it('같은 공연의 다른 회차는 한 장으로 접는다', async () => {
+    // 회차가 2026-10-05·06이다. 실제 오늘이 그 뒤면 지난 회차로 걸러져 배너가 빈다.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date('2026-10-05T09:00:00+09:00'))
     vi.spyOn(lastcall, 'loadLastcall').mockResolvedValue({
       items: [
         item(1, 101, '2026-10-05T14:00:00+09:00', '공연 A'),

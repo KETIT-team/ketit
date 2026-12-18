@@ -2,7 +2,7 @@
 
 티켓 중고거래 플랫폼. SSAFY 팀 프로젝트(6주 × 6명). 일반거래 · 더치옥션 · 조건 기반 자동결제 · 검색 챗봇.
 
-리포는 네 부분이다. **`docs/`가 설계 산출물, `backend/`가 Spring Boot 백엔드(Java 21), `frontend/`가 React 프론트엔드, `deploy/`+`Jenkinsfile`이 배포·CI다.** 백엔드는 자동구매·주문·계정·매물·검색·채팅·알림을 아우르는 도메인 패키지와 테스트가 이미 갖춰져 있다 — "백엔드 코드는 아직 없다"는 더 이상 사실이 아니다. 프론트엔드는 목업과 실제 API 호출을 스위치 하나로 오가며, 배포본은 실제 API로 빌드된다. 스테이지 2(PWA 전환)는 아직 착수하지 않았다 — `public/sw.js`는 웹 푸시용이고 매니페스트는 없다.
+리포는 다섯 부분이다. **`docs/`가 설계 산출물, `backend/`가 Spring Boot 백엔드(Java 21), `frontend/`가 React 프론트엔드, `.github/workflows/`가 CI, `deploy/`+`Jenkinsfile`이 옛 배포 절차다.** 백엔드는 자동구매·주문·계정·매물·검색·채팅·알림을 아우르는 도메인 패키지와 테스트가 이미 갖춰져 있다 — "백엔드 코드는 아직 없다"는 더 이상 사실이 아니다. 프론트엔드는 목업과 실제 API 호출을 스위치 하나로 오가며, 배포본은 실제 API로 빌드된다. 스테이지 2(PWA 전환)는 아직 착수하지 않았다 — `public/sw.js`는 웹 푸시용이고 매니페스트는 없다.
 
 **사용자에게 보이는 브랜드 이름은 `KETIT`다.** `GETIT`은 리포·패키지(`com.getit`)·설정 prefix(`getit.*`)·DB 이름에 남은 내부 이름이다. 화면 문구·`<title>`·워드마크에 `GETIT`을 새로 쓰지 않는다. 휴대전화 인증 문자 본문(`GETIT 482913`)은 OCTOMO 대표번호에 등록된 값이라 예외다.
 
@@ -12,8 +12,9 @@
 docs/         설계 산출물
 backend/      Spring Boot 백엔드(Java 21). 지침은 backend/CLAUDE.md
 frontend/     React 프론트엔드. 지침은 frontend/CLAUDE.md
-deploy/       배포 compose·nginx·Jenkins 기동. 실제 값(.env·.env.dev)과 web/은 추적하지 않는다
-Jenkinsfile   배포 파이프라인. 브랜치가 환경을 정한다(아래 "브랜치·커밋·MR")
+deploy/       배포 compose·nginx·Jenkins 기동. 실제 값(.env·.env.dev)과 web/은 추적하지 않는다. 서버가 내려가 지금은 쓰지 않는다
+.github/      GitHub Actions CI(아래 "브랜치·커밋·PR")
+Jenkinsfile   옛 배포 파이프라인. 서버가 내려가 지금은 돌지 않는다
 getit.html    최초 시안. **프론트의 현재 기준은 frontend/design/prototype_04_lastcall.html이다**
 assets/       시안·문서용 이미지
 .agents/      에이전트 스킬. skills/ 아래만 추적한다(skills-lock.json이 출처·해시)
@@ -115,31 +116,24 @@ python3 backend/tools/api-diff.py
 
 `api-diff.py`는 `docs/api/*.md`의 `### METHOD /api/...`와 컨트롤러 매핑을 맞춘다(경로 변수 이름은 무시). **"문서에만 있음"은 아직 구현하지 않은 것이라 정상이고, "명세 없음"이 계약이 갈라진 지점이다 — 거기가 0이어야 한다.** 2026-09-26 기준 일치 117 · 미구현 0 · 명세 없음 0.
 
-## 브랜치·커밋·MR
+## 브랜치·커밋·PR
 
 정본은 `docs/conventions/git-convention.md`다. 아래는 매번 쓰는 것만 옮겨 둔 요약이며, 어긋나면 정본이 이긴다.
 
 ```text
 브랜치   feature/S15P21B105-<이슈번호>-<영문-설명>     기능은 feat/ 가 아니라 feature/
-         fix/ refactor/ release/ hotfix/ 도 같은 형식
-MR 제목  <타입>(<범위>): <한국어 설명> [S15P21B105-<번호>]
+         fix/ refactor/ release/ hotfix/ chore/ 도 같은 형식
+PR 제목  <타입>(<범위>): <한국어 설명> [S15P21B105-<번호>]
 병합     Squash · 작성자 외 승인 1명 이상 · must: 전부 해결
 ```
 
-`master`와 `develop`에는 직접 push하지 않는다. `origin`은 SSAFY GitLab이고 작업은 feature 브랜치로 올려 `develop` 반영은 MR로 한다.
+**리포는 GitHub `KETIT-team/ketit`(비공개)이다.** 2026-11-25에 GitLab에서 `YonghoBae/ketit`로 이관했고, 2026-12-18에 팀 리포로 옮겼다. `origin`이 GitHub이고, 옛 SSAFY GitLab은 remote `gitlab`으로 남아 있지만 쓰지 않는다. `master`와 `develop`에는 직접 push하지 않는다. 작업은 브랜치로 올려 `develop` 반영은 PR로 한다. 이관 전 기록에 나오는 "MR !번호"는 GitLab 머지 리퀘스트다.
 
-**Jenkins 파이프라인이 있다(`Jenkinsfile`).** Jenkins job `getit`(Multibranch, GitLab Branch Source)이 **develop·master와 열린 MR만** 빌드한다 — 프론트 `npm run test && npm run build`와 백엔드 `cleanTest test`를 병렬로 돌린다. MR은 대상 브랜치와 합친 결과로 테스트하고, 결과는 MR에 파이프라인(`jenkinsci/mr-merge`)으로 뜬다. **MR 없이 push만 한 브랜치는 빌드하지 않는다** — 에이전트가 병렬 브랜치를 여러 개 돌려도 서버를 쓰지 않게 하려는 것이다. GitLab 웹훅(`/gitlab-webhook/post`, push·MR 이벤트)이 깨우고, 5분 주기 스캔이 놓친 것을 줍는다. 재시도는 두지 않는다 — 실패는 실패로 남겨 배포를 막는다. 2026-09-24 전까지는 job이 `*/develop`만 빌드해 브랜치 테스트가 없었다(S15P21B105-288·302).
+**CI는 GitHub Actions(`.github/workflows/ci.yml`)다.** develop·master로 가는 PR과 두 브랜치 push에서 프론트 `npm ci && npm run test && npm run build`(node 22)와 백엔드 `./gradlew cleanTest test bootJar`(temurin 21, Testcontainers)를 병렬로 돌린다. **PR 없이 push만 한 작업 브랜치는 돌지 않는다** — 브랜치를 여러 개 동시에 올려도 실행 시간을 쓰지 않게 하려는 것이다. 재시도는 두지 않는다 — 플래키를 재시도로 덮으면 진짜 회귀도 같이 덮인다.
 
-```text
-develop  → 개발 환경 자동 배포   https://j15b105.p.ssafy.io:8443  (compose -p getit-dev)
-master   → 사람이 승인한 뒤 운영  https://j15b105.p.ssafy.io       (compose -p deploy)
-MR       → 테스트만. 배포하지 않는다
-그 외     → 빌드하지 않는다
-```
+**배포는 지금 없다.** 배포 서버(`j15b105.p.ssafy.io`)가 내려가 있다. `Jenkinsfile`·`deploy/`·`deploy/jenkins/`는 그 서버에서 쓰던 절차로 남겨 둔다 — develop은 개발 환경(`:8443`, `compose -p getit-dev`)에 자동 배포하고, master는 사람이 승인한 뒤 운영(`compose -p deploy`)에 냈다. 서버를 다시 세운다면 **`-p`를 빼거나 운영 프로젝트 이름(`deploy`)을 바꾸지 않는다** — compose가 빈 볼륨을 새로 만들어 운영 데이터가 사라진 것처럼 보인 전례가 있다.
 
-한 서버에 두 환경이 compose 프로젝트 이름으로만 갈린다. **`-p`를 빼거나 운영 프로젝트 이름(`deploy`)을 바꾸면 compose가 빈 볼륨을 새로 만들어 운영 데이터가 사라진 것처럼 보인다** — 실제로 한 번 겪었다. 배포 후 `/actuator/health`가 `UP`이 될 때까지 최대 200초 기다리고, 결과는 Mattermost `s15b105` 채널에 올라간다(배포가 있었을 때만 성공 알림). **master는 테스트 뒤 `운영 배포 승인`에서 멈춘다** — 20분 안에 누군가 배포를 눌러야 운영에 나가고, 안 누르면 취소된다(운영은 그대로). 승인이 파일 동기화보다 먼저라 대기 중에 운영 화면이 바뀌지 않는다(2026-09-25 master #1 대기 중 운영 `index.html`·백엔드 컨테이너 불변 확인). 다시 배포하려면 `getit » master`에서 Build Now 후 승인한다. 2026-09-25 전까지는 운영 배포 job이 꺼져 있어 운영이 9/8 빌드로 돌고 있었다.
-
-**그래도 테스트 결과는 MR 본문에 직접 적는다.** CI가 도는 것과 리뷰어가 무엇이 검증됐는지 아는 것은 다르다. 적혀 있지 않은 MR은 승인하지 않는다.
+**그래도 테스트 결과는 PR 본문에 직접 적는다.** CI가 도는 것과 리뷰어가 무엇이 검증됐는지 아는 것은 다르다. 적혀 있지 않은 PR은 승인하지 않는다.
 
 Conventional Commits. 타입은 `feat` `fix` `docs` `style` `refactor` `test` `chore` `perf` `merge` `revert` 열 개뿐이다. 설명은 한국어로 쓰고 끝에 마침표를 붙이지 않는다. 스코프는 `(frontend)` `(market)` `(trade)` `(search)`처럼 영역을 적는다. `style`은 CSS가 아니라 코드 포맷이며, 화면 변경은 `feat`나 `fix`다.
 
@@ -149,4 +143,4 @@ fix(search): 검색 전에 검색 결과를 그리지 않는다
 docs: add API specs for the six remaining feature areas
 ```
 
-**본문에 왜 그렇게 했는지와 실측값을 남긴다.** 무엇을 바꿨는지는 diff가 이미 말한다. 요구사항을 근거로 댈 때는 문서 제목이 아니라 요구사항 ID(`AP-MATCH-008` 등)를 쓴다. Jira 이슈 키는 커밋 메시지에 쓰지 않는다 — MR 제목에만 붙인다.
+**본문에 왜 그렇게 했는지와 실측값을 남긴다.** 무엇을 바꿨는지는 diff가 이미 말한다. 요구사항을 근거로 댈 때는 문서 제목이 아니라 요구사항 ID(`AP-MATCH-008` 등)를 쓴다. Jira 이슈 키는 커밋 메시지에 쓰지 않는다 — PR 제목에만 붙인다.
