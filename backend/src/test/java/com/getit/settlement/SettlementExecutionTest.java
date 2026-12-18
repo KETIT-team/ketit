@@ -227,6 +227,22 @@ class SettlementExecutionTest {
     }
 
     @Test
+    @DisplayName("입금 알림의 금액은 다른 알림처럼 천 단위로 끊는다")
+    void paidNotificationFormatsAmount() {
+        long orderId = confirmedOrderPastWindow();
+        Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willReturn(new BankTransferGateway.TransferResult(
+                        ProviderOutcome.SUCCEEDED, "tx-1", false));
+
+        executor.execute(settlement.getId());
+
+        assertThat(jdbcClient.sql("SELECT body FROM notification WHERE user_id = :id AND type = 'SETTLEMENT_PAID'")
+                .param("id", SELLER).query(String.class).single())
+                .isEqualTo("213,000원이 등록하신 계좌로 입금되었습니다.");
+    }
+
+    @Test
     @DisplayName("이미 발행한 정산은 두 번 이체하지 않는다 — 재시작 후에도 마찬가지다")
     void neverSendsTwice() {
         long orderId = confirmedOrderPastWindow();
