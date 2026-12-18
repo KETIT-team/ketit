@@ -52,8 +52,14 @@ dependencies {
 
 tasks.named('test') {
 	// perf 태그(전후 재측정 하네스)는 수 분이 걸려 기본 실행에서 뺀다. perfTest로 따로 돌린다.
+	// -PskipSlow면 slow 태그(실제 대기로 수십 초를 쓰는 큐 소비자·장애 주입 테스트)도 뺀다. CI는 PR에서
+	// 이것을 빼고 develop·master push에서만 돌린다(backend/tools/ci-scope.py).
+	def skipSlow = providers.gradleProperty('skipSlow').isPresent()
 	useJUnitPlatform {
 		excludeTags 'perf'
+		if (skipSlow) {
+			excludeTags 'slow'
+		}
 	}
 	// 기본값(512MB)에 기대지 않는다. Spring은 테스트 설정 조합마다 컨텍스트를 하나씩 캐시에 쌓는데
 	// (Testcontainers MySQL 연결 풀·Tomcat·HttpClient 포함), 고유 설정을 쓰는 테스트가 하나 늘었을 때
@@ -86,6 +92,21 @@ tasks.named('test') {
 		}
 		include groups[group]
 		exclude names.takeWhile { it != group }.collectMany { groups[it] }
+	}
+
+	// -PtestPackages=chat,notify면 com.getit.<패키지> 아래 테스트만 돈다. CI가 PR에서 바뀐 패키지와
+	// 그것을 직접 쓰는 패키지만 돌릴 때 쓴다(backend/tools/ci-scope.py). testGroup과 같이 쓰지 않는다.
+	def packages = providers.gradleProperty('testPackages').orNull
+	if (packages != null) {
+		if (group != null) {
+			throw new GradleException('testPackages와 testGroup은 같이 쓰지 않는다')
+		}
+		def names = packages.split(',')*.trim().findAll { it }
+		def bad = names.findAll { !(it ==~ /[a-z]+/) }
+		if (names.isEmpty() || !bad.isEmpty()) {
+			throw new GradleException("testPackages는 소문자 패키지 이름을 쉼표로 잇는다: ${packages}")
+		}
+		include names.collect { "com/getit/${it}/**".toString() }
 	}
 }
 

@@ -15,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.amqp.core.Message;
@@ -36,6 +37,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
  * 문자 소비자(설계 §6.3). 실제 RabbitMQ·MySQL을 쓰고 솔라피는 {@link FakeSmsSender}로 바꾼다.
  * 릴레이 틱은 한 시간으로 늘려 되돌린 아웃박스 줄이 테스트 중 큐로 다시 나가지 않게 한다.
  */
+// 실제 대기로 수십 초를 쓴다. CI는 PR에서 빼고 develop·master push에서만 돌린다(build.gradle의 skipSlow).
+@Tag("slow")
 @SpringBootTest(properties = {
         "getit.scheduling.enabled=true",
         "getit.notification.relay-tick=PT1H",
