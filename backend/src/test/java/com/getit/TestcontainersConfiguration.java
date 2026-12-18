@@ -2,10 +2,14 @@ package com.getit;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.flywaydb.core.Flyway;
 import org.springframework.boot.amqp.autoconfigure.RabbitConnectionDetails;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -44,7 +48,7 @@ public class TestcontainersConfiguration {
 			new MySQLContainer(DockerImageName.parse("mysql:8.4"))
 					.withUsername("root")
 					// 데이터 파일을 메모리(tmpfs)에 두고 커밋마다 디스크 동기화를 하지 않는다. 엔진은 그대로 MySQL이다
-					// (H2 대체 금지와 무관). 컨텍스트마다 새 DATABASE에 Flyway 41개를 적용하는 DDL이 빨라진다 —
+					// (H2 대체 금지와 무관). 컨텍스트마다 DATABASE를 만드는 DDL이 빨라진다 — 원본 복사를 넣기 전
 					// 로컬 전체 실행 292초→275초, Flyway 합 78초→63초(2026-12-18). 컨테이너는 테스트 뒤 버린다.
 					.withTmpFs(Map.of("/var/lib/mysql", "rw"))
 					// 컨텍스트마다 Hikari 풀이 붙는다. 서버는 하나이므로 기본 151로는 모자라
@@ -56,6 +60,20 @@ public class TestcontainersConfiguration {
 			new RabbitMQContainer(DockerImageName.parse("rabbitmq:4.3-management-alpine"));
 
 	private static final AtomicInteger CONTEXTS = new AtomicInteger();
+
+	/**
+	 * 마이그레이션을 JVM마다 한 번만 적용해 두는 원본 DATABASE. 컨텍스트마다 이 구조와 행을 복사한다.
+	 *
+	 * <p><b>왜.</b> 컨텍스트마다 빈 DATABASE에 Flyway 마이그레이션 41개를 다시 적용하면 컨텍스트 기동 시간의
+	 * 절반 가까이가 거기에 든다(2026-12-18 실측: macOS 회당 2.0초, 홈서버 6.6초). 최종 구조를 {@code SHOW
+	 * CREATE TABLE}로 한 번에 만들면 ALTER로 테이블을 다시 짓는 중간 단계가 없다. {@code flyway_schema_history}도
+	 * 복사하므로 컨텍스트가 뜰 때 앱의 Flyway는 검증만 하고 넘어간다(체크섬이 맞지 않으면 그대로 실패한다).
+	 */
+	private static final String TEMPLATE = "getit_test_template";
+
+	private static List<String> templateTables;
+
+	private static List<String> templateCopies;
 
 	static {
 		MYSQL.start();
@@ -76,6 +94,7 @@ public class TestcontainersConfiguration {
 		// 이 메서드는 컨텍스트마다 한 번 실행된다. 그래서 DATABASE도 컨텍스트마다 하나다.
 		String database = "getit_test_" + CONTEXTS.incrementAndGet();
 		createDatabase(database);
+		copyTemplate(database);
 		String url = jdbcUrl(database);
 		return new JdbcConnectionDetails() {
 			@Override
@@ -166,6 +185,84 @@ public class TestcontainersConfiguration {
 		} catch (SQLException e) {
 			throw new IllegalStateException("테스트 데이터베이스 " + database + " 생성 실패", e);
 		}
+	}
+
+	/**
+	 * 원본의 테이블 구조와 행을 database에 복사한다. 외래 키 검사를 끄고 만들므로 테이블 순서는 상관없다.
+	 * 행은 마이그레이션이 넣은 것(시드·{@code flyway_schema_history})뿐이다.
+	 */
+	private static void copyTemplate(String database) {
+		prepareTemplate();
+		try (Connection connection = DriverManager.getConnection(
+						jdbcUrl(database), MYSQL.getUsername(), MYSQL.getPassword());
+				Statement statement = connection.createStatement()) {
+			statement.execute("SET FOREIGN_KEY_CHECKS = 0");
+			for (String ddl : templateTables) {
+				statement.execute(ddl);
+			}
+			for (String copy : templateCopies) {
+				statement.execute(copy);
+			}
+		} catch (SQLException e) {
+			throw new IllegalStateException("테스트 데이터베이스 " + database + "에 원본 복사 실패", e);
+		}
+	}
+
+	private static synchronized void prepareTemplate() {
+		if (templateTables != null) {
+			return;
+		}
+		createDatabase(TEMPLATE);
+		// 설정은 application.yml의 spring.flyway와 같다(빈 DATABASE라 out-of-order는 결과에 영향이 없다).
+		Flyway.configure()
+				.dataSource(jdbcUrl(TEMPLATE), MYSQL.getUsername(), MYSQL.getPassword())
+				.locations("classpath:db/migration")
+				.load()
+				.migrate();
+		List<String> tables = new ArrayList<>();
+		List<String> copies = new ArrayList<>();
+		try (Connection connection = DriverManager.getConnection(
+						jdbcUrl(TEMPLATE), MYSQL.getUsername(), MYSQL.getPassword());
+				Statement statement = connection.createStatement()) {
+			List<String> names = new ArrayList<>();
+			try (ResultSet rs = statement.executeQuery("SELECT TABLE_NAME FROM information_schema.TABLES"
+					+ " WHERE TABLE_SCHEMA = '" + TEMPLATE + "' AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")) {
+				while (rs.next()) {
+					names.add(rs.getString(1));
+				}
+			}
+			for (String name : names) {
+				try (ResultSet rs = statement.executeQuery("SHOW CREATE TABLE `" + name + "`")) {
+					rs.next();
+					tables.add(rs.getString(2));
+				}
+				boolean hasRows;
+				try (ResultSet rs = statement.executeQuery("SELECT EXISTS(SELECT 1 FROM `" + name + "`)")) {
+					rs.next();
+					hasRows = rs.getBoolean(1);
+				}
+				if (!hasRows) {
+					continue;
+				}
+				// 생성 컬럼(V66 row_range 등)에는 값을 넣을 수 없다. EXTRA는 DEFAULT CURRENT_TIMESTAMP 컬럼도
+				// DEFAULT_GENERATED로 적으므로 GENERATION_EXPRESSION으로 가린다.
+				List<String> columns = new ArrayList<>();
+				try (ResultSet rs = statement.executeQuery("SELECT COLUMN_NAME FROM information_schema.COLUMNS"
+						+ " WHERE TABLE_SCHEMA = '" + TEMPLATE + "' AND TABLE_NAME = '" + name + "'"
+						+ " AND GENERATION_EXPRESSION = '' ORDER BY ORDINAL_POSITION")) {
+					while (rs.next()) {
+						columns.add("`" + rs.getString(1) + "`");
+					}
+				}
+				String list = String.join(", ", columns);
+				copies.add("INSERT INTO `" + name + "` (" + list + ") SELECT " + list
+						+ " FROM `" + TEMPLATE + "`.`" + name + "`");
+			}
+		} catch (SQLException e) {
+			throw new IllegalStateException("원본 데이터베이스 " + TEMPLATE + " 읽기 실패", e);
+		}
+		templateCopies = List.copyOf(copies);
+		templateTables = List.copyOf(tables);
 	}
 
 }
