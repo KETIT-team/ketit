@@ -168,6 +168,13 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
     /**
      * §4.3의 분류표를 응답 하나에 적용한다.
      *
+     * <p>4xx라도 {@code declines}에 있는 코드만 거절이다. 목록 밖은 전부 {@code UNKNOWN}이라 아래처럼
+     * "판정이 아닌 4xx"가 실패로 확정되지 않는다 — 위젯 상점 키로 주문 조회를 부를 때 늘 오는
+     * {@code 404 NOT_FOUND_MERCHANT}·{@code UNAUTHORIZED_KEY}(우리 설정 결함), 같은 키의 원 요청이 아직 도는
+     * {@code ALREADY_PROCESSING_REQUEST}, {@code ALREADY_PROCESSED_PAYMENT}·{@code DUPLICATED_ORDER_ID}·
+     * {@code ALREADY_CANCELED_PAYMENT}, 일시 장애인 {@code PROVIDER_ERROR}·{@code CARD_PROCESSING_ERROR},
+     * 빈도 제한인 {@code FORBIDDEN_CONSECUTIVE_REQUEST}와 409·429(토스 오류 코드 문서, 2026-11-25 확인).
+     *
      * @param declines 이 호출에서 "돈이 움직이지 않았다"고 믿어도 되는 코드. 없는 코드는 판별 불가다
      */
     private static Answer classify(

@@ -3,13 +3,14 @@ package com.getit.chat;
 import com.getit.common.security.CorsProperties;
 import java.time.Duration;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.messaging.converter.JacksonJsonMessageConverter;
 import org.springframework.messaging.converter.MessageConverter;
 import org.springframework.messaging.simp.config.*;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.web.socket.config.annotation.*;
 
 @Configuration
@@ -18,25 +19,22 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final ChatStompInterceptor authorization;
     private final CorsProperties cors;
     private final Duration heartbeat;
+    private final TaskScheduler brokerScheduler;
 
+    /**
+     * 브로커 스케줄러는 {@code @Lazy}로 받는다. 이 설정 클래스가 그 빈을 만드는 쪽이라 바로 받으면
+     * 순환 참조가 된다(Spring 문서의 하트비트 예시와 같은 모양). {@code @Scheduled} 작업은 전용
+     * {@code taskScheduler}(SchedulingConfig)를 쓰므로 대사가 은행 응답을 기다려도 확인 신호가 밀리지 않는다.
+     *
+     * @param heartbeat 확인 신호 간격({@code app.chat.heartbeat}, 기본 10초). 테스트는 줄여서 끊김을 빨리 본다
+     */
     ChatWebSocketConfig(ChatStompInterceptor authorization, CorsProperties cors,
-            @Value("${app.chat.heartbeat}") Duration heartbeat) {
+            @Value("${app.chat.heartbeat}") Duration heartbeat,
+            @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler) {
         this.authorization = authorization;
         this.cors = cors;
         this.heartbeat = heartbeat;
-    }
-
-    /**
-     * 확인 신호만 보내는 스레드. 정산·결제 대사 같은 예약 작업과 나눠 쓰면, 그쪽이 은행 응답을 기다리는 동안
-     * 신호가 밀려 멀쩡한 채팅 연결이 끊긴다. {@code autowireCandidate = false}는 {@code @Scheduled}가 이 한 개짜리
-     * 스레드를 자기 것으로 고르지 않게 한다.
-     */
-    @Bean(autowireCandidate = false)
-    ThreadPoolTaskScheduler chatHeartbeatScheduler() {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("chat-heartbeat-");
-        return scheduler;
+        this.brokerScheduler = brokerScheduler;
     }
 
     @Override
@@ -51,9 +49,13 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
      */
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
+        // 서버 하트비트. 없으면 서버가 CONNECTED에 0,0으로 답해 클라이언트(stompjs 기본 10초)의
+        // 하트비트 제안이 꺼진다. 그러면 와이파이가 끊긴 반쯤 죽은 연결이 nginx proxy_read_timeout
+        // (1시간)까지 남고, ChatRoomPresenceRegistry가 그 회원을 "방을 보고 있음"으로 둬서 채팅 푸시를
+        // 보내지 않는다. 10초 주기면 30초 안에 끊긴 세션이 정리된다.
         registry.enableSimpleBroker("/sub")
-                .setTaskScheduler(chatHeartbeatScheduler())
-                .setHeartbeatValue(new long[] {heartbeat.toMillis(), heartbeat.toMillis()});
+                .setHeartbeatValue(new long[] {heartbeat.toMillis(), heartbeat.toMillis()})
+                .setTaskScheduler(brokerScheduler);
         registry.setApplicationDestinationPrefixes("/app");
         registry.setPreservePublishOrder(true);
     }

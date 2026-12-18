@@ -18,4 +18,7 @@ WORKDIR /app
 # 작업 디렉터리를 /app으로 고정하고 /app/data를 볼륨으로 받는다.
 COPY build/libs/*.jar app.jar
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+# 힙 상한을 컨테이너 메모리 기준으로 잡는다(compose mem_limit). 없으면 JVM이 호스트 RAM의 25%를
+# 잡는데, 한 호스트에 운영·개발 백엔드와 MySQL 둘, Jenkins가 같이 돈다.
+# OOM이면 반쯤 죽은 채 버티지 말고 바로 내려가 restart: unless-stopped가 다시 띄우게 한다.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]

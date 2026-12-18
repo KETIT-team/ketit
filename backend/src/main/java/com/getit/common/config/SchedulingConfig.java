@@ -1,8 +1,10 @@
 package com.getit.common.config;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
  * 배경 작업 활성화.
@@ -22,4 +24,30 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @ConditionalOnProperty(name = "getit.scheduling.enabled", havingValue = "true", matchIfMissing = true)
 public class SchedulingConfig {
+
+    /**
+     * {@code @Scheduled} 전용 스레드 풀.
+     *
+     * <p><b>이 빈이 없으면 배경 작업이 채팅 브로커의 스레드를 빌려 쓴다.</b> STOMP 설정
+     * ({@code @EnableWebSocketMessageBroker})이 {@code messageBrokerTaskScheduler}
+     * (스레드 = vCPU 수)를 {@code TaskScheduler} 빈으로 등록한다. 그러면 Boot는 자기 스케줄러를
+     * 만들지 않고({@code @ConditionalOnMissingBean(TaskScheduler)}), {@code @Scheduled} 17개가
+     * 타입으로 찾은 그 풀에서 돈다. 토스가 느려져 대사·환불 루프가 그 몇 개 스레드를 붙잡으면
+     * 알림 발송·매물 만료·가격제안 예약 만료(OFFER-RESV-003)까지 멈춘다.
+     *
+     * <p>이름이 {@code taskScheduler}여야 한다. 타입으로 찾은 후보가 둘이면
+     * {@code ScheduledAnnotationBeanPostProcessor}가 이 이름으로 고른다.
+     *
+     * <p>크기 8은 외부 호출을 하는 루프(대사 4·환불 3·정산 2·매칭 2) 중 동시에 느려질 수 있는 수보다
+     * 넉넉하게 잡은 값이다. 각 작업은 {@code fixedDelay}라 자기 자신과는 겹치지 않는다.
+     */
+    @Bean(name = "taskScheduler")
+    ThreadPoolTaskScheduler taskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(8);
+        scheduler.setThreadNamePrefix("sched-");
+        // 종료 때 작업이 끝나기를 기다리지 않는다(기본값). 외부 호출 도중에 끊겨도 마커가 남아 있어
+        // 대사·복구 스캔이 이어받는다 — 프로세스가 죽는 경우와 같은 경로다.
+        return scheduler;
+    }
 }

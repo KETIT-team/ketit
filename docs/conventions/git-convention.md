@@ -283,7 +283,7 @@ question: 이 경우 404가 아니라 403을 반환한 이유가 있을까요?
 - 브랜치 충돌이 없어야 한다.
 - PR 본문의 테스트 항목이 채워져 있어야 한다.
 
-**Jenkins 파이프라인이 있다**(리포 루트 `Jenkinsfile`, Jenkins job `getit`). **`develop`과 열린 MR만** 빌드한다 — 프론트엔드 `npm run test && npm run build`와 백엔드 `cleanTest test`. MR은 대상 브랜치와 합친 결과로 테스트하고 그 결과가 MR에 파이프라인(`jenkinsci/mr-merge`)으로 뜬다. MR 없이 push만 한 브랜치는 빌드하지 않으므로, **테스트를 받으려면 MR을 연다.** 실패하면 배포가 멈추고 재시도는 없다. `develop`은 개발 환경에 자동 배포된다. `master`는 테스트 뒤 승인 단계에서 멈추고, 20분 안에 누군가 배포를 눌러야 운영에 나간다.
+**CI는 GitHub Actions다**(`.github/workflows/ci.yml`). **`develop`·`master`로 가는 PR과 두 브랜치 push만** 돈다 — 프론트엔드 `npm ci && npm run test && npm run build`와 백엔드 `cleanTest test bootJar`. PR은 대상 브랜치와 합친 결과로 테스트하고 그 결과가 PR의 체크로 뜬다. PR 없이 push만 한 브랜치는 돌지 않으므로, **테스트를 받으려면 PR을 연다.** 재시도는 없다. 배포 단계는 없다 — 2026-11-25 GitLab에서 GitHub로 이관할 때 배포 서버가 이미 내려가 있었다. 그 전에는 Jenkins(`Jenkinsfile`)가 같은 테스트를 돌리고 develop을 개발 환경에 자동 배포, master를 승인 뒤 운영에 냈다.
 
 **그래도 테스트를 수행한 사람이 실행한 명령과 그 결과를 PR 본문에 직접 적는다.** CI가 통과한 것과 리뷰어가 무엇을 어떻게 검증했는지 아는 것은 다르다 — 빌드 번호는 무엇이 확인됐는지 말해 주지 않고, 기록은 빌드가 정리된 뒤에도 PR에 남는다. 적혀 있지 않은 PR은 승인하지 않는다.
 

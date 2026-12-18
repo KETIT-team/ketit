@@ -66,6 +66,9 @@ class WebPushConfig {
     @Conditional(WebPushProperties.Configured.class)
     PushService pushService(WebPushProperties properties) throws GeneralSecurityException {
         Security.addProvider(new BouncyCastleProvider());
+        // 라이브러리 기본값은 HttpClient.newHttpClient()라 연결 타임아웃이 없다. 엔드포인트는
+        // 브라우저(=회원)가 정하므로, 응답하지 않는 호스트 하나가 발송 워커 전체를 멈출 수 있다.
+        // 요청 전체 상한은 WebPushSender가 건다.
         return PushService.builder()
                 .withVapidPublicKey(properties.publicKey())
                 .withVapidPrivateKey(properties.privateKey())

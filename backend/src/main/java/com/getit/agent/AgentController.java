@@ -78,12 +78,12 @@ public class AgentController {
 
     @PatchMapping("/{agentId}")
     public AgentResponse update(@PathVariable Long agentId, @RequestBody UpdateAgentRequest request) {
-        return agentService.update(agentId, request);
+        return registrationService.update(agentId, request);
     }
 
     @PostMapping("/{agentId}/extend")
     public AgentStateResponse extend(@PathVariable Long agentId, @RequestBody ExtendAgentRequest request) {
-        return agentService.extend(agentId, request);
+        return registrationService.extend(agentId, request);
     }
 
     /**

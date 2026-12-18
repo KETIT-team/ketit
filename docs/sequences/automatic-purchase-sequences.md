@@ -124,7 +124,7 @@ sequenceDiagram
         API->>DB: INSERT agent status=ACTIVE, version=0, created_at=now
         DB-->>API: commit
     end
-    API->>LM: afterCommit 에이전트 활성화 트리거. AP-MATCH-001
+    API->>LM: 트랜잭션 반환 뒤(커넥션 반납 뒤) 에이전트 활성화 트리거. afterCommit은 커넥션을 쥔 채 불리므로 쓰지 않는다. AP-MATCH-001
     LM->>DB: SQL 프리필터 — 같은 공연, 선택 회차, 정확히 일치하는 매수, max_unit_price 이상 조건, agent ACTIVE, listing AVAILABLE
     DB-->>LM: 후보 매물 전부를 listing.created_at, listing.id 순으로 반환. AP-MATCH-003
     LM->>LM: 잠그지 않고 상세 매칭. 맞지 않는 매물은 잠그지 않고 건너뛴다
@@ -207,7 +207,7 @@ sequenceDiagram
         DB-->>LS: commit. 매물 행 잠금 해제
     end
     alt 선점 성립
-        LM->>PO: afterCommit 카드 승인 위임. SEQ-04
+        LM->>PO: 선점 트랜잭션 커밋 뒤 카드 승인 위임. SEQ-04
         PO-->>LM: 결과 확정
     else 후보 전원 탈락
         LM->>LM: listing 은 AVAILABLE 유지. 다음 트리거나 복구 스캔에서 재시도
