@@ -1,6 +1,10 @@
 package com.getit.notify;
 
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Component;
 
@@ -18,6 +22,9 @@ class WebPushSender {
     /** 폰이 꺼져 있어도 24시간 안에 켜지면 전달된다. 설계 §5.2의 값이다. */
     private static final int TTL_SECONDS = 86400;
 
+    /** FCM·APNs는 보통 수백 ms 안에 답한다. 넘으면 실패로 보고 대기줄의 재시도(5분 뒤)에 맡긴다. */
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
+
     private final nl.martijndwars.webpush.PushService pushService;
 
     WebPushSender(nl.martijndwars.webpush.PushService pushService) {
@@ -34,8 +41,17 @@ class WebPushSender {
                             .payload(payloadJson)
                             .ttl(TTL_SECONDS)
                             .build();
-            HttpResponse<Void> response = pushService.send(notification);
-            return response.statusCode();
+            // 요청 전체 상한. 연결 뒤 응답을 끝없이 미루는 호스트도 끊는다(연결 타임아웃만으로는 못 막는다).
+            CompletableFuture<HttpResponse<Void>> pending = pushService.sendAsync(notification);
+            try {
+                return pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).statusCode();
+            } catch (TimeoutException e) {
+                pending.cancel(true);
+                throw e;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("웹 푸시 발송이 중단됐다", e);
         } catch (Exception e) {
             // 라이브러리가 checked Exception을 통째로 던진다. 채널이 재시도를 판단하게 올린다.
             throw new IllegalStateException("웹 푸시 발송에 실패했다", e);

@@ -37,6 +37,11 @@ services:
       - --collation-server=utf8mb4_0900_ai_ci
     volumes:
       - mysql-data:/var/lib/mysql
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     # 호스트로 포트를 열지 않는다. 접속은 compose 네트워크 안에서만 한다.
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
@@ -54,6 +59,16 @@ services:
     environment:
       DB_HOST: mysql
       DB_PORT: "3306"
+    # JVM 힙은 이 값의 70%다(Dockerfile MaxRAMPercentage). 호스트 RAM을 잰 뒤 조정한다.
+    mem_limit: ${BACKEND_MEM_LIMIT:-2g}
+    # docker stop 기본 유예는 10초라 스프링의 우아한 종료(진행 중 요청을 최대 30초 기다린다)가 잘리고,
+    # 결제 요청이 토스 응답을 기록하기 전에 끊긴다.
+    stop_grace_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     volumes:
       # 분쟁 증빙과 채팅 이미지 원본. 단일 인스턴스 전제(application.yml 주석).
       - app-data:/app/data
@@ -81,6 +96,11 @@ services:
       - /var/www/certbot:/var/www/certbot:ro
     depends_on:
       - backend
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
 volumes:
   mysql-data:

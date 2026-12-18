@@ -87,6 +87,7 @@ public class PurchaseService {
         Instant now = Instant.now();
 
         String billingKey = resolveBillingKey(request.paymentMethodId());
+        rejectIfAlreadyTaken(listingId, buyerId);
 
         PurchaseClaimService.Claim claim = claimService.claimListing(listingId, buyerId,
                 new PurchaseClaimService.PurchaseInput(
@@ -275,5 +276,32 @@ public class PurchaseService {
                 .optional()
                 .map(startsAt -> Kst.at(startsAt.plus(AUTO_CONFIRM_AFTER_SESSION_START)))
                 .orElse(null);
+    }
+
+    /**
+     * 잠그기 전에 한 번 본다 — 이미 팔린 매물에 몰린 요청을 잠금 줄에 세우지 않으려는 것이다.
+     *
+     * <p>인기 매물이 팔리는 순간 구매 요청 수천 건이 같은 매물 행의 {@code FOR UPDATE}에 줄을 선다.
+     * 선점 트랜잭션은 짧지만 한 건씩 지나가므로, 그동안 요청마다 커넥션을 하나씩 쥐고 기다려 풀이
+     * 바닥나고 홈·검색까지 같이 멈춘다. 첫 판매가 커밋된 뒤의 요청은 여기서 잠금 없이 409로 끝난다.
+     *
+     * <p><b>트랜잭션 밖이어야 한다.</b> 선점 트랜잭션 안에서 잠금 전에 일반 SELECT를 하면
+     * REPEATABLE READ 스냅숏이 그 시점에 고정돼, 잠금을 얻은 뒤의 상태 재확인이 낡은 값을 읽는다.
+     * 이 확인은 빠른 거절일 뿐이고 판정은 여전히 {@link PurchaseClaimService}가 잠근 뒤에 한다.
+     *
+     * <p>오류 순서(404 → 본인 매물 409 → 상태 409)를 바꾸지 않으려고, 없는 매물과 본인 매물은
+     * 여기서 판정하지 않고 선점 쪽에 넘긴다.
+     */
+    private void rejectIfAlreadyTaken(Long listingId, Long buyerId) {
+        jdbcClient.sql("SELECT seller_id, status FROM listing WHERE id = :id AND deleted_at IS NULL")
+                .param("id", listingId)
+                .query((rs, n) -> new String[] {rs.getString("seller_id"), rs.getString("status")})
+                .optional()
+                .ifPresent(row -> {
+                    boolean own = String.valueOf(buyerId).equals(row[0]);
+                    if (!own && !"AVAILABLE".equals(row[1])) {
+                        throw PurchaseErrors.listingNotAvailable();
+                    }
+                });
     }
 }

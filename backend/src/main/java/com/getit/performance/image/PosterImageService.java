@@ -30,6 +30,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import javax.imageio.IIOImage;
@@ -66,10 +69,22 @@ public class PosterImageService {
     private final PosterImageProperties properties;
     private final Path root;
     private final SourceFetcher fetcher;
-    private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
+    /**
+     * 키별 잠금. {@code synchronized}가 아니라 {@link ReentrantLock}인 이유: 이 잠금 안에서 원본을
+     * 내려받는다(최대 4+12초). JDK 21에서 가상 스레드가 {@code synchronized} 안에서 막히면 캐리어
+     * 스레드(= vCPU 수)까지 고정된다. 새 포스터 몇 장이 동시에 캐시를 놓치면 앱의 모든 요청이 멈췄다.
+     */
+    private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+    /**
+     * 동시 디코딩 상한. 원본은 최대 5천만 화소라 한 장이 힙 150~200MB를 쓴다. 상한이 없으면 새 공연이
+     * 한꺼번에 올라온 직후 홈 화면 요청만으로 힙이 바닥난다.
+     */
+    private final Semaphore transcodeSlots =
+            new Semaphore(Math.max(2, Runtime.getRuntime().availableProcessors() / 2));
+    private static final long TRANSCODE_WAIT_SECONDS = 15;
     /** 캐시 디렉터리 총 바이트. 첫 쓰기 때 한 번 세고 이후에는 쓰기·정리로만 갱신한다. -1이면 아직 세지 않았다. */
     private final AtomicLong cacheBytes = new AtomicLong(-1);
-    private final Object evictLock = new Object();
+    private final ReentrantLock evictLock = new ReentrantLock();
 
     /** 원본 다운로드. 테스트가 네트워크 없이 원본을 넣을 수 있게 떼어 둔다. */
     interface SourceFetcher {
@@ -108,12 +123,12 @@ public class PosterImageService {
         if (Files.isRegularFile(target)) {
             touch(target);
         } else {
-            Object lock = locks.computeIfAbsent("variant:" + key, ignored -> new Object());
+            ReentrantLock lock = locks.computeIfAbsent("variant:" + key, ignored -> new ReentrantLock());
+            lock.lock();
             try {
-                synchronized (lock) {
-                    if (!Files.isRegularFile(target)) create(uri, width, normalizedFormat, target);
-                }
+                if (!Files.isRegularFile(target)) create(uri, width, normalizedFormat, target);
             } finally {
+                lock.unlock();
                 locks.remove("variant:" + key, lock);
             }
         }
@@ -136,6 +151,20 @@ public class PosterImageService {
 
     private void create(URI uri, int width, String format, Path target) {
         byte[] source = readSource(uri);
+        try {
+            if (!transcodeSlots.tryAcquire(TRANSCODE_WAIT_SECONDS, TimeUnit.SECONDS)) throw unavailable();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        }
+        try {
+            transcode(uri, source, width, format, target);
+        } finally {
+            transcodeSlots.release();
+        }
+    }
+
+    private void transcode(URI uri, byte[] source, int width, String format, Path target) {
         BufferedImage image = decode(source);
         if (image == null) {
             // 이 변경 전에 저장된 깨진 원본일 수 있다. 지워 두면 다음 요청이 다시 받는다.
@@ -165,18 +194,18 @@ public class PosterImageService {
         Path sourcePath = sourcePath(uri);
         String sourceKey = sourcePath.getFileName().toString();
         if (!Files.isRegularFile(sourcePath)) {
-            Object lock = locks.computeIfAbsent("source:" + sourceKey, ignored -> new Object());
+            ReentrantLock lock = locks.computeIfAbsent("source:" + sourceKey, ignored -> new ReentrantLock());
+            lock.lock();
             try {
-                synchronized (lock) {
-                    if (!Files.isRegularFile(sourcePath)) {
-                        byte[] bytes = fetcher.fetch(downloadUri(uri), properties.maxSourceBytes());
-                        // 이미지로 읽히는 원본만 남긴다. 2xx로 온 HTML 오류 페이지를 저장하면 그 URL은
-                        // 이후 모든 요청이 디코딩에 실패해 502로 굳었다(PERF-POSTER-003).
-                        if (!readable(bytes)) throw unavailable();
-                        storeSource(sourcePath, bytes);
-                    }
+                if (!Files.isRegularFile(sourcePath)) {
+                    byte[] bytes = fetcher.fetch(downloadUri(uri), properties.maxSourceBytes());
+                    // 이미지로 읽히는 원본만 남긴다. 2xx로 온 HTML 오류 페이지를 저장하면 그 URL은
+                    // 이후 모든 요청이 디코딩에 실패해 502로 굳었다(PERF-POSTER-003).
+                    if (!readable(bytes)) throw unavailable();
+                    storeSource(sourcePath, bytes);
                 }
             } finally {
+                lock.unlock();
                 locks.remove("source:" + sourceKey, lock);
             }
         }
@@ -232,7 +261,8 @@ public class PosterImageService {
      * 이 요청이 곧 그 파일을 응답으로 내보낸다.
      */
     private void evict(Path keep) {
-        synchronized (evictLock) {
+        evictLock.lock();
+        try {
             if (cacheBytes.get() <= properties.maxCacheBytes()) return;
             List<Path> files = cachedFiles();
             files.sort(Comparator.comparing(PosterImageService::modified));
@@ -249,6 +279,8 @@ public class PosterImageService {
                 }
             }
             cacheBytes.set(total);
+        } finally {
+            evictLock.unlock();
         }
     }
 

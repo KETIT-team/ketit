@@ -87,6 +87,10 @@ V60 ~       BE-3  매물·탐색
 
 나머지 스케줄러(대사·만료·복구·자동확정·정산)도 같은 전제 위에 있다.
 
+**`@Scheduled`는 `SchedulingConfig`의 `taskScheduler`(스레드 8개)에서 돈다.** 이 빈을 지우면 STOMP 설정이 만든 `messageBrokerTaskScheduler`(스레드 = vCPU 수)를 채팅 브로커와 나눠 쓰게 된다 — Boot는 `TaskScheduler` 빈이 하나라도 있으면 자기 것을 만들지 않는다. 토스가 느려지면 대사·환불 루프가 그 몇 개 스레드를 다 붙잡아 알림·만료가 같이 멈춘다.
+
+**연결 풀이 사실상 유일한 동시성 상한이다.** 가상 스레드라 톰캣 스레드 수가 동시 요청을 막지 못한다. 그래서 `spring.datasource.hikari`를 명시하고(`DB_POOL_SIZE` 기본 30, 대기 5초, 누수 탐지 20초) **트랜잭션 안에서, 그리고 `afterCommit` 안에서 외부 호출을 하지 않는다** — `afterCommit`도 바깥 트랜잭션의 커넥션을 아직 쥔 채 불린다.
+
 
 ## 설정 스위치와 조건부 빈
 

@@ -174,7 +174,7 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
         }
         // 오류 본문은 여기서만 읽는다. 2xx는 위에서 이미 돌아갔으므로 성공 경로를 건드리지 않는다.
         TossErrorReason reason = TossErrorReason.of(response);
-        if (status.is4xxClientError() && !isMisconfiguration(reason)) {
+        if (status.is4xxClientError() && !isMisconfiguration(reason) && !isUndecided(status, reason)) {
             log.info("토스 카드 호출 거절. status={}, code={}, message={}",
                     status.value(), reason.code(), reason.message());
             return null;
@@ -199,6 +199,42 @@ public class TossCardPaymentGateway implements CardPaymentGateway {
      */
     private static boolean isMisconfiguration(TossErrorReason reason) {
         return "NOT_FOUND_MERCHANT".equals(reason.code()) || "UNAUTHORIZED_KEY".equals(reason.code());
+    }
+
+    /**
+     * 4xx지만 <b>결제가 거절됐다는 뜻이 아닌</b> 응답. 토스 오류 코드 문서(2026-11-25 확인)에서 골랐다.
+     *
+     * <ul>
+     *   <li>{@code ALREADY_PROCESSING_REQUEST}(400 "이미 처리중인 요청입니다") — 같은 키의 원 요청이
+     *       아직 도는 중이다. 토스가 느린 구간에 대사가 같은 키로 재전송하면 이 응답을 받는다.
+     *       {@code FAILED}로 적으면 매물이 풀린 뒤 원 승인이 끝나 돈만 빠져나간다.</li>
+     *   <li>{@code ALREADY_PROCESSED_PAYMENT}(400 "이미 처리된 결제 입니다") — 이미 승인됐다는 뜻에 가깝다.</li>
+     *   <li>{@code DUPLICATED_ORDER_ID}(400) — 그 주문번호로 이미 승인·취소가 진행됐다.</li>
+     *   <li>{@code PROVIDER_ERROR}(400 "일시적인 오류")·{@code CARD_PROCESSING_ERROR}(400 "카드사에서 오류") —
+     *       판정이 아니라 일시 장애다.</li>
+     *   <li>{@code FORBIDDEN_CONSECUTIVE_REQUEST}(403 "반복적인 요청은 허용되지 않습니다") — 요청 빈도 제한.</li>
+     *   <li>{@code ALREADY_CANCELED_PAYMENT}(400) — 환불이 이미 됐다는 뜻이다. {@code FAILED}로 적으면
+     *       환불이 종결 상태로 묻힌다.</li>
+     *   <li>상태코드 409·429 — 충돌·빈도 제한. 문서에 없지만 게이트웨이 앞단이 낼 수 있다.</li>
+     * </ul>
+     *
+     * <p>§4.3 원칙(모르는 것은 {@code UNKNOWN})을 따른다. {@code UNKNOWN}이면 같은 멱등키 재전송과
+     * 주문 조회가 정확히 확정한다. 남은 4xx는 여전히 {@code FAILED}다 — §4.3이 요구하는 "문서화된 거절
+     * 코드만 FAILED" 허용 목록 방식으로 좁히는 일은 아직 남아 있다.
+     */
+    private static final java.util.Set<String> UNDECIDED_CODES = java.util.Set.of(
+            "ALREADY_PROCESSING_REQUEST",
+            "ALREADY_PROCESSED_PAYMENT",
+            "DUPLICATED_ORDER_ID",
+            "PROVIDER_ERROR",
+            "CARD_PROCESSING_ERROR",
+            "FORBIDDEN_CONSECUTIVE_REQUEST",
+            "ALREADY_CANCELED_PAYMENT");
+
+    private static boolean isUndecided(HttpStatusCode status, TossErrorReason reason) {
+        // Set.of는 contains(null)에서 NPE를 던진다. 본문이 비면 code가 null이다.
+        return status.value() == 409 || status.value() == 429
+                || (reason.code() != null && UNDECIDED_CODES.contains(reason.code()));
     }
 
     private CardApproval toApproval(String what, java.util.function.Supplier<Map<String, Object>> call) {

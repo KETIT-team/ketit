@@ -936,7 +936,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 부수 효과와 순서
 
 1. 검증 통과 후 `agent` 행을 `status = ACTIVE`, `version = 0`으로 커밋한다. 이 트랜잭션의 외부 호출은 없다(제공자 호출 0회, `financial_operation` 0건).
-2. 커밋 이후(`afterCommit`) **에이전트 활성화 트리거**로 기존 매물을 즉시 탐색한다(AP-MATCH-001). 매칭은 매물을 `listing.created_at, listing.id` 순으로 확인하고 각 매물에서 에이전트 우선순위를 다시 적용한다(AP-MATCH-003).
+2. 커밋하고 트랜잭션이 끝난 뒤 **에이전트 활성화 트리거**로 기존 매물을 즉시 탐색한다(AP-MATCH-001). 매칭은 매물을 `listing.created_at, listing.id` 순으로 확인하고 각 매물에서 에이전트 우선순위를 다시 적용한다(AP-MATCH-003).
 3. 매칭이 체결되면 매물 행 잠금 안에서 `agent ACTIVE → PAYMENT_PENDING` 조건부 갱신이 1행일 때만 결제가 진행된다(AP-MATCH-008). 이어지는 카드 승인은 §1.7의 마커 절차로 정확히 1회다.
 4. **응답은 이 즉시 탐색이 끝난 뒤에 반환한다.** 따라서 위 표의 해소된 상태를 싣는다. 제공자 대사가 필요한 경우에만 `PAYMENT_PENDING`으로 남으며, 그 이후의 확정(`DONE` 또는 `PAYMENT_FAILED`)은 알림과 `GET /api/automatic-purchases/{agentId}`로 확인한다. 정본 흐름은 SEQ-01이다.
 

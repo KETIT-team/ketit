@@ -423,6 +423,23 @@ class AutomaticPurchaseMatchingTest {
     }
 
     @Test
+    @DisplayName("이미 시작한 회차의 매물은 매물 쪽 매칭(복구 스캔)에서도 체결되지 않는다")
+    void startedSessionIsNotMatchedFromListingSide() {
+        long listingId = insertListing(l -> l.price(100_000).quantity(1));
+        approvalSucceeds();
+        insertAgent(a -> a.maxUnitPrice(100_000).quantity(1));
+        // 에이전트 만료는 마지막 회차 기준이라, 앞 회차가 시작해도 에이전트는 살아 있을 수 있다.
+        jdbcClient.sql("UPDATE performance_session SET starts_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR) WHERE id = :id")
+                .param("id", SESSION).update();
+
+        matchingService.matchForListing(listingId);
+
+        assertThat(paymentRepository.findAll()).isEmpty();
+        assertThat(listingStatus(listingId)).isEqualTo("AVAILABLE");
+        verify(cardPaymentGateway, never()).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
     @DisplayName("매수가 다르거나 상한을 넘으면 체결되지 않는다")
     void prefilterExcludes() {
         long listingId = insertListing(l -> l.price(100_000).quantity(2));

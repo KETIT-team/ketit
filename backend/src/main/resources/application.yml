@@ -10,6 +10,19 @@ spring:
     username: ${DB_USERNAME:getit}
     password: ${DB_PASSWORD:getit}
     driver-class-name: com.mysql.cj.jdbc.Driver
+    # 기본값(풀 10·대기 30초)을 그대로 두지 않는다. 가상 스레드라 톰캣 스레드 수가 동시 요청을
+    # 막지 못하므로 이 풀이 사실상 유일한 동시성 상한이다. 풀이 차면 기본값으로는 요청 수천 개가
+    # 30초씩 줄을 섰다가 한꺼번에 500이 된다 — 그동안 health 체크도 같이 막힌다.
+    # 대기를 짧게 끊어 빨리 실패시키고(503에 가깝게), 오래 쥐는 커넥션은 로그로 드러낸다.
+    # 크기는 MySQL max_connections(스택마다 기본 151) 안에서 넉넉히 잡는다.
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:30}
+      # 평소엔 10개만 띄운다. 테스트는 컨텍스트마다 풀을 따로 만들어 한 MySQL에 붙으므로
+      # 30을 미리 채우면 컨텍스트 다섯 개에 max_connections(151)가 바닥난다.
+      minimum-idle: 10
+      connection-timeout: 5000
+      # 트랜잭션 안에서 외부 호출을 하는 회귀를 잡는다. 정상 경로는 1초 안에 반납한다.
+      leak-detection-threshold: 20000
 
   jpa:
     # AuthService.signUp의 두 트랜잭션 분리가 이 false에 의존한다. 켜면 두 트랜잭션이
@@ -67,6 +80,9 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
   tomcat:
+    # 기본 8192. nginx 뒤라 실제 상한은 nginx worker_connections가 먼저 정하지만, 앱 혼자 받는
+    # 연결 수도 명시해 둔다(채팅 WebSocket이 연결을 오래 쥔다).
+    max-connections: ${TOMCAT_MAX_CONNECTIONS:10000}
     # 업로드 거절 후 남은 본문을 제한적으로 소비해 클라이언트가 연결 리셋 대신 413을 받게 한다.
     max-swallow-size: 40MB
   error:
@@ -199,4 +215,5 @@ app:
 
 logging:
   level:
-    com.getit: DEBUG
+    # 운영은 INFO. 로컬에서 자세히 보려면 GETIT_LOG_LEVEL=DEBUG.
+    com.getit: ${GETIT_LOG_LEVEL:INFO}

@@ -108,12 +108,13 @@ public class MatchClaimService {
             return Optional.empty();
         }
         int unitPrice = DutchPricer.unitPriceOf(listing, now);
-        Long performanceId = matchingRepository.findPerformanceIdOfSession(listing.sessionId()).orElse(null);
+        Long performanceId = matchingRepository.findPerformanceIdOfUpcomingSession(listing.sessionId()).orElse(null);
         if (performanceId == null) {
+            // 회차가 없거나 이미 시작했다. 시작한 공연의 표를 카드로 결제하지 않는다.
             return Optional.empty();
         }
         List<Agent> candidates = agentRepository.findCandidates(
-                performanceId, listing.sessionId(), listing.quantity(), unitPrice, CANDIDATE_LIMIT);
+                performanceId, listing.sessionId(), listing.quantity(), unitPrice, now, CANDIDATE_LIMIT);
 
         for (Agent agent : candidates) {
             if (!MatchRules.matches(agent, listing, now)) {

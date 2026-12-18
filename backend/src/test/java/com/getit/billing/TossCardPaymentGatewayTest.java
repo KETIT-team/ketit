@@ -108,6 +108,34 @@ class TossCardPaymentGatewayTest {
                 .isEqualTo(ProviderOutcome.FAILED);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "ALREADY_PROCESSING_REQUEST", "ALREADY_PROCESSED_PAYMENT", "DUPLICATED_ORDER_ID",
+            "PROVIDER_ERROR", "CARD_PROCESSING_ERROR", "FORBIDDEN_CONSECUTIVE_REQUEST"})
+    @DisplayName("4xx라도 진행 중·이미 처리·일시 장애 코드는 UNKNOWN이다 — 거절 판정이 아니다")
+    void undecidedClientErrorIsUnknown(String code) {
+        server.expect(requestTo(BASE_URL + "/v1/billing/bk-1"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                        .body("{\"code\":\"" + code + "\",\"message\":\"x\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.approve("idem-1", "order-1", "bk-1", "getit-user-1", 10_000).outcome())
+                .isEqualTo(ProviderOutcome.UNKNOWN);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.ValueSource(ints = {409, 429})
+    @DisplayName("409·429는 UNKNOWN이다 — 충돌과 빈도 제한은 거절이 아니다")
+    void conflictAndThrottleAreUnknown(int status) {
+        server.expect(requestTo(BASE_URL + "/v1/billing/bk-1"))
+                .andRespond(withStatus(HttpStatus.valueOf(status))
+                        .body("{\"code\":\"SOMETHING\",\"message\":\"x\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.approve("idem-1", "order-1", "bk-1", "getit-user-1", 10_000).outcome())
+                .isEqualTo(ProviderOutcome.UNKNOWN);
+    }
+
     @Test
     @DisplayName("5xx는 FAILED가 아니라 UNKNOWN이다")
     void serverErrorIsUnknown() {

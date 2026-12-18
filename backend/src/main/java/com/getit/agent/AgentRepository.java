@@ -118,8 +118,9 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
      *
      * <p>{@code sessionId is null}인 에이전트는 그 공연의 전 회차를 받는다.
      *
-     * <p>만료시각이 지난 에이전트를 여기서 거르지 않는 것은 의도적이다. 만료는 만료 스케줄러가
-     * 소유하는 전이이고, 조건부 선점이 어차피 {@code status = 'ACTIVE'}에서만 성립한다.
+     * <p>만료시각이 지난 에이전트는 후보에서 뺀다. 상태 전이({@code ACTIVE → EXPIRED})는 여전히 만료
+     * 스케줄러가 소유하지만, 그 스케줄러는 1분에 200건씩만 바꾼다. 상태만 보면 기한이 지난 에이전트가
+     * 후보 상한(200건)을 차지해 유효한 에이전트를 밀어낸다. 최종 방어선은 {@code claimAgent}의 같은 조건이다.
      */
     @Query("""
             select a from Agent a
@@ -128,6 +129,7 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
               and (a.sessionId is null or a.sessionId = :sessionId)
               and a.quantity = :quantity
               and a.maxUnitPrice >= :unitPrice
+              and a.expiresAt > :now
             order by a.createdAt asc, a.id asc
             """)
     List<Agent> findCandidates(
@@ -135,6 +137,7 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
             @Param("sessionId") Long sessionId,
             @Param("quantity") int quantity,
             @Param("unitPrice") int unitPrice,
+            @Param("now") java.time.Instant now,
             Limit limit);
 
     /**

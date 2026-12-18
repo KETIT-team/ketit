@@ -530,7 +530,7 @@ erDiagram
 | `email` | `VARCHAR(120)` | NOT NULL | — | `ux_user_email` | 본인 | 로그인 식별자. 계정마다 유일하다(`ACC-AUTH-001`·`ACC-AUTH-003`) |
 | `password_hash` | `VARCHAR(100)` | NOT NULL | — | — | 비노출 | 솔트를 포함한 단방향 해시. 원문과 해시 모두 어떤 응답에도 나가지 않는다(`ACC-AUTH-002`) |
 | `nickname` | `VARCHAR(30)` | NOT NULL | — | `ux_user_nickname` | 공개 | 표시 이름 |
-| `phone_number` | `VARCHAR(20)` | NULL | — | — | 본인 | 휴대전화번호. SMS 보조 알림 수신처(AP-NOTIFY-001). **가입 시 인증을 요구하지 않으므로 NULL을 허용한다**(`ACC-AUTH-001`) |
+| `phone_number` | `VARCHAR(20)` | NULL | — | `ix_user_phone (phone_number)` | 본인 | 휴대전화번호. SMS 보조 알림 수신처(AP-NOTIFY-001). **가입 시 인증을 요구하지 않으므로 NULL을 허용한다**(`ACC-AUTH-001`) |
 | `phone_verified_at` | `DATETIME(6)` | NULL | — | `ux_user_phone_verified (phone_number)`는 이 값이 non-null인 행에만 적용되는 **애플리케이션 유일성** | 본인 | 휴대전화 인증 성공 시각. 인증된 번호는 계정 하나에만 속한다(`ACC-PHONE-001`·`ACC-PHONE-003`) |
 | `review_score` | `DECIMAL(3,2)` | NULL, DEFAULT NULL | — | — | 공개 | 리뷰 평균의 캐시(0.00–5.00). **리뷰가 하나도 없으면 NULL이다** — 0.00으로 초기화하면 신규 판매자가 최저 평점으로 보이고 `min_seller_review_score` 비교가 오염된다(`ACC-PROF-001`·`ACC-REV-006`). `min_seller_review_score`를 요구한 에이전트는 NULL 판매자를 불일치로 본다. 제재로 직접 차감하지 않는다(AP-ORDER-006) |
 | `encore_vibe_score` | `INT` | NOT NULL, DEFAULT 50 | — | — | 공개 | 0~100으로 클램프되는 누적 점수. 50에서 시작해 리뷰 1건마다 점수 구간별 가감치만큼 증분·차감된다(`ACC-VIBE-001`). `review_score`와 달리 리뷰가 없어도 NULL이 아니라 baseline 50이다 — 애초에 델타 누적 방식이라 "평가 없음"을 별도로 표현할 필요가 없다 |
@@ -1257,6 +1257,7 @@ CREATE UNIQUE INDEX ux_notification_delivery_dedup ON notification_delivery (use
 | `ix_fin_op_parent` | `financial_operation (parent_operation_id)` | 원 작업의 자식 조회·재시도 추적 |
 | `ix_fin_op_status` | `financial_operation (status, updated_at)` | `PREPARED`/`STARTED`/`UNKNOWN` 잔여 작업 복구 |
 | `ix_user_suspension` | `user (seller_status, sell_suspended_until)` | AP-ORDER-006 임시 정지 만료 처리 |
+| `ix_user_phone` | `user (phone_number)` | ACC-PHONE-001·ACC-PHONE-003 인증 번호 유일성 검사. 유일 인덱스가 아니다 — 유일성은 인증된 행에만 걸린다 |
 | `ux_seller_violation_dispute` | `seller_violation (dispute_id)` | 한 분쟁이 제재를 두 번 만들지 못하게 함 |
 | `ux_seller_violation_sequence` | `seller_violation (seller_id, sequence_no)` | 누적 횟수의 중복 부여 방지 |
 | `ux_session_performance_starts` | `performance_session (performance_id, starts_at)` | 회차 "없으면 생성, 있으면 재사용" |
