@@ -127,7 +127,7 @@ PR 제목  <타입>(<범위>): <한국어 설명> [S15P21B105-<번호>]
 병합     Squash · 작성자 외 승인 1명 이상 · must: 전부 해결
 ```
 
-**리포는 GitHub `YonghoBae/ketit`(비공개)이다(2026-11-25 이관).** `origin`이 GitHub이고, 옛 SSAFY GitLab은 remote `gitlab`으로 남아 있지만 쓰지 않는다. `master`와 `develop`에는 직접 push하지 않는다. 작업은 브랜치로 올려 `develop` 반영은 PR로 한다. 이관 전 기록에 나오는 "MR !번호"는 GitLab 머지 리퀘스트다.
+**리포는 GitHub `KETIT-team/ketit`(비공개)이다.** 2026-11-25에 GitLab에서 `YonghoBae/ketit`로 이관했고, 2026-12-18에 팀 리포로 옮겼다. `origin`이 GitHub이고, 옛 SSAFY GitLab은 remote `gitlab`으로 남아 있지만 쓰지 않는다. `master`와 `develop`에는 직접 push하지 않는다. 작업은 브랜치로 올려 `develop` 반영은 PR로 한다. 이관 전 기록에 나오는 "MR !번호"는 GitLab 머지 리퀘스트다.
 
 **CI는 GitHub Actions(`.github/workflows/ci.yml`)다.** develop·master로 가는 PR과 두 브랜치 push에서 프론트 `npm ci && npm run test && npm run build`(node 22)와 백엔드 `./gradlew cleanTest test bootJar`(temurin 21, Testcontainers)를 병렬로 돌린다. **PR 없이 push만 한 작업 브랜치는 돌지 않는다** — 브랜치를 여러 개 동시에 올려도 실행 시간을 쓰지 않게 하려는 것이다. 재시도는 두지 않는다 — 플래키를 재시도로 덮으면 진짜 회귀도 같이 덮인다.
 
