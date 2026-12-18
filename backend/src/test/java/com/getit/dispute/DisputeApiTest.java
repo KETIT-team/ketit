@@ -25,6 +25,8 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -658,6 +660,58 @@ class DisputeApiTest {
                 .recordViolation(org.mockito.ArgumentMatchers.anyLong(),
                         org.mockito.ArgumentMatchers.anyLong(),
                         org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TICKET_NOT_DELIVERED", "TICKET_INFO_MISMATCH", "UNUSABLE_OR_DUPLICATE_TICKET", "FALSE_FACE_VALUE"})
+    @DisplayName("판매자 귀책 사유로 환불을 승인하면 판매자 취소와 같은 페널티를 청구한다 (ESCROW-PT-004)")
+    void sellerFaultRefundChargesPenalty(String reason) throws Exception {
+        long disputeId = openAndGetId(reason);
+
+        // 페널티가 없으면 티켓을 안 보내고 분쟁에서 지는 쪽이 직접 취소(10%)보다 싸다.
+        resolve(disputeId, "BUYER_WON", 0, 1)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.penalty.amount").value(21_300))
+                .andExpect(jsonPath("$.penalty.status").value("REQUESTED"));
+
+        assertThat(jdbcClient.sql("""
+                        SELECT seller_id, amount, status FROM cancellation_penalty WHERE order_id = :id
+                        """).param("id", orderId).query().singleRow())
+                .containsEntry("seller_id", SELLER)
+                .containsEntry("amount", 21_300)
+                .containsEntry("status", "REQUESTED");
+        // 판매자는 왜 카드에 청구가 들어오는지 판정 알림에서 알아야 한다.
+        assertThat(jdbcClient.sql("""
+                        SELECT body FROM notification WHERE user_id = :id AND type = 'DISPUTE_RESOLVED'
+                        """).param("id", SELLER).query(String.class).single())
+                .contains("21,300원");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FALSE_ADJACENCY", "OTHER"})
+    @DisplayName("허위 연석(제재로 처벌)과 귀책을 특정할 수 없는 기타 사유의 환불 승인에는 페널티가 없다")
+    void noPenaltyForSanctionedOrUnattributedReasons(String reason) throws Exception {
+        long disputeId = openAndGetId(reason);
+
+        resolve(disputeId, "BUYER_WON", 0, 1)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.penalty").value(org.hamcrest.Matchers.nullValue()));
+
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM cancellation_penalty").query(Integer.class).single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("환불을 거절하면 사유와 무관하게 페널티가 없다")
+    void noPenaltyWhenSellerWins() throws Exception {
+        long disputeId = openAndGetId("TICKET_NOT_DELIVERED");
+
+        resolve(disputeId, "SELLER_WON", 0, 1)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.penalty").value(org.hamcrest.Matchers.nullValue()));
+
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM cancellation_penalty").query(Integer.class).single())
+                .isZero();
     }
 
     @Test

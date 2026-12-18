@@ -2141,6 +2141,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
     "cause": "DISPUTE_BUYER_WON",
     "amount": 213000
   },
+  "penalty": null,
   "sanction": {
     "violationId": 27,
     "type": "FALSE_ADJACENCY",
@@ -2163,9 +2164,12 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
   "resolvedAt": "2026-08-29T14:31:00+09:00",
   "order": { "id": 9107, "status": "CONFIRMED", "version": 2 },
   "settlement": { "id": 774, "state": "REQUESTED", "amount": 213000 },
+  "penalty": null,
   "sanction": null
 }
 ```
+
+`penalty`는 판매자 귀책 사유(`TICKET_NOT_DELIVERED`·`TICKET_INFO_MISMATCH`·`UNUSABLE_OR_DUPLICATE_TICKET`·`FALSE_FACE_VALUE`)의 `BUYER_WON`에서만 채워지며 모양은 판매자 취소 응답(`POST /api/orders/{orderId}/cancel`)의 `penalty`와 같다 — 예: `{ "id": 61, "status": "REQUESTED", "amount": 21300 }`(`ESCROW-PT-004`). 그 밖의 판정은 `null`이다.
 
 상태·version 선행조건
 
@@ -2183,7 +2187,9 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
    - **진행 중 주문과 이미 예약된 가격제안은 취소하지 않는다.** `PAYMENT_PENDING`·`RESERVED`·`SOLD` 매물도 건드리지 않는다.
    - **벌금·보증금·잔액 차감·추가 금전 공제는 없고 `review_score`도 직접 차감하지 않는다.**
    - 임시 정지가 끝나면 매물은 자동 재판매되지 않는다. 판매자가 판매자 소유 매물 변경 계약(자동구매 엔드포인트 집합 밖)으로 **직접, 항상 수동으로** 재활성화한다.
-3. 다른 사유(`TICKET_NOT_DELIVERED` 등)의 `BUYER_WON`은 환불만 만들고 제재를 기록하지 않는다(`sanction: null`). 판매자 위반 유형은 `FALSE_ADJACENCY` 하나뿐이다.
+3. 다른 사유(`TICKET_NOT_DELIVERED` 등)의 `BUYER_WON`은 제재를 기록하지 않는다(`sanction: null`). 판매자 위반 유형은 `FALSE_ADJACENCY` 하나뿐이다.
+   - 판매자 귀책 사유(`TICKET_NOT_DELIVERED`·`TICKET_INFO_MISMATCH`·`UNUSABLE_OR_DUPLICATE_TICKET`·`FALSE_FACE_VALUE`)이면 같은 트랜잭션에 `cancellation_penalty REQUESTED`(`amount = floor(order.total_amount × 0.1)`, `provider_idempotency_key` 커밋)를 기록한다. 판매자 취소와 같은 행이며 청구·복구·구매자 포인트 적립도 같다(`ESCROW-PT-001`~`004`). 판매자 판정 알림에 그 금액을 적는다.
+   - `FALSE_ADJACENCY`(판매 정지로 처벌)와 `OTHER`(귀책 불명)에는 페널티가 없다.
 4. 커밋 이후 DB 트랜잭션 밖에서 `POST /v1/payments/{paymentKey}/cancel(cancelReason)`을 한 번 호출해 원 결제를 전액 취소한다(`payment.provider_payment_key`가 대상). **구매자의 계좌 연결 여부는 무관하며 보류 개념이 없다**(AP-PAY-011).
 5. 취소 성공 시 같은 트랜잭션에서 `refund SUCCEEDED`(`provider_cancel_key` 기록) + `payment CANCELLED` + `order REFUNDED`를 기록한다(AP-ORDER-007).
 
@@ -2198,7 +2204,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 오류: 403 `FORBIDDEN`, 404 `DISPUTE_NOT_FOUND`, 409 `DISPUTE_NOT_OPEN`, 409 `ORDER_NOT_MUTABLE`, 409 `VERSION_CONFLICT`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_FAILED`(`resolution`·`note`), 400 `VERSION_REQUIRED`, 400 `IDEMPOTENCY_KEY_REQUIRED`.
 
-- **요구사항**: AP-ORDER-006, AP-ORDER-007, AP-ORDER-008, AP-PAY-011, AP-MATCH-005, AP-NOTIFY-001, ESCROW-DISPUTE-007
+- **요구사항**: AP-ORDER-006, AP-ORDER-007, AP-ORDER-008, AP-PAY-011, AP-MATCH-005, AP-NOTIFY-001, ESCROW-DISPUTE-007, ESCROW-PT-004
 
 ### POST /api/admin/settlements/{settlementId}/reconcile
 

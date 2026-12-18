@@ -11,7 +11,7 @@ public enum RefundCause {
     /** 판매자가 티켓 전송 전에 취소했다. 페널티가 따라붙는다({@code ESCROW-PT-001}). */
     SELLER_CANCEL,
 
-    /** 분쟁에서 구매자가 이겼다. 페널티 대상이 아니다({@code ESCROW-PT-004}). */
+    /** 분쟁에서 환불이 승인됐다. 판매자 귀책 사유일 때만 페널티가 따라붙는다({@code ESCROW-PT-004}). */
     DISPUTE_BUYER_WON,
 
     /** 승인은 성공했는데 로컬 확정이 끝내 실패해 상쇄한다. 주문이 없어 {@code order_id}가 NULL이다. */

@@ -8,7 +8,7 @@ import { LoadingState } from '../common/AsyncState'
 import { EmptyNote } from '../my/ui'
 import { recordAt, sessionAt } from '../common/datetime'
 import { limitText } from '../common/textLength'
-import { adminDisputeApi, reasonLabels, type AdminDispute, type AdminDisputeApi, type QueueItem, type Resolution, type Status } from './api'
+import { adminDisputeApi, reasonLabels, sellerOutcomeOfRefund, type AdminDispute, type AdminDisputeApi, type QueueItem, type Resolution, type Status } from './api'
 import Evidence from './Evidence'
 import ChatHistory from './ChatHistory'
 import RelatedUser from './RelatedUser'
@@ -132,6 +132,7 @@ function Detail({ api, token, base, id }: Props & { id: number }) {
     </>}
     <Modal open={!!resolution} onClose={() => { if (!lock.current) setResolution(null) }} title={resolution === 'BUYER_WON' ? '전액 환불 승인 확인' : '환불 거절 확인'}>
       <p className="break-all">분쟁 {id} · 주문 {data?.orderId}</p><p className="my-3">{resolution === 'BUYER_WON' ? '전액 환불 절차를 시작합니다.' : '환불을 거절하고 판매자 정산 절차로 진행합니다.'} 판정 후 되돌릴 수 없습니다.</p>
+      {resolution === 'BUYER_WON' && data && order && sellerOutcomeOfRefund(data.reason, order.totalAmount) && <p className="mb-3 font-semibold">{sellerOutcomeOfRefund(data.reason, order.totalAmount)}</p>}
       <label className="grid gap-2 text-sm">판정 메모 (선택)<textarea value={note} maxLength={500} disabled={pending} onChange={e => setNote(limitText(e.target.value, 500))} className="min-h-24 w-full rounded-md border border-line p-3" /></label><p className="my-2 text-xs text-ink-secondary">판정 근거는 관리자 기록으로 저장되며 당사자에게는 공개되지 않습니다.</p>
       <Button busy={pending} onClick={() => void decide()}>{pending ? '판정 처리 중' : '판정 확정'}</Button>
     </Modal>

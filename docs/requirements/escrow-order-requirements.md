@@ -88,7 +88,7 @@ GETIT의 거래 모델은 에스크로다. `카드 승인 → 판매자 발송·
 | ESCROW-PT-001 | A seller cancellation always charges the seller's registered card a penalty of 10% of the order's total amount, independent of and never blocking the buyer's refund. |
 | ESCROW-PT-002 | Penalty charge failure follows the same idempotency-key retry then REVIEW_REQUIRED ladder as billing approvals, and the refund is unaffected by the penalty outcome. |
 | ESCROW-PT-003 | A penalty charge that reaches SUCCEEDED credits its full amount to the buyer as points; a charge that never succeeds credits nothing. |
-| ESCROW-PT-004 | Dispute resolutions are never subject to this penalty. |
+| ESCROW-PT-004 | A dispute refund approved (BUYER_WON) for a seller-fault reason charges the same penalty as a seller cancellation; FALSE_ADJACENCY is punished by suspension instead and OTHER by nothing. |
 | ESCROW-PT-005 | Manual and offer-price purchases accept optional points up to the lesser of the order total and the buyer's balance, reducing the card charge by that amount; a full refund of that order restores the points used. |
 
 ## 4. 수동구매·제안가 결제 주문 생성
@@ -275,8 +275,12 @@ DISPUTED ──관리자 환불 거절(SELLER_WON)──> CONFIRMED
   - 새 복구 메커니즘을 만들지 않는다. AP-PAY-003~007의 판별·에스컬레이션 규칙을 그대로 재사용한다.
 - **ESCROW-PT-003** 페널티 청구가 `SUCCEEDED`로 확정되는 순간에만 그 전액이 구매자에게 포인트로 적립되며, 청구가 끝내 성공하지 못하면 포인트도 적립되지 않는다.
   - 청구가 재시도 끝에 나중에 성공하면 그 시점에 적립한다. 환불이 이미 끝났다는 사실은 포인트 적립 여부와 무관하다 — 둘은 서로 다른 판매자 귀책의 결과일 뿐이다.
-- **ESCROW-PT-004** 분쟁 판정(`BUYER_WON`)으로 인한 환불에는 이 페널티를 적용하지 않는다.
-  - 허위연석을 포함한 분쟁 패소는 이미 누적 위반 횟수에 따른 판매 정지(7일·30일·영구)라는 별도 처벌 체계를 갖고 있다(`AP-ORDER-006`). 같은 사건에 금전 페널티까지 얹으면 이중 처벌이 된다.
+- **ESCROW-PT-004** 분쟁 판정(`BUYER_WON`)으로 인한 환불은 사유가 판매자 귀책(`TICKET_NOT_DELIVERED`·`TICKET_INFO_MISMATCH`·`UNUSABLE_OR_DUPLICATE_TICKET`·`FALSE_FACE_VALUE`)이면 판매자 취소와 같은 페널티를 청구한다. `FALSE_ADJACENCY`와 `OTHER`에는 청구하지 않는다.
+  - 청구 금액·복구·포인트 적립은 판매자 취소와 같다(`ESCROW-PT-001`~`003`). 환불과 같은 판정 트랜잭션에서 `cancellation_penalty` 행을 만들고, 청구는 커밋 이후에 한다.
+  - 페널티가 없으면 티켓을 보내지 않고 분쟁에서 환불되는 쪽이 직접 취소(10%)보다 싸다. 판매자가 취소 대신 버티게 만드는 구조이고, 그 사이 구매자는 공연 직전까지 티켓 없이 기다린다.
+  - `FALSE_ADJACENCY`는 누적 위반 횟수에 따른 판매 정지(7일·30일·영구, `AP-ORDER-006`)로 처벌하므로 금전 페널티를 얹지 않는다 — 같은 사건에 두 처벌을 얹지 않는다.
+  - `OTHER`는 판매자 귀책을 특정하지 못한 사유라 청구하지 않는다.
+  - 2026-12-18 개정. 이전 문구는 "분쟁 판정에는 페널티를 적용하지 않는다"였고 근거를 "분쟁 패소는 이미 판매 정지 체계를 갖고 있다"고 적었으나, 판매 정지는 `FALSE_ADJACENCY`에만 걸려 나머지 사유의 패소에는 아무 처벌도 없었다.
 - **ESCROW-PT-005** 수동구매·제안가 결제는 보유 포인트와 주문 총액 중 작은 값까지를 결제에 사용할 수 있으며, 실제 카드 청구액은 총액에서 그만큼을 뺀 값이다. 그 주문이 전액 환불되면 사용한 포인트도 그대로 복원한다.
   - 카드 청구액이 총액과 포인트 사용액의 차이이므로, 포인트를 총액만큼 쓰면 카드 청구액이 0이 되어 그 결제에는 토스 승인 호출 자체가 없다.
   - 자동구매 에이전트는 포인트 사용 대상이 아니다. 에이전트는 사람이 없는 상태에서 체결되므로 그 순간 포인트 사용 여부·금액을 판단할 주체가 없다.
@@ -320,7 +324,7 @@ DISPUTED ──관리자 환불 거절(SELLER_WON)──> CONFIRMED
 | AC-ESCROW-PT-001 | 총액 100,000원 주문과 활성 결제수단을 가진 판매자 | 판매자가 티켓 전송 전 취소를 요청 | 환불(카드 취소) 100,000원이 즉시 실행되고, 별도로 페널티 청구 10,000원이 판매자 카드로 시도됨. 환불은 페널티 청구 결과를 기다리지 않고 먼저 완료됨 |
 | AC-ESCROW-PT-002 | 판매자 카드가 한도 초과로 페널티 청구가 실패하는 취소 건 | 청구 시도 후 재시도, 그래도 판별 불가 | 환불은 이미 완료된 채 불변, 페널티 청구는 같은 `provider_idempotency_key`로 재시도 후 `REVIEW_REQUIRED`로 전환. 구매자 포인트 적립 0건 |
 | AC-ESCROW-PT-003 | 페널티 청구가 즉시 성공하는 건과, 재시도 끝에 나중에 성공하는 건 | 각 청구가 `SUCCEEDED`로 확정됨 | 두 건 모두 확정되는 그 트랜잭션에서 구매자에게 청구액 전액(10,000원)이 `point_transaction`(`PENALTY_COMPENSATION`)으로 적립되고 `user.point_balance`가 갱신됨 |
-| AC-ESCROW-PT-004 | 허위연석 분쟁에서 `BUYER_WON`으로 확정된 주문 | 관리자 판정 처리 | 판매자에게 판매 정지(위반 누적에 따른 7일·30일·영구)는 적용되지만 `cancellation_penalty` 행은 생성 0건, 구매자 포인트 적립 0건 |
+| AC-ESCROW-PT-004 | 총액 213,000원 주문의 분쟁 셋 — 사유 `TICKET_NOT_DELIVERED`, `FALSE_ADJACENCY`, `OTHER` | 각각 관리자가 `BUYER_WON`으로 판정 | `TICKET_NOT_DELIVERED`는 같은 트랜잭션에 `cancellation_penalty` 21,300원(`REQUESTED`)이 생기고 판정 응답 `penalty`와 판매자 판정 알림에 그 금액이 실림. `FALSE_ADJACENCY`는 판매 정지(위반 누적에 따른 7일·30일·영구)만 적용되고 `cancellation_penalty` 0건. `OTHER`는 둘 다 0건. `SELLER_WON`은 사유와 무관하게 0건 |
 | AC-ESCROW-PT-005 | 보유 포인트 5,000원인 구매자와 총액 50,000원 매물, 그리고 보유 포인트 60,000원인 구매자와 총액 50,000원 매물 | 각각 `pointsUsed`로 5,000원과 50,000원을 실어 구매를 요청한 뒤, 두 주문 모두 판매자 취소로 환불됨 | 첫 요청은 카드 청구 45,000원(토스 승인 호출 있음), 둘째 요청은 카드 청구 0원(토스 승인 호출 없음, 포인트만으로 확정). 두 주문 모두 환불되면 사용한 포인트(5,000원·50,000원)가 각각 그대로 복원됨 |
 
 ## 11. 미결 사항
