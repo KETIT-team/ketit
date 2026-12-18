@@ -53,7 +53,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, StubOctomoConfig.class})
 @TestPropertySource(properties = "getit.scheduling.enabled=false")
 class LinkedAccountApiTest {
 

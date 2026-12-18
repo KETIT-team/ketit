@@ -13,14 +13,18 @@ import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 큐 선언(설계 §4.2)과 DB 일꾼 조건(설계 §7)을 고정한다. */
-@SpringBootTest(properties = "getit.scheduling.enabled=false")
+@SpringBootTest
+@AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
+@TestPropertySource(properties = "getit.scheduling.enabled=false")
 class NotificationRabbitConfigTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();

@@ -9,6 +9,7 @@ import org.springframework.boot.amqp.autoconfigure.RabbitConnectionDetails;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -52,9 +53,10 @@ public class TestcontainersConfiguration {
 
 	private static final AtomicInteger CONTEXTS = new AtomicInteger();
 
+	// 둘을 동시에 띄운다. 차례로 띄우면 CI에서 MySQL(받기 8.9초 + 기동 10.4초) 뒤에 RabbitMQ(받기·기동 7.1초)가
+	// 줄을 섰다(2026-12-18 PR #4 로그). 백엔드 CI 잡이 셋이라 잡마다 이 시간을 낸다.
 	static {
-		MYSQL.start();
-		RABBIT.start();
+		Startables.deepStart(MYSQL, RABBIT).join();
 	}
 
 	/**

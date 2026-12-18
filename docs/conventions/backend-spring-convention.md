@@ -160,4 +160,5 @@ Optional<Listing> findByIdForUpdate(@Param("id") Long id);
 - **MySQL 잠금 동작(`SELECT ... FOR UPDATE`, 예약어 인용, JSON 컬럼, `DATETIME(6)`)은 H2로 대체하지 않고 Testcontainers MySQL로 검증한다.** H2는 잠금 경쟁과 예약어 처리를 MySQL과 다르게 처리한다.
 - 체결 경로는 동시 요청 두 건이 하나만 성공하는 것을 확인하는 테스트를 둔다.
 - **Testcontainers MySQL은 서버 하나를 공유하고 스프링 컨텍스트마다 별도 DATABASE를 쓴다**(`TestcontainersConfiguration`). 컨테이너를 `@Bean`으로 두면 컨텍스트마다 하나씩 누적돼(실측 23개) Docker VM의 `fs.aio-max-nr`가 차고 이후 컨테이너가 전부 InnoDB 초기화에 실패한다. 반대로 DATABASE까지 하나로 합치면 각 클래스의 `DELETE FROM`이 자기 테이블만 지우므로 다른 클래스가 남긴 행의 FK에 걸린다.
+- **새 통합 테스트는 이미 있는 설정 조합을 그대로 쓴다.** 기본은 `@SpringBootTest @AutoConfigureMockMvc @Import(TestcontainersConfiguration.class) @TestPropertySource(properties = "getit.scheduling.enabled=false")`이다. 스프링은 `@Import`·속성·`@MockitoBean` 종류·MockMvc 유무 중 하나라도 다르면 컨텍스트를 새로 띄우고, 그때마다 새 DATABASE에 Flyway 마이그레이션 41개를 다시 적용한다(CI 2코어에서 컨텍스트 하나 약 5초, 그중 Flyway 2.6초). 같은 값이라도 `@SpringBootTest(properties = …)`와 `@TestPropertySource`로 다르게 적으면 다른 컨텍스트가 된다. MockMvc를 쓰지 않아도 붙여 둔다. 2026-12-18 기준 컨텍스트는 35개다.
 - 새 테스트는 스스로 격리한다 — `@Transactional`로 롤백하거나, `DELETE FROM`으로 정리하거나, DB에 쓰지 않는다. 고정 ID는 클래스별 대역을 쓴다(예: `535xx`, `555xx`).

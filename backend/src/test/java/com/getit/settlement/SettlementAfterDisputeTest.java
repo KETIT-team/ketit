@@ -50,7 +50,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @Import(TestcontainersConfiguration.class)
 @TestPropertySource(properties = {
         "getit.scheduling.enabled=false",
-        "getit.evidence.root=${java.io.tmpdir}/getit-review-evidence"
+        "getit.evidence.root=${java.io.tmpdir}/getit-evidence-test"
 })
 class SettlementAfterDisputeTest {
 
