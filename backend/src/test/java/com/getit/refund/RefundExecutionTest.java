@@ -241,6 +241,20 @@ class RefundExecutionTest {
     }
 
     @Test
+    @DisplayName("취소 보상 알림의 포인트는 다른 알림처럼 천 단위로 끊는다")
+    void penaltyNotificationFormatsAmount() {
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-pen"));
+
+        penaltyExecutor.execute(penaltyId);
+
+        assertThat(jdbcClient.sql("SELECT body FROM notification WHERE user_id = :id AND type = 'PENALTY_COMPENSATION'")
+                .param("id", BUYER).query(String.class).single())
+                .isEqualTo("21,300P가 적립되었습니다.");
+    }
+
+    @Test
     @DisplayName("페널티 청구가 실패하면 아무것도 적립하지 않는다")
     void penaltyFailureAwardsNothing() {
         long penaltyId = newPenalty();

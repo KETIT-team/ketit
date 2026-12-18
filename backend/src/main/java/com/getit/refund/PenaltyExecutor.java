@@ -7,6 +7,7 @@ import com.getit.contract.PointService;
 import com.getit.contract.ProviderOutcome;
 import com.getit.payment.PaymentStatus;
 import com.getit.payment.ProviderOrderIds;
+import java.util.Locale;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -177,7 +178,7 @@ public class PenaltyExecutor {
                 pointService.award(buyerId, penalty.getAmount(), penalty.getId());
                 notificationService.notify(buyerId, "PENALTY_COMPENSATION", penalty.getOrderId(),
                         "취소 보상 포인트가 적립되었습니다",
-                        penalty.getAmount() + "P가 적립되었습니다.",
+                        String.format(Locale.ROOT, "%,d", penalty.getAmount()) + "P가 적립되었습니다.",
                         "/trade/" + penalty.getOrderId());
             }
         }

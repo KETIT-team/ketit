@@ -9,6 +9,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -137,7 +138,7 @@ public class SettlementTransactions {
 
         notificationService.notify(settlement.getSellerId(), "SETTLEMENT_PAID", settlement.getOrderId(),
                 "정산이 입금되었습니다",
-                settlement.getAmount() + "원이 등록하신 계좌로 입금되었습니다.",
+                String.format(Locale.ROOT, "%,d", settlement.getAmount()) + "원이 등록하신 계좌로 입금되었습니다.",
                 "/trade/" + settlement.getOrderId());
     }
 
