@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.boot.amqp.autoconfigure.RabbitConnectionDetails;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
@@ -42,9 +43,13 @@ public class TestcontainersConfiguration {
 	private static final MySQLContainer MYSQL =
 			new MySQLContainer(DockerImageName.parse("mysql:8.4"))
 					.withUsername("root")
+					// 데이터 파일을 메모리(tmpfs)에 두고 커밋마다 디스크 동기화를 하지 않는다. 엔진은 그대로 MySQL이다
+					// (H2 대체 금지와 무관). 컨텍스트마다 새 DATABASE에 Flyway 41개를 적용하는 DDL이 빨라진다 —
+					// 로컬 전체 실행 292초→275초, Flyway 합 78초→63초(2026-12-18). 컨테이너는 테스트 뒤 버린다.
+					.withTmpFs(Map.of("/var/lib/mysql", "rw"))
 					// 컨텍스트마다 Hikari 풀이 붙는다. 서버는 하나이므로 기본 151로는 모자라
 					// 컨텍스트 로딩이 "Too many connections"로 깨진다.
-					.withCommand("--max-connections=500");
+					.withCommand("--max-connections=500", "--innodb-flush-log-at-trx-commit=0", "--skip-log-bin");
 
 	/** MySQL과 같은 이유로 정적 공유다. 알림 큐 토폴로지 테스트와 릴레이 테스트가 쓴다(설계 §4.2). */
 	private static final RabbitMQContainer RABBIT =
