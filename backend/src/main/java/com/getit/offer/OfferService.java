@@ -242,7 +242,8 @@ public class OfferService {
         notifications.notifyPush(sellerId, "OFFER_RECEIVED", row.id(),
                 "새 가격제안이 도착했습니다",
                 money(row.price()) + "원 제안이 들어왔습니다. 수락하거나 거절해 주세요.",
-                "/tickets/" + row.listingId() + "/offers");
+                // 역할 없이 열면 화면은 구매자 관점이라 받은 제안이 보이지 않는다.
+                "/tickets/" + row.listingId() + "/offers?role=SELLER");
     }
 
     /**
