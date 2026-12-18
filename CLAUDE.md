@@ -129,7 +129,7 @@ PR 제목  <타입>(<범위>): <한국어 설명> [S15P21B105-<번호>]
 
 **리포는 GitHub `KETIT-team/ketit`(비공개)이다.** 2026-11-25에 GitLab에서 `YonghoBae/ketit`로 이관했고, 2026-12-18에 팀 리포로 옮겼다. `origin`이 GitHub이고, 옛 SSAFY GitLab은 remote `gitlab`으로 남아 있지만 쓰지 않는다. `master`와 `develop`에는 직접 push하지 않는다. 작업은 브랜치로 올려 `develop` 반영은 PR로 한다. 이관 전 기록에 나오는 "MR !번호"는 GitLab 머지 리퀘스트다.
 
-**CI는 GitHub Actions(`.github/workflows/ci.yml`)다.** develop·master로 가는 PR과 두 브랜치 push에서 프론트 `npm ci && npm run test && npm run build`(node 22)와 백엔드 `./gradlew cleanTest test bootJar`(temurin 21, Testcontainers)를 병렬로 돌린다. **PR 없이 push만 한 작업 브랜치는 돌지 않는다** — 브랜치를 여러 개 동시에 올려도 실행 시간을 쓰지 않게 하려는 것이다. 재시도는 두지 않는다 — 플래키를 재시도로 덮으면 진짜 회귀도 같이 덮인다.
+**CI는 GitHub Actions(`.github/workflows/ci.yml`)다.** develop·master로 가는 PR과 두 브랜치 push에서 프론트 테스트(vitest 3분할)·프론트 빌드(node 22)와 백엔드 `./gradlew cleanTest test -PtestGroup=<묶음>`(temurin 21, Testcontainers, 테스트 묶음 3개, `bootJar`는 `rest` 묶음만)을 잡 7개로 동시에 돌린다. 러너가 2코어라 한 잡에서 다 돌리면 7~9분 걸렸기 때문이다. 바뀐 쪽만 돈다 — 규칙은 Jenkins '변경 범위'와 같다(`docs/`·`*.md`만 바꾸면 둘 다 건너뛰고, `frontend/`·`backend/` 밖의 코드를 바꾸면 둘 다 돈다). **PR 없이 push만 한 작업 브랜치는 돌지 않는다** — 브랜치를 여러 개 동시에 올려도 실행 시간을 쓰지 않게 하려는 것이다. 재시도는 두지 않는다 — 플래키를 재시도로 덮으면 진짜 회귀도 같이 덮인다.
 
 **배포는 지금 없다.** 배포 서버(`j15b105.p.ssafy.io`)가 내려가 있다. `Jenkinsfile`·`deploy/`·`deploy/jenkins/`는 그 서버에서 쓰던 절차로 남겨 둔다 — develop은 개발 환경(`:8443`, `compose -p getit-dev`)에 자동 배포하고, master는 사람이 승인한 뒤 운영(`compose -p deploy`)에 냈다. 서버를 다시 세운다면 **`-p`를 빼거나 운영 프로젝트 이름(`deploy`)을 바꾸지 않는다** — compose가 빈 볼륨을 새로 만들어 운영 데이터가 사라진 것처럼 보인 전례가 있다.
 

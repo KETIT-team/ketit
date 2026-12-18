@@ -14,7 +14,7 @@ cd backend && ./gradlew --no-daemon cleanTest test
 
 **알림 전송 방식 스위치.** `getit.notification.transport`(환경변수 `GETIT_NOTIFICATION_TRANSPORT`)는 `db` 또는 `rabbit`이고 기본은 `rabbit`이다. `rabbit`이면 아웃박스 릴레이가 줄을 RabbitMQ로 옮기고 소비자가 발송하며, `db`이면 예전 DB 폴링 일꾼이 보낸다. 릴레이·소비자·DB 일꾼은 `getit.scheduling.enabled=true`일 때만 뜬다. 접속은 `SPRING_RABBITMQ_HOST`·`PORT`·`USERNAME`·`PASSWORD`이고 로컬 값은 `backend/.env.example`에 있다. `perfTest`는 두 방식의 지연을 비교하는 측정이라 수 분이 걸려 기본 `test`에서 뺐다.
 
-**PR을 열면 GitHub Actions도 같은 것을 돌린다**(`.github/workflows/ci.yml`의 `backend` 잡 — `cleanTest test bootJar`). 재시도는 없다. 그래도 로컬 실행은 남는다 — PR을 올리기 전에 자기 브랜치에서 확인하려면 CI를 기다릴 이유가 없고, 특정 테스트만 돌릴 수 있다.
+**PR을 열면 GitHub Actions도 같은 것을 돌린다**(`.github/workflows/ci.yml`의 `backend` 잡 — 테스트 묶음 3개를 잡 3개로 나눠 `cleanTest test -PtestGroup=<묶음>`, `bootJar`는 `rest` 묶음만. 묶음은 `build.gradle`의 `testGroup`에 있다). 로컬에서도 `-PtestGroup=mq-chat`처럼 한 묶음만 돌릴 수 있다. 재시도는 없다. 그래도 로컬 실행은 남는다 — PR을 올리기 전에 자기 브랜치에서 확인하려면 CI를 기다릴 이유가 없고, 특정 테스트만 돌릴 수 있다.
 
 예전에는 배포 서버 `j15b105`에서 돌렸다(로컬 WSL 셸이 docker 그룹 자격을 얻지 못하는 환경이 있었다). 그 서버는 2026-11 기준 내려가 있다.
 

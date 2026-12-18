@@ -1,8 +1,12 @@
-# Jenkinsfile의 '프론트엔드 테스트'·'백엔드 테스트' 단계를 옮긴 것이다. 배포 단계는 옮기지 않았다 —
-# 배포 서버(j15b105.p.ssafy.io)가 내려가 있다. 서버가 다시 생기면 deploy/와 Jenkinsfile이 그 절차다.
+# Jenkinsfile의 '변경 범위'·'프론트엔드 테스트'·'백엔드 테스트' 단계를 옮긴 것이다. 배포 단계는 옮기지
+# 않았다 — 배포 서버(j15b105.p.ssafy.io)가 내려가 있다. 서버가 다시 생기면 deploy/와 Jenkinsfile이 그 절차다.
 #
 # develop·master로 가는 PR과 두 브랜치 push에서만 돈다. Jenkins 때와 같은 이유다 — 작업 브랜치를
 # 여러 개 동시에 올려도 무료 실행 시간을 쓰지 않게 한다.
+#
+# 비공개 리포의 기본 러너는 2코어다. 한 잡에서 다 돌리면 프론트 테스트 372초, 백엔드 :test 약 6분이
+# 걸려 PR 하나에 7~9분을 기다렸다(2026-12-18, PR #4). 그래서 테스트를 잡 여러 개로 나눠 동시에 돌린다.
+# 잡이 늘면 무료 실행 시간(분)은 더 쓴다 — 기다리는 시간과 바꾼 것이다. 바뀌지 않은 쪽은 건너뛰어 그만큼을 줄인다.
 name: CI
 
 on:
@@ -16,10 +20,70 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend:
-    name: 프론트엔드 테스트·빌드
+  # 바뀐 쪽의 테스트만 돌린다. 규칙은 Jenkinsfile '변경 범위'와 같다.
+  #   frontend/ (.md 제외) → 프론트, backend/ (.md 제외) → 백엔드,
+  #   docs/·*.md만 → 둘 다 건너뜀, 그 밖(.github/·deploy/ 등) → 둘 다 돈다. 목록을 못 얻으면 둘 다 돈다.
+  # PR은 PR 전체 변경을, push는 직전 커밋(before) 이후 변경을 본다. 체크아웃 없이 API로 목록만 받는다.
+  changes:
+    name: 변경 범위
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      frontend: ${{ steps.scope.outputs.frontend }}
+      backend: ${{ steps.scope.outputs.backend }}
+    steps:
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          files=""
+          if [ "$EVENT" = pull_request ]; then
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename') || files=""
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            # compare는 파일을 300개까지만 준다. 꽉 찼으면 잘렸을 수 있으니 목록을 버리고 둘 다 돌린다.
+            files=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" \
+              --jq 'if (.files | length) < 300 then .files[].filename else empty end') || files=""
+          fi
+          fe=false; be=false
+          if [ -z "$files" ]; then
+            fe=true; be=true
+            echo "변경 목록을 얻지 못해 프론트·백엔드를 모두 돌린다"
+          else
+            code=$(printf '%s\n' "$files" | grep -vE '^docs/|\.md$' | grep . || true)
+            other=$(printf '%s\n' "$code" | grep . | grep -vE '^(frontend|backend)/' || true)
+            if [ -n "$other" ]; then
+              fe=true; be=true
+            else
+              if printf '%s\n' "$code" | grep -q '^frontend/'; then fe=true; fi
+              if printf '%s\n' "$code" | grep -q '^backend/'; then be=true; fi
+            fi
+            echo "변경 파일 $(printf '%s\n' "$files" | grep -c .)개 → 프론트: $fe, 백엔드: $be"
+            if [ -n "$other" ]; then printf '양쪽에 걸리는 파일:\n%s\n' "$other" | head -20; fi
+          fi
+          echo "frontend=$fe" >> "$GITHUB_OUTPUT"
+          echo "backend=$be" >> "$GITHUB_OUTPUT"
+
+  # 테스트를 셋으로 나눈다(vitest --shard). 2코어 컨테이너 실측(2026-12-18): 한 번에 366초,
+  # 작업자 둘 + 스레드 풀이면 261초, 거기에 셋으로 나누면 가장 늦은 조각이 118초였다.
+  # 테스트는 MODE=test라 환경 변수와 무관하게 목업을 쓴다(src/config/runtime.ts).
+  frontend-test:
+    name: 프론트 테스트 ${{ matrix.shard }}/3
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: frontend
@@ -31,18 +95,43 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      # 테스트는 MODE=test라 환경 변수와 무관하게 목업을 쓴다(src/config/runtime.ts).
-      - run: npm run test
-      # 빌드는 배포본과 같은 조건(실제 API)으로 한다. 키가 없어도 빌드는 된다.
+      - run: npx vitest run --pool=threads --maxWorkers=2 --shard=${{ matrix.shard }}/3
+
+  # 빌드는 테스트와 따로 돈다. 배포본과 같은 조건(실제 API)으로 빌드한다. 키가 없어도 빌드는 된다.
+  frontend-build:
+    name: 프론트 빌드
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
       - run: npm run build
         env:
           VITE_API_BASE_URL: ''
           VITE_USE_MOCK_API: 'false'
 
+  # 테스트를 묶음 셋으로 나눈다. 묶음과 그 이유는 backend/build.gradle의 testGroup에 있다.
+  # 잡마다 컴파일(약 1분)과 MySQL·RabbitMQ 컨테이너 기동을 따로 낸다. 실행 jar는 rest 잡만 만든다.
   backend:
-    name: 백엔드 테스트
+    name: 백엔드 테스트 (${{ matrix.group }})
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [mq-chat, notify-account, rest]
     defaults:
       run:
         working-directory: backend
@@ -53,13 +142,13 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      # Testcontainers가 테스트마다 MySQL 8.4를 띄운다. ubuntu 러너에는 Docker가 있다.
+      # Testcontainers가 MySQL 8.4·RabbitMQ를 띄운다. ubuntu 러너에는 Docker가 있다.
       # 재시도를 두지 않는다 — 플래키를 재시도로 덮으면 진짜 회귀도 같이 덮인다(Jenkins 때와 같다).
-      - run: ./gradlew --no-daemon cleanTest test bootJar
+      - run: ./gradlew --no-daemon cleanTest test -PtestGroup=${{ matrix.group }} ${{ matrix.group == 'rest' && 'bootJar' || '' }}
       - name: 테스트 결과 보관
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-test-results
+          name: backend-test-results-${{ matrix.group }}
           path: backend/build/test-results/test/*.xml
           retention-days: 14
