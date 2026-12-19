@@ -10,7 +10,6 @@ import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -44,19 +43,12 @@ class NotificationPublisherRefreshRaceTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         jdbcClient.sql("""
                 INSERT INTO user (id, email, password_hash, nickname, encore_vibe_score,
                                   seller_status, role, point_balance, version,
                                   created_at, updated_at)
                 VALUES (:id, 'race@refresh.test', 'x', '합치기', 50, 'ACTIVE', 'USER', 0, 0, :now, :now)
                 """).param("id", USER).param("now", Utc.toDb(Instant.now())).update();
-    }
-
-    @AfterEach
-    void cleanUp() {
-        jdbcClient.sql("DELETE FROM notification_delivery WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id = :u").param("u", USER).update();
     }
 
     @Test

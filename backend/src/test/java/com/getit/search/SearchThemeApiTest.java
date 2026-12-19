@@ -38,7 +38,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * SRCH-BOT-022~024·SRCH-FLT-011·PERF-SYNOP-003·004. 임베딩 작업은 다른 스레드에서 자기 연결로 DB를 읽는다.
- * 그래서 이 클래스는 트랜잭션으로 감싸지 않고 데이터를 커밋한 뒤 지운다.
+ * 그래서 이 클래스는 트랜잭션으로 감싸지 않고 데이터를 커밋한다. 지우는 것은 다음 테스트 전의 {@code TestDatabase#reset()}이다.
  */
 @SpringBootTest(properties = "getit.search.synopsis-embedding.batch-size=1000")
 @AutoConfigureMockMvc
@@ -82,10 +82,6 @@ class SearchThemeApiTest {
 
     @AfterEach
     void cleanup() {
-        jdbc.sql("DELETE FROM listing WHERE id BETWEEN 58001 AND 58099").update();
-        jdbc.sql("DELETE FROM performance_session WHERE id BETWEEN 58001 AND 58099").update();
-        jdbc.sql("DELETE FROM performance WHERE id BETWEEN 58001 AND 58099").update();
-        jdbc.sql("DELETE FROM `user` WHERE id = :id").param("id", USER).update();
         themes.invalidate();
     }
 

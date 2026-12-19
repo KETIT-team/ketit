@@ -78,18 +78,6 @@ class PurchaseCompensationApiTest {
 
     @BeforeEach
     void setUp() {
-        jdbcClient.sql("DELETE FROM refund").update();
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM agent").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM payment_method").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM idempotency_record").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(BUYER, "buyer@compensation.test", "구매자");
         insertUser(SELLER, "seller@compensation.test", "판매자");
         jdbcClient.sql("""

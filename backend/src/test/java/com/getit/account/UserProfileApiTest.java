@@ -9,7 +9,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -54,21 +53,6 @@ class UserProfileApiTest {
     private String sellerToken;
     private String buyerToken;
     private String adminToken;
-
-    @BeforeEach
-    @AfterEach
-    void clean() {
-        jdbcClient.sql("DELETE FROM `order` WHERE buyer_id IN (:ids)")
-                .param("ids", java.util.List.of(SELLER, BUYER, ADMIN)).update();
-        jdbcClient.sql("DELETE FROM payment WHERE buyer_id IN (:ids)")
-                .param("ids", java.util.List.of(SELLER, BUYER, ADMIN)).update();
-        jdbcClient.sql("DELETE FROM listing WHERE seller_id IN (:ids)")
-                .param("ids", java.util.List.of(SELLER, BUYER, ADMIN)).update();
-        jdbcClient.sql("DELETE FROM performance_session WHERE id = :id").param("id", SESSION).update();
-        jdbcClient.sql("DELETE FROM performance WHERE id = :id").param("id", PERFORMANCE).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
-    }
 
     @BeforeEach
     void setUp() {

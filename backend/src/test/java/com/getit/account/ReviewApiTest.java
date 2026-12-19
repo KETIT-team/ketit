@@ -11,7 +11,6 @@ import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.jayway.jsonpath.JsonPath;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,20 +57,6 @@ class ReviewApiTest {
     private String buyerToken;
     private String otherBuyerToken;
     private String sellerToken;
-
-    @BeforeEach
-    @AfterEach
-    void clean() {
-        List<Long> users = List.of(SELLER, BUYER, OTHER_BUYER);
-        jdbcClient.sql("DELETE FROM review WHERE seller_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM `order` WHERE buyer_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM payment WHERE buyer_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM listing WHERE seller_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM performance_session WHERE id = :id").param("id", SESSION).update();
-        jdbcClient.sql("DELETE FROM performance WHERE id = :id").param("id", PERFORMANCE).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
-    }
 
     @BeforeEach
     void setUp() {

@@ -129,19 +129,6 @@ class AutomaticPurchaseMatchingTest {
 
     @BeforeEach
     void setUp() {
-        jdbcClient.sql("DELETE FROM refund").update();
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM agent").update();
-        jdbcClient.sql("DELETE FROM listing_dutch").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM payment_method").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM idempotency_record").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(BUYER, "buyer@getit.test", "구매자", null);
         insertUser(BUYER_2, "buyer2@getit.test", "구매자2", null);
         insertUser(SELLER, "seller@getit.test", "판매자", new BigDecimal("4.50"));

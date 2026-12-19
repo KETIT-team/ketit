@@ -79,20 +79,6 @@ class OrderStateApiTest {
 
     @BeforeEach
     void setUp() {
-        jdbcClient.sql("DELETE FROM dispute").update();
-        jdbcClient.sql("DELETE FROM cancellation_penalty").update();
-        jdbcClient.sql("DELETE FROM refund").update();
-        jdbcClient.sql("DELETE FROM settlement").update();
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM linked_account").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM idempotency_record").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(BUYER, "buyer@getit.test", "구매자");
         insertUser(SELLER, "seller@getit.test", "판매자");
         insertUser(OUTSIDER, "third@getit.test", "제삼자");

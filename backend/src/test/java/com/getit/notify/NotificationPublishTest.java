@@ -8,7 +8,6 @@ import com.getit.TestcontainersConfiguration;
 import com.getit.account.SmsSender;
 import com.getit.common.time.Utc;
 import java.time.Instant;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -65,25 +64,6 @@ class NotificationPublishTest {
         void on(NotificationEnqueuedEvent event) {
             count.incrementAndGet();
         }
-    }
-
-    @BeforeEach
-    @AfterEach
-    void clean() {
-        jdbcClient.sql("""
-                DELETE FROM notification_channel_setting
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("""
-                DELETE FROM notification_delivery
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("""
-                DELETE FROM notification
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
     }
 
     @BeforeEach

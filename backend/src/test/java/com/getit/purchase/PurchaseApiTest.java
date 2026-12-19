@@ -100,19 +100,6 @@ class PurchaseApiTest {
 
     @BeforeEach
     void setUp() {
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM agent").update();
-        // listing보다 먼저 지운다 — 공유 기본키 FK라 자식이 남으면 매물이 지워지지 않는다.
-        jdbcClient.sql("DELETE FROM listing_dutch").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM payment_method").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM idempotency_record").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(BUYER, "buyer@getit.test", "구매자", 0);
         insertUser(SELLER, "seller@getit.test", "판매자", 0);
         jdbcClient.sql("""

@@ -65,11 +65,6 @@ class OfferNotificationTest {
 
     @BeforeEach
     void fixtures() {
-        for (String table : List.of("notification_delivery", "notification", "push_subscription",
-                "notification_channel_setting", "price_offer", "listing", "performance_session",
-                "performance", "`user`")) {
-            jdbc.sql("DELETE FROM " + table).update();
-        }
         for (long id : List.of(SELLER, BUYER_A, BUYER_B)) {
             jdbc.sql("""
                     INSERT INTO `user`(id,email,password_hash,nickname,review_score,phone_number,

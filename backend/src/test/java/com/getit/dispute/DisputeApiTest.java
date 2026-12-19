@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestDatabase;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.time.Utc;
 import com.getit.common.security.JwtTokenService;
@@ -67,6 +68,9 @@ class DisputeApiTest {
     private JdbcClient jdbcClient;
 
     @Autowired
+    private TestDatabase testDatabase;
+
+    @Autowired
     private JwtTokenService tokenService;
 
     @Autowired
@@ -103,23 +107,6 @@ class DisputeApiTest {
 
     @BeforeEach
     void setUp() {
-        jdbcClient.sql("DELETE FROM dispute_evidence").update();
-        jdbcClient.sql("DELETE FROM dispute").update();
-        jdbcClient.sql("DELETE FROM cancellation_penalty").update();
-        jdbcClient.sql("DELETE FROM refund").update();
-        jdbcClient.sql("DELETE FROM settlement").update();
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM linked_account").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM idempotency_record").update();
-        jdbcClient.sql("DELETE FROM notification_delivery").update();
-        jdbcClient.sql("DELETE FROM notification_channel_setting").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(BUYER, "buyer@getit.test", "구매자");
         insertUser(SELLER, "seller@getit.test", "판매자");
         insertUser(OUTSIDER, "third@getit.test", "제삼자");
@@ -625,6 +612,8 @@ class DisputeApiTest {
                 .andExpect(jsonPath("$.resolutionNote").doesNotExist())
                 .andExpect(jsonPath("$.resolvedBy").doesNotExist());
 
+        // 픽스처를 처음부터 다시 만든다. 테스트 앞의 초기화는 리스너가 하므로 여기서는 직접 비운다.
+        testDatabase.reset();
         setUp();
         long another = openAndGetId();
         String tooLong = "가".repeat(501);
@@ -693,6 +682,8 @@ class DisputeApiTest {
         // SMS를 대기줄에 넣으려면 켜짐 설정과 인증된 번호가 있어야 한다(ACC-PHONE-004).
         enableSms(BUYER, "01077778888");
         enableSms(SELLER, "01077779999");
+        // 주문과 분쟁은 테스트마다 한 행씩 늘어, 앞서 돈 테스트 수에 따라 두 id가 같아진다(무작위 순서 실행에서 실측).
+        jdbcClient.sql("ALTER TABLE dispute AUTO_INCREMENT = " + (orderId + 1000)).update();
 
         long disputeId = openAndGetId();
         resolve(disputeId, "SELLER_WON", 0, 1).andExpect(status().isOk());
@@ -752,7 +743,6 @@ class DisputeApiTest {
 
     private org.springframework.test.web.servlet.ResultActions resolve(
             long disputeId, String resolution, int version, int orderVersion) throws Exception {
-
         return mockMvc.perform(post("/api/admin/disputes/" + disputeId + "/resolve")
                 .header("Authorization", "Bearer " + adminToken)
                 .header("Idempotency-Key", "resolve-" + System.nanoTime())
@@ -761,6 +751,7 @@ class DisputeApiTest {
                         {"version":%d,"orderVersion":%d,"resolution":"%s","note":"확인했습니다."}
                         """.formatted(version, orderVersion, resolution)));
     }
+
 
     private static MockMultipartFile payload(int version, String reason) {
         String json = """

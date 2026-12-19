@@ -6,7 +6,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.TestcontainersConfiguration;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,34 +32,12 @@ class PerformanceLastcallCalendarApiTest {
 
     @BeforeEach
     void setUp() {
-        clean();
         // 매물의 seller_id가 user를 참조한다(fk_listing_seller). Task 3의 목록 테스트와 같은
         // 시드가 필요하다 — 없으면 매물 삽입 자체가 FK 위반으로 죽어 엔드포인트를 시험하지 못한다.
         jdbcClient.sql("""
                 INSERT INTO `user` (id,email,password_hash,nickname,review_score,created_at,updated_at)
                 VALUES (:id,'lastcall-calendar-seller@example.test','test','달력판매자',4.80,NOW(6),NOW(6))
                 """).param("id", SELLER).update();
-    }
-
-    /**
-     * 뒤에 매물을 남기지 않는다. 이유는 {@code PerformanceLastcallApiTest#tearDown}에
-     * 적어 둔 것과 같다 — 같은 DATABASE를 쓰는 {@code PerformanceCatalogApiTest}·
-     * {@code PerformanceDetailApiTest}가 {@code DELETE FROM performance_session}을 조건 없이
-     * 돌리므로, 이 클래스가 먼저 돌면 그 두 클래스가 {@code fk_listing_session} 위반으로
-     * 통째로 실패한다.
-     */
-    @AfterEach
-    void tearDown() {
-        clean();
-    }
-
-    /** {@code setUp}과 {@code tearDown}이 같은 메서드를 부른다. 순서가 두 곳에 있으면 갈라진다. */
-    private void clean() {
-        jdbcClient.sql("DELETE FROM listing_dutch").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM `user` WHERE id = :id").param("id", SELLER).update();
     }
 
     @Test

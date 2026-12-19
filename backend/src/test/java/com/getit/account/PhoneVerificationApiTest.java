@@ -12,7 +12,6 @@ import com.getit.common.security.Role;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,19 +38,12 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 @TestPropertySource(properties = "getit.scheduling.enabled=false")
 class PhoneVerificationApiTest {
 
-    /**
-     * 이 테스트만 쓰는 번호 대역.
-     *
-     * <p>발급 속도 제한이 <b>번호</b> 기준 3분 3건이고 {@code ACC-PHONE-003}이 인증된 번호를
-     * 계정 하나에 묶으므로, 다른 클래스가 남긴 행이 있으면 429나 409로 간헐 실패한다.
-     * {@code AuthApiTest}가 이메일 도메인으로 하는 것을 여기서는 번호 접두사로 한다 —
-     * {@code DELETE FROM phone_verification}으로 통째로 지우지 않는다.
-     */
+    /** 이 테스트만 쓰는 번호 대역. */
     private static final String PHONE_PREFIX = "0101000";
     private static final String PHONE = PHONE_PREFIX + "0001";
     private static final String OTHER_PHONE = PHONE_PREFIX + "0002";
 
-    /** 회원도 이 클래스만 쓰는 도메인으로 골라 넣고 골라 지운다({@code AuthApiTest}와 같은 방식). */
+    /** 이 테스트만 쓰는 이메일 도메인. */
     private static final String DOMAIN = "@phonemo.test";
     private static final long OWNER = 7101L;
     private static final long OTHER = 7102L;
@@ -74,22 +66,10 @@ class PhoneVerificationApiTest {
         return (StubOctomoClient) octomoClient;
     }
 
-    /**
-     * 자기 대역·자기 도메인만 지운다. 테스트마다 지우는 이유는 발급 속도 제한이 3분 창의
-     * 행 수를 세기 때문이다 — 남겨 두면 네 번째 테스트부터 429가 된다.
-     */
-    @AfterEach
-    void clean() {
-        jdbcClient.sql("DELETE FROM phone_verification WHERE phone_number LIKE :prefix")
-                .param("prefix", PHONE_PREFIX + "%").update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
-    }
-
     /** {@code @BeforeEach} 여럿의 실행 순서는 보장되지 않으므로 정리·시드·스텁을 한 곳에 둔다. */
+
     @BeforeEach
     void setUp() {
-        clean();
         stub().reset();
         insertUser(OWNER, "owner" + DOMAIN);
         insertUser(OTHER, "other" + DOMAIN);

@@ -66,39 +66,8 @@ class AutoLinkedAccountApiTest {
 
     @BeforeEach
     @AfterEach
-    void clean() {
+    void resetStub() {
         stub().reset();
-        jdbcClient.sql("DELETE FROM phone_verification WHERE phone_number LIKE :p")
-                .param("p", PHONE_PREFIX + "%").update();
-        // CHECK 마커가 OPEN 마커를 parent_operation_id로 물고 있다(자기참조 FK). 한 문장으로
-        // 지우면 삭제 순서를 보장할 수 없어 FK가 걸린다 — 부모 링크를 먼저 끊는다.
-        jdbcClient.sql("""
-                UPDATE financial_operation SET parent_operation_id = NULL
-                WHERE owner_type = 'LINKED_ACCOUNT' AND owner_id IN (
-                    SELECT id FROM linked_account WHERE user_id IN (
-                        SELECT id FROM `user` WHERE email LIKE :d))
-                """).param("d", "%" + DOMAIN).update();
-        jdbcClient.sql("""
-                DELETE FROM financial_operation
-                WHERE owner_type = 'LINKED_ACCOUNT' AND owner_id IN (
-                    SELECT id FROM linked_account WHERE user_id IN (
-                        SELECT id FROM `user` WHERE email LIKE :d))
-                """).param("d", "%" + DOMAIN).update();
-        jdbcClient.sql("""
-                DELETE FROM linked_account
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :d)
-                """).param("d", "%" + DOMAIN).update();
-        // 가입이 환영 알림을 남긴다. user를 지우기 전에 걷어야 FK가 걸리지 않는다.
-        jdbcClient.sql("""
-                DELETE FROM notification
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :d)
-                """).param("d", "%" + DOMAIN).update();
-        jdbcClient.sql("""
-                DELETE FROM user_session
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :d)
-                """).param("d", "%" + DOMAIN).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :d")
-                .param("d", "%" + DOMAIN).update();
     }
 
     /** 제공자가 전부 정상일 때. 사람이 손으로 하는 것과 같은 경로를 그대로 탄다. */

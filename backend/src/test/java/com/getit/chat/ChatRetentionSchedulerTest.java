@@ -56,39 +56,11 @@ class ChatRetentionSchedulerTest {
 
     @BeforeEach
     void setup() throws Exception {
-        removeMine();
         for (long id : List.of(BUYER, SELLER, ADMIN)) {
             jdbc.sql("INSERT INTO `user` (id,email,password_hash,nickname,created_at,updated_at) VALUES (:id,:email,'unused',:nick,NOW(6),NOW(6))")
                     .param("id", id).param("email", id + "@retention.test").param("nick", "사용자" + id).update();
         }
         jdbc.sql("INSERT INTO performance(id,kopis_id,title,starts_on,ends_on,created_at,updated_at) VALUES (6801,'PF-RET','보관 공연','2026-01-01','2027-12-31',NOW(6),NOW(6))").update();
-    }
-
-    /**
-     * 공용 컨텍스트라 다른 테스트의 행이 남아 있고, 다른 테스트는 테이블을 통째로 비운다. 그래서 테이블을 비우지 않고
-     * 이 테스트가 만든 것만, 시작 전과 끝난 뒤 모두 지운다 — 끝나고 남긴 주문 행이 다른 테스트의 {@code DELETE FROM listing}을
-     * 외래키로 막았다.
-     */
-    @AfterEach
-    void removeMine() {
-        String myRooms = "SELECT r.id FROM chat_room r JOIN listing l ON l.id = r.listing_id WHERE l.seller_id = " + SELLER;
-        String myOrders = "SELECT id FROM `order` WHERE buyer_id = " + BUYER;
-        for (String delete : List.of(
-                "DELETE FROM admin_dispute_chat_audit WHERE admin_id = " + ADMIN + " OR room_id IN (" + myRooms + ")",
-                "DELETE FROM dispute WHERE order_id IN (" + myOrders + ")",
-                "DELETE i FROM chat_message_image i JOIN chat_message m ON m.id = i.message_id WHERE m.room_id IN (" + myRooms + ")",
-                "DELETE FROM chat_message WHERE room_id IN (" + myRooms + ")",
-                "DELETE FROM chat_room WHERE id IN (SELECT id FROM (" + myRooms + ") mine)",
-                "DELETE FROM notification_delivery WHERE user_id IN (" + BUYER + "," + SELLER + "," + ADMIN + ")",
-                "DELETE FROM notification WHERE user_id IN (" + BUYER + "," + SELLER + "," + ADMIN + ")",
-                "DELETE FROM `order` WHERE buyer_id = " + BUYER,
-                "DELETE FROM payment WHERE buyer_id = " + BUYER,
-                "DELETE FROM listing WHERE seller_id = " + SELLER,
-                "DELETE FROM performance_session WHERE performance_id = 6801",
-                "DELETE FROM performance WHERE id = 6801",
-                "DELETE FROM `user` WHERE id IN (" + BUYER + "," + SELLER + "," + ADMIN + ")")) {
-            jdbc.sql(delete).update();
-        }
     }
 
     /**

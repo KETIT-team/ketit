@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestDatabase;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -79,6 +80,7 @@ abstract class NotificationLatencyComparisonTest implements PerfPushSenderMock {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired TestDatabase testDatabase;
     @Autowired ApplicationContext context;
     @Autowired JwtTokenService tokens;
 
@@ -227,11 +229,7 @@ abstract class NotificationLatencyComparisonTest implements PerfPushSenderMock {
     }
 
     private void reset(String scene) {
-        for (String t : List.of("sms_send_attempt", "notification_delivery", "notification", "push_subscription",
-                "notification_channel_setting", "price_offer", "listing", "performance_session",
-                "performance", "`user`")) {
-            jdbc.sql("DELETE FROM " + t).update();
-        }
+        testDatabase.reset();
         List<Long> users = new ArrayList<>(List.of(SELLER, ACCEPTED_1, ACCEPTED_2));
         for (int i = 0; i < REJECTED; i++) {
             users.add(REJECTED_BASE + i);
