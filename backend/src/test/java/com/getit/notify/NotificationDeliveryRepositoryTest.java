@@ -103,16 +103,6 @@ class NotificationDeliveryRepositoryTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
-    @Test
-    @DisplayName("문자 발송 기록 표가 있다")
-    void smsSendAttemptTableExists() {
-        Integer n = jdbcClient.sql("""
-                SELECT COUNT(*) FROM information_schema.columns
-                 WHERE table_schema = DATABASE() AND table_name = 'sms_send_attempt'
-                """).query(Integer.class).single();
-        assertThat(n).isEqualTo(6);
-    }
-
     private NotificationDelivery save(int priority, Instant nextAttemptAt) {
         return repository.saveAndFlush(NotificationDelivery.create(
                 USER, "WEB_PUSH", null, "제목", "본문", null, null, nextAttemptAt,

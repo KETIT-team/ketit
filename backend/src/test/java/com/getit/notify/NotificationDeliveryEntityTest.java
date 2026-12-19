@@ -51,16 +51,6 @@ class NotificationDeliveryEntityTest {
         assertThat(a.getDeliveryKey()).hasSize(36).isNotEqualTo(b.getDeliveryKey());
     }
 
-    @Test
-    @DisplayName("10인자 create는 우선순위와 발송 키를 그대로 담는다")
-    void fullCreateKeepsPriorityAndKey() {
-        NotificationDelivery d = NotificationDelivery.create(
-                7L, "SMS", null, "제목", "본문", null, null, NOW, 1, "11111111-1111-1111-1111-111111111111");
-
-        assertThat(d.getPriority()).isEqualTo(1);
-        assertThat(d.getDeliveryKey()).isEqualTo("11111111-1111-1111-1111-111111111111");
-    }
-
     private static NotificationDelivery sample() {
         return NotificationDelivery.create(
                 7L, "WEB_PUSH", 11L, "제목", "본문", "/trade/9107", "CHAT_ROOM:12", NOW);

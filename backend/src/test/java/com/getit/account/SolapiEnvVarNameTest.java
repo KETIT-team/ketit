@@ -18,8 +18,7 @@ import org.springframework.test.context.TestPropertySource;
 /**
  * 솔라피 키의 <b>환경 변수 이름</b>을 고정한다. 계약은 {@code backend/.env.example}이다.
  *
- * <p>{@link SolapiSmsSenderContextTest}는 프로퍼티 이름(`getit.sms.solapi.api-key`)으로
- * 넣으므로 이 경로를 못 잡는다. 실제 로컬 실행은 {@code .env} → {@code build.gradle}의
+ * <p>프로퍼티 이름(`getit.sms.solapi.api-key`)으로 키를 넣으면 이 경로를 못 잡는다. 실제 로컬 실행은 {@code .env} → {@code build.gradle}의
  * {@code bootRun} → <b>환경 변수</b> → 스프링의 느슨한 바인딩을 거치고, 이름이 한 토막만
  * 어긋나도 조용히 대체 발송기가 남는다. 실제로 세 곳에 세 가지 이름이 적혀 있었다.
  *

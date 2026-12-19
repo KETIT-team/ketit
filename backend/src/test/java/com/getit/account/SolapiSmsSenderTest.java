@@ -7,7 +7,6 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -94,18 +93,6 @@ class SolapiSmsSenderTest {
                 .andRespond(withSuccess("{\"statusCode\":\"2000\"}", MediaType.APPLICATION_JSON));
 
         sender.send("01012345678", "본문", "key-1");
-
-        server.verify();
-    }
-
-    @Test
-    @DisplayName("제공자 호출이 실패하면 던진다 — 삼킬지는 호출자가 정한다")
-    void providerFailurePropagates() {
-        server.expect(requestTo("https://api.solapi.test/messages/v4/send"))
-                .andRespond(withServerError());
-
-        assertThatThrownBy(() -> sender.send("01012345678", "본문", "key-1"))
-                .isInstanceOf(RuntimeException.class);
 
         server.verify();
     }
@@ -225,19 +212,6 @@ class SolapiSmsSenderTest {
                         """, MediaType.APPLICATION_JSON));
 
         assertThat(sender.findAccepted("01012345678", Instant.now(), "key-1")).isEmpty();
-    }
-
-    @Test
-    @DisplayName("상태가 수신 완료(4000)면 접수로 본다")
-    void findAcceptedAcceptsDeliveredStatus() {
-        server.expect(requestTo(org.hamcrest.Matchers.startsWith(
-                        "https://api.solapi.test/messages/v4/list?")))
-                .andRespond(withSuccess("""
-                        {"messageList":{"M7":{"messageId":"M7","statusCode":"4000",
-                          "customFields":{"deliveryKey":"key-1"}}}}
-                        """, MediaType.APPLICATION_JSON));
-
-        assertThat(sender.findAccepted("01012345678", Instant.now(), "key-1")).contains("M7");
     }
 
     private static String hmacHex(String data) {

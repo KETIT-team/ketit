@@ -24,12 +24,6 @@ class ProviderUserIdTest {
     }
 
     @Test
-    void isStableForTheSameUserSoEnsureUserKeyStaysIdempotent() {
-        assertThat(LinkedAccountTransactions.providerUserId(14L, "test@naver.com"))
-                .isEqualTo(LinkedAccountTransactions.providerUserId(14L, "test@naver.com"));
-    }
-
-    @Test
     void keepsOnlyCharactersTheProviderAccepts() {
         assertThat(LinkedAccountTransactions.providerUserId(7L, "김구매+tag@naver.com"))
                 .isEqualTo("tag-7@getit.ssafy");

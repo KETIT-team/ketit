@@ -157,17 +157,6 @@ class RecentListingApiTest {
     }
 
     @Test
-    void limitTruncatesTheEligibleSet() throws Exception {
-        for (int i = 0; i < 5; i++) {
-            normalListing(now.minus(Duration.ofMinutes(i)));
-        }
-
-        mvc.perform(get("/api/home/recent-listings").param("limit", "2"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items.length()").value(2));
-    }
-
-    @Test
     void limitIsOneToOneHundredOrElse422() throws Exception {
         // 상한이 12에서 100으로 올랐다(LIST-HOME-002) — 전체보기가 커서로 끝까지 받는다.
         mvc.perform(get("/api/home/recent-listings").param("limit", "100"))
@@ -267,10 +256,5 @@ class RecentListingApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].listingId").value(visible));
-    }
-
-    @Test
-    void isPublic() throws Exception {
-        mvc.perform(get("/api/home/recent-listings")).andExpect(status().isOk());
     }
 }

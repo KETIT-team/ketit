@@ -159,6 +159,7 @@ class AgentApiTest {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
 
+        // 이 시점에 같은 공연의 ACTIVE 에이전트가 이미 있다 — 재생이 등록 제한보다 먼저 일어나야 201이다.
         String second = mockMvc.perform(post("/api/automatic-purchases")
                         .header("Authorization", "Bearer " + token)
                         .header("Idempotency-Key", "replay-1")
@@ -341,7 +342,8 @@ class AgentApiTest {
                 """.formatted(PERFORMANCE, SESSION, CARD, plusHoursKst(3));
 
         mockMvc.perform(createRequest(payload))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
     }
 
     @Test
@@ -355,19 +357,6 @@ class AgentApiTest {
         mockMvc.perform(createRequest(payload))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.fieldErrors[?(@.code=='EXPIRES_AT_OUT_OF_RANGE')]").exists());
-    }
-
-    @Test
-    @DisplayName("스키마에 없는 zone 필드는 400이다")
-    void zoneIsNotACondition() throws Exception {
-        String payload = """
-                {"performanceId":%d,"maxUnitPrice":50000,"quantity":1,"paymentMethodId":%d,
-                 "zone":"A","expiresAt":"%s"}
-                """.formatted(PERFORMANCE, CARD, plusHoursKst(3));
-
-        mockMvc.perform(createRequest(payload))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
     }
 
     // ---- 결제수단 상태 ----------------------------------------------------
@@ -667,21 +656,6 @@ class AgentApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(OTHER_CARD, 90000, 1, null, "[]", "", false)))
                 .andExpect(status().isCreated());
-    }
-
-    @Test
-    @DisplayName("같은 키의 재전송은 제한에 걸리지 않고 원 응답을 재생한다")
-    void replayIsNotBlockedByLimit() throws Exception {
-        String payload = body(CARD, 120000, 1, null, "[]", "", false);
-        for (int i = 0; i < 2; i++) {
-            mockMvc.perform(post("/api/automatic-purchases")
-                            .header("Authorization", "Bearer " + token)
-                            .header("Idempotency-Key", "limit-replay-1")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(payload))
-                    .andExpect(status().isCreated());
-        }
-        org.assertj.core.api.Assertions.assertThat(countAgents()).isEqualTo(1);
     }
 
     @Test
