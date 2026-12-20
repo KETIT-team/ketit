@@ -1188,7 +1188,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 |---|---|---|---|---|
 | `PURCHASE_DONE` | 구매자 | 켠 채널 | 수동·제안가 결제 승인 성공 | AP-NOTIFY-001 |
 | `PURCHASE_ABANDONED` | 구매자 | 켠 채널 | 수동·제안가 결제가 청구 없이 끝남(거절되었거나 멈춘 결제를 정리, 매물 `AVAILABLE` 복귀) | AP-NOTIFY-001 |
-| `PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 수동 결제 결과 판별 불가로 확인 중 | AP-NOTIFY-003 |
+| `PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 수동·제안가 결제 결과 판별 불가로 확인 중. `refId`는 매물, 경로는 그 결제의 상태 화면(`/payments/{결제}`) — 매물 화면은 그 결제를 한 사람에게 "결제 진행 중"만 말한다. 경로가 없는 옛 알림은 매물을 연다 | AP-NOTIFY-003 |
 | `SALE_DONE` | 판매자 | 켠 채널 | 매물이 팔림(수동·제안가·자동구매 승인 성공) | AP-NOTIFY-004 |
 | `AUTO_PURCHASE_PAYMENT_FAILED` | 구매자 | 켠 채널 | 자동구매 카드 승인 거절 | AP-NOTIFY-003 |
 | `AUTO_PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 자동구매 결제 결과 판별 불가 | AP-PAY-007, AP-NOTIFY-003 |

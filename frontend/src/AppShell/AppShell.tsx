@@ -149,6 +149,11 @@ const chromeByRoute: { path: string; chrome: Chrome }[] = [
     chrome: { backBar: { title: '안전결제', parent: (p) => `/tickets/${p.ticketId}` }, bottomNav: false, padBottom: 'pb-28' },
   },
   {
+    // 결제 확인 중 알림이 여는 화면. 주문이 아직 없어 상위는 구매 관리다.
+    path: '/payments/:paymentId',
+    chrome: { backBar: { title: '결제 확인', parent: '/my/purchases' }, bottomNav: true, padBottom: 'pb-24' },
+  },
+  {
     // 원본 search (4016): 백바 + 하단 탭.
     path: '/search',
     chrome: { backBar: { title: '티켓 검색', parent: '/' }, wide: true, bottomNav: true, padBottom: 'pb-24' },

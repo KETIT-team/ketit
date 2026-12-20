@@ -15,7 +15,7 @@
 5. 같은 UUID를 `Idempotency-Key`로 보내 구매 API를 한 번 호출한다. `orderId`는 본문에 넣지 않는다.
    - 일반 구매: `POST /api/listings/{listingId}/purchase`, 본문에 `paymentKey`, `amount`, `deliveryMethod`, `expectedUnitPrice`, `pointsUsed`.
    - 제안가 구매: `POST /api/price-offers/{priceOfferId}/purchase`, 본문에 `paymentKey`, `amount`, `deliveryMethod`, `pointsUsed`.
-6. `orderId != null`, `orderStatus = PAID`인 서버 응답만 주문 성공으로 표시한다. 성공하면 `/trade/{orderId}`로 `replace` 이동하고 완료 안내는 주문 화면 토스트(`state.notice`)가 띄운다 — 콜백 주소가 히스토리에 남지 않아 새로고침·뒤로가기에 불일치 경고가 뜨지 않는다. `202 UNDER_REVIEW`는 성공으로 표시하지 않고 `GET /api/payments/{paymentId}`의 안전한 상태와 `nextAction`을 보여준다.
+6. `orderId != null`, `orderStatus = PAID`인 서버 응답만 주문 성공으로 표시한다. 성공하면 `/trade/{orderId}`로 `replace` 이동하고 완료 안내는 주문 화면 토스트(`state.notice`)가 띄운다 — 콜백 주소가 히스토리에 남지 않아 새로고침·뒤로가기에 불일치 경고가 뜨지 않는다. `202`는 성공으로 표시하지 않고 `GET /api/payments/{paymentId}`의 안전한 상태와 `nextAction`을 보여준다(`features/trade/PaymentStatusPanel`). 제목은 상태마다 다르고, 끝나지 않은 결제(`AWAITING_RESULT` 3초·열 번 뒤 15초, `UNDER_REVIEW` 30초)는 스스로 다시 물어 `PAID`가 되면 주문으로 간다. **`FAILED`·`OFFSET_BY_REFUND`면 시도 기록(멱등키)을 버린다** — 5xx 뒤 같은 키로 다시 산 요청은 앞 결제의 상태를 202로 돌려주므로(trade-api §1.5) 키를 지키면 같은 실패만 재생된다. 같은 패널이 결제 확인 중 알림의 목적지 `/payments/:paymentId`(`PaymentStatusPage`)에도 있다.
    - 결제 버튼은 매물이 `AVAILABLE`일 때만(제안가 결제는 `RESERVED`도) 그린다. 그 밖의 상태는 상세와 같은 `구매할 수 없어요` 안내와 상세 링크다.
 7. 포인트 전액 결제는 위젯을 열지 않고 `paymentKey`와 `amount`를 생략한 채 같은 구매 API를 호출한다.
 
@@ -82,7 +82,7 @@
 - [x] 일반 구매만 `expectedUnitPrice`를 보낸다.
 - [x] 카드 청구액 0원이면 위젯·`paymentKey`·`amount`를 생략한다.
 - [x] URL 콜백만으로 주문 성공을 표시하지 않는다.
-- [x] `202 UNDER_REVIEW`는 중복 결제 금지와 서버 조회 안내를 표시한다.
+- [x] `202`는 상태별 제목과 중복 결제 금지를 표시하고, 끝날 때까지 다시 묻는다. 청구 없이 끝나면 새 키로 다시 결제한다.
 - [x] 성공 후 프로필을 다시 읽어 포인트 잔액을 동기화한다.
 - [x] 인증 갱신 뒤 변경 요청을 자동 재전송하지 않는다.
 - [ ] 실제 토스 테스트 결제로 `paymentKey`·`orderId`·`amount` 왕복을 검증한다.
