@@ -222,8 +222,7 @@ public class PhoneVerificationService {
         // 이 경로는 permitAll이다. CHANGE만 대상 회원이 정해져 있으므로 여기서 본인을 강제한다 —
         // 아니면 익명 호출자가 남의 번호 교체를 진행시키고 예산까지 태울 수 있다.
         //
-        // CurrentUserProvider.requireOwner를 쓰지 않는다. 그 메서드는 ADMIN을 통과시키는데,
-        // 그러면 관리자가 남의 번호를 인증해 줄 수 있다. §3의 액터는 "USER(본인)"뿐이다.
+        // §3의 액터는 "USER(본인)"뿐이다. 관리자가 남의 번호를 인증해 줄 수 없다.
         if (verification.getPurpose() == VerificationPurpose.CHANGE
                 && !currentUserProvider.requireUserId().equals(verification.getUserId())) {
             throw ApiException.of(ErrorCode.FORBIDDEN);

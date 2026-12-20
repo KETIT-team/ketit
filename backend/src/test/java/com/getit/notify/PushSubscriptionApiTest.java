@@ -142,6 +142,18 @@ class PushSubscriptionApiTest {
     }
 
     @Test
+    @DisplayName("관리자도 남의 구독은 해지할 수 없다 — 액터는 본인뿐이다")
+    void adminCannotUnregisterOthers() throws Exception {
+        register(ownerToken).andExpect(status().isNoContent());
+
+        mockMvc.perform(delete("/api/push/subscriptions?endpoint=" + ENDPOINT)
+                        .header("Authorization", "Bearer " + tokenService.issueAccessToken(OTHER, Role.ADMIN)))
+                .andExpect(status().isForbidden());
+
+        assertThat(countSubscriptions()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("구독 해지는 인증이 없으면 401이다")
     void unregisterWithoutAuthIsUnauthorized() throws Exception {
         register(ownerToken).andExpect(status().isNoContent());

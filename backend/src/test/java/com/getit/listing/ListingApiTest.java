@@ -483,6 +483,24 @@ class ListingApiTest {
                 .andExpect(status().isForbidden());
     }
 
+    /** 매물 쓰기의 액터는 그 매물의 판매자뿐이다(listing-api.md). 관리자 화면에도 매물을 고치는 경로는 없다. */
+    @Test
+    void adminCannotEditOrHideSomeoneElsesListing() throws Exception {
+        long listingId = register(reservedBody(1, "[5]", 105000, false, null));
+        String adminToken = tokens.issueAccessToken(BUYER, Role.ADMIN);
+
+        mvc.perform(patch("/api/listings/{id}", listingId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0,\"price\":98000}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/listings/{id}/hide", listingId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0}"))
+                .andExpect(status().isForbidden());
+    }
+
     /**
      * AC-LIST-STATE-002: {@code description}만 보내면 상태를 보지 않지만, 다른 필드와 함께
      * 보내면 그 요청 전체가 통상 규칙으로 판정된다.

@@ -398,6 +398,16 @@ class AgentApiTest {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
+    /** 관리자도 남의 카드로 자동구매를 걸 수 없다 — 걸리면 남의 카드가 관리자의 구매로 승인된다. */
+    @Test
+    @DisplayName("관리자도 남의 결제수단으로는 등록할 수 없다 — 403")
+    void adminCannotUseOthersPaymentMethod() throws Exception {
+        token = tokenService.issueAccessToken(OWNER, Role.ADMIN);
+        mockMvc.perform(createRequest(body(OTHER_CARD, 50000, 1, null, "[]", "", false)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
     // ---- 수정·연장·취소 ---------------------------------------------------
 
     @Test
