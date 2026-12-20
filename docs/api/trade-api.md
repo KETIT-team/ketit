@@ -691,7 +691,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 필드 | 필수 | 검증 |
 |---|---|---|
 | `bankCode` | Y | 3자 숫자. 제공자 예금주 조회 응답 `bankCode`와 다르면 그 응답값을 저장한다 — 사용자 입력은 조회 대상 확인용이다 |
-| `accountNo` | Y | 최대 16자 숫자. 같은 사용자·같은 계좌 중복 연결은 409(`ux_linked_account_user_no`) |
+| `accountNo` | Y | 최대 16자 숫자. 같은 사용자가 이미 **인증한** 계좌번호면 409(`ux_linked_account_user_no`). 인증되지 않은 같은 번호는 아래 부수 효과 2대로 그 행에서 1원 인증을 다시 시작한다 |
 | `holderName` | Y | 1–60자. **저장값은 이 입력이 아니라 예금주 조회 응답 `userName`이다**(`AC-ACC-BANK-002`). 불일치는 거부 사유가 아니며 응답에는 조회된 값이 나간다 |
 
 응답 `201 Created`
@@ -714,6 +714,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 1. 인증 사용자의 `user.ssafy_user_key`가 NULL이면 제공자 계정 생성(`POST /member`, 요청은 `apiKey`와 사용자 이메일뿐)으로 발급받아 커밋한다. `E4002`(이미 존재하는 ID)면 계정 조회(`POST /member/search`)로 같은 값을 회수해 커밋한다. **이 단계는 `financial_operation` 마커를 쓰지 않는다** — 돈이 움직이지 않고 조회로 언제든 같은 값을 얻으므로 재시도가 안전하다(§1.7 (2), `ACC-BANK-002`).
 2. `linked_account` 행을 `verified_at = NULL`로 커밋한다. 이 상태에서는 정산 이체 대상이 아니다. (환불은 카드 결제 취소라 이 테이블과 무관하다 — `AP-PAY-011`)
+   - **같은 번호의 인증되지 않은 행이 있으면 새로 만들지 않고 그 행을 쓴다**(응답 `201`, 같은 `id`). 코드가 만료·폐기됐을 때와 교체로 인증이 풀린 옛 계좌로 되돌릴 때의 복구가 이 재연결이다(`ACC-BANK-003`). 새 행은 `ux_linked_account_user_no`에 막힌다. 같은 번호를 동시에 두 번 처음 연결하면 늦은 쪽이 409 `LINKED_ACCOUNT_DUPLICATE`다.
 3. 예금주 조회(`inquireDemandDepositAccountHolderName`)로 `holder_name`·`bank_code`를 확보해 커밋한다. 조회이므로 마커 없이 호출하며, 제공자가 계좌를 거절하면 422 `ACCOUNT_NOT_VERIFIABLE`이다.
 4. `financial_operation(owner_type = LINKED_ACCOUNT, operation_type = ACCOUNT_AUTH_OPEN, parent = NULL)`을 `PREPARED → STARTED`로 커밋한 뒤 `openAccountAuth(accountNo, authText)`를 한 번 호출한다. 세 호출 모두 Header `userKey`는 이 판매자의 키다.
 5. 사용자는 계좌 거래내역에 표시된 인증코드를 확인해 `POST /api/linked-accounts/{linkedAccountId}/verify`로 제출한다.
@@ -724,7 +725,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | HTTP | `code` | 조건 |
 |---|---|---|
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | 멱등키 누락 |
-| 409 | `LINKED_ACCOUNT_DUPLICATE` | 같은 사용자·같은 계좌번호가 이미 존재 |
+| 409 | `LINKED_ACCOUNT_DUPLICATE` | 같은 사용자가 이미 인증한 계좌번호, 또는 같은 번호의 첫 연결이 동시에 두 번 들어옴 |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키·다른 지문 |
 | 422 | `ACCOUNT_NUMBER_INVALID` / `VALIDATION_FAILED` | 값 검증 실패 |
 | 422 | `ACCOUNT_NOT_VERIFIABLE` | 제공자의 명확한 거절(존재하지 않는 계좌 등) |
@@ -767,7 +768,8 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 상태 선행조건
 
 - `verified_at IS NULL`이어야 한다. 이미 인증된 계좌는 409 `LINKED_ACCOUNT_ALREADY_VERIFIED`다.
-- 인증 개시 작업(`ACCOUNT_AUTH_OPEN`)이 존재해야 한다. 없으면 409 `ACCOUNT_AUTH_NOT_ISSUED`다.
+- 인증 개시 작업(`ACCOUNT_AUTH_OPEN`)이 존재해야 한다. 없으면 409 `ACCOUNT_AUTH_NOT_ISSUED`다. 다시 연결해 여러 개면 가장 최근 것이 기준이다.
+- 그 개시 작업을 부모로 둔 실패한 `ACCOUNT_AUTH_CHECK`가 5건이면 429 `RATE_LIMITED`다(`ACC-BANK-003`). 횟수는 코드마다 센다 — 다시 연결해 새 코드를 받으면 0부터다.
 
 부수 효과와 순서
 
@@ -788,7 +790,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키·다른 지문 |
 | 422 | `AUTH_CODE_MISMATCH` | 인증코드 불일치(`A1088`) |
 | 422 | `VALIDATION_FAILED` | 인증코드 형식 부적합. 서버가 4자 숫자 검증에서 먼저 잡으므로 제공자 `A1090`은 정상 경로에서 발생하지 않는다 |
-| 429 | `RATE_LIMITED` | 인증 시도 제한 초과 |
+| 429 | `RATE_LIMITED` | 그 코드에 5회 실패해 폐기됨(`ACC-BANK-003`). 계좌를 다시 연결하면 새 코드를 받는다 |
 | 503 | `PROVIDER_UNAVAILABLE` / `PROVIDER_RESULT_UNKNOWN` | 제공자 실패·미확정 |
 
 - **요구사항**: AP-REG-008, AP-NOTIFY-001

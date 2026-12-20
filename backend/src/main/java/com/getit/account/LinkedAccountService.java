@@ -14,9 +14,15 @@ import com.getit.finance.FinancialOperationRepository;
 import com.getit.finance.FinancialOperationStatus;
 import com.getit.finance.OperationType;
 import com.getit.finance.OwnerType;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import org.springframework.data.domain.Limit;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 /**
@@ -40,8 +46,11 @@ public class LinkedAccountService {
     /** 입금 적요에 실리는 서비스 상수. 사용자 입력이 아니고 저장하지도 않는다(ERD §3.4). */
     static final String AUTH_TEXT = "GETIT";
 
-    /** {@code ACC-BANK-003}. 이 횟수만큼 실패하면 폐기되어 정답으로도 통과하지 않는다. */
+    /** {@code ACC-BANK-003}. 한 코드에 이 횟수만큼 실패하면 폐기되어 정답으로도 통과하지 않는다. */
     private static final int MAX_CHECK_FAILURES = 5;
+
+    /** {@code ACC-BANK-003}. 코드의 수명. 실제 만료는 제공자가 판정하고(A1087) 이 값은 표시용이다. */
+    static final Duration AUTH_CODE_TTL = Duration.ofMinutes(10);
 
     private final LinkedAccountRepository linkedAccountRepository;
     private final FinancialOperationRepository operationRepository;
@@ -81,7 +90,9 @@ public class LinkedAccountService {
      * 본문을 여기 한 곳에만 둔다.
      */
     LinkedAccountResponse link(Long userId, LinkAccountRequest request) {
-        if (linkedAccountRepository.existsByUserIdAndAccountNo(userId, request.accountNo())) {
+        Optional<LinkedAccount> existing =
+                linkedAccountRepository.findByUserIdAndAccountNo(userId, request.accountNo());
+        if (existing.filter(LinkedAccount::isVerified).isPresent()) {
             throw LinkedAccountErrors.duplicate();
         }
 
@@ -93,7 +104,12 @@ public class LinkedAccountService {
         }
 
         // 2. 행을 먼저 커밋한다. 이 상태에서는 정산 이체 대상이 아니다.
-        Long accountId = transactions.createPending(userId, request);
+        //    인증되지 않은 같은 번호가 있으면 그 행을 다시 쓴다. 만료·폐기된 코드와 교체로 풀린
+        //    계좌의 복구가 "다시 연결"인데(ACCOUNT_AUTH_EXPIRED), 새 행은
+        //    ux_linked_account_user_no에 막혀 그 계좌를 영영 인증할 수 없었다.
+        Long accountId = existing.isPresent()
+                ? existing.get().getId()
+                : createPending(userId, request);
 
         // 3. 예금주 조회. 이것도 조회라 마커가 없다.
         Optional<AccountHolder> holder = gateway.lookupHolder(userKey, request.accountNo());
@@ -142,11 +158,9 @@ public class LinkedAccountService {
 
         List<FinancialOperation> operations = operationRepository
                 .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.LINKED_ACCOUNT, linkedAccountId);
-        FinancialOperation open = operations.stream()
-                .filter(o -> o.getOperationType() == OperationType.ACCOUNT_AUTH_OPEN)
-                .reduce((first, second) -> second)
+        FinancialOperation open = latestOpen(operations)
                 .orElseThrow(LinkedAccountErrors::authNotIssued);
-        if (countFailedChecks(operations) >= MAX_CHECK_FAILURES) {
+        if (failedChecksOf(operations, open) >= MAX_CHECK_FAILURES) {
             throw LinkedAccountErrors.rateLimited();
         }
 
@@ -168,30 +182,74 @@ public class LinkedAccountService {
         };
     }
 
-    /** 본인 계좌 연결 상태. 계좌가 없어도 404가 아니라 둘 다 null인 200이다(account-api.md §8). */
+    /**
+     * 본인 계좌 연결 상태. 계좌가 없어도 404가 아니라 둘 다 null인 200이다(account-api.md §8).
+     *
+     * <p>{@code pending}은 <b>지금 코드를 넣을 수 있는 계좌</b>다. 인증되지 않은 행이 아니라 가장
+     * 최근 1원 인증이 살아 있는 계좌 하나다 — 그 시도가 10분을 넘겼거나, 5회 틀렸거나, 송금이
+     * 거절됐으면 null이다. 인증되지 않은 행을 그대로 내면 교체로 풀린 옛 계좌나 만료된 계좌에
+     * 아무도 모르는 코드를 묻는 입력칸이 떠, 화면이 다시 연결할 길을 숨겼다.
+     */
     public LinkedAccountsResponse status() {
         Long userId = currentUserProvider.requireUserId();
         LinkedAccountResponse verified = linkedAccountRepository
                 .findFirstByUserIdAndVerifiedAtIsNotNull(userId)
                 .map(LinkedAccountResponse::from)
                 .orElse(null);
-        LinkedAccountResponse pending = linkedAccountRepository
-                .findByUserIdAndVerifiedAtIsNullOrderByIdDesc(userId, Limit.of(1))
-                .stream()
-                .findFirst()
-                .map(LinkedAccountResponse::from)
-                .orElse(null);
-        return new LinkedAccountsResponse(verified, pending);
+        return new LinkedAccountsResponse(verified, awaitingCode(userId).orElse(null));
+    }
+
+    private Optional<LinkedAccountResponse> awaitingCode(Long userId) {
+        Map<Long, LinkedAccount> unverified = linkedAccountRepository
+                .findByUserIdAndVerifiedAtIsNull(userId).stream()
+                .collect(Collectors.toMap(LinkedAccount::getId, Function.identity()));
+        if (unverified.isEmpty()) {
+            return Optional.empty();
+        }
+        List<FinancialOperation> operations = operationRepository
+                .findByOwnerTypeAndOwnerIdInOrderByIdAsc(OwnerType.LINKED_ACCOUNT, unverified.keySet());
+        return latestOpen(operations)
+                .filter(open -> open.getStatus() != FinancialOperationStatus.FAILED)
+                .filter(open -> open.getRequestStartedAt() != null
+                        && open.getRequestStartedAt().plus(AUTH_CODE_TTL).isAfter(Instant.now()))
+                .filter(open -> failedChecksOf(operations, open) < MAX_CHECK_FAILURES)
+                // 통과한 코드는 다 쓴 것이다. 교체로 인증이 풀린 계좌가 여기 걸린다.
+                .filter(open -> checksOf(operations, open)
+                        .noneMatch(o -> o.getStatus() == FinancialOperationStatus.SUCCEEDED))
+                .map(open -> LinkedAccountResponse.from(unverified.get(open.getOwnerId())));
+    }
+
+    /** 같은 번호를 동시에 두 번 연결하면 늦은 쪽이 유니크 키에 걸린다. 500이 아니라 중복이다. */
+    private Long createPending(Long userId, LinkAccountRequest request) {
+        try {
+            return transactions.createPending(userId, request);
+        } catch (DataIntegrityViolationException raced) {
+            throw LinkedAccountErrors.duplicate();
+        }
+    }
+
+    private static Optional<FinancialOperation> latestOpen(List<FinancialOperation> operations) {
+        return operations.stream()
+                .filter(o -> o.getOperationType() == OperationType.ACCOUNT_AUTH_OPEN)
+                .reduce((first, second) -> second);
     }
 
     /**
-     * 이 계좌의 검증 실패 횟수. <b>별도 컬럼을 두지 않는다</b> — 실패한
-     * {@code ACCOUNT_AUTH_CHECK} 마커가 이미 그 기록이고, 계좌당 몇 건뿐이다.
+     * 그 코드(1원 송금 한 번)의 검증 실패 횟수. <b>별도 컬럼을 두지 않는다</b> — 실패한
+     * {@code ACCOUNT_AUTH_CHECK} 마커가 이미 그 기록이고, 검증 마커는 자기 코드의 송금 작업을
+     * 부모로 단다. 그래서 다시 연결해 새 코드를 받으면 횟수도 새로 센다({@code ACC-BANK-003}의
+     * 폐기는 계좌가 아니라 코드에 걸린다).
      */
-    private long countFailedChecks(List<FinancialOperation> operations) {
-        return operations.stream()
-                .filter(o -> o.getOperationType() == OperationType.ACCOUNT_AUTH_CHECK)
+    private static long failedChecksOf(List<FinancialOperation> operations, FinancialOperation open) {
+        return checksOf(operations, open)
                 .filter(o -> o.getStatus() == FinancialOperationStatus.FAILED)
                 .count();
+    }
+
+    private static Stream<FinancialOperation> checksOf(
+            List<FinancialOperation> operations, FinancialOperation open) {
+        return operations.stream()
+                .filter(o -> o.getOperationType() == OperationType.ACCOUNT_AUTH_CHECK)
+                .filter(o -> open.getId().equals(o.getParentOperationId()));
     }
 }

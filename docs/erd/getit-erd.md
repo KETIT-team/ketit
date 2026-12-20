@@ -1290,7 +1290,7 @@ CREATE UNIQUE INDEX ux_notification_delivery_key ON notification_delivery (deliv
 | `ux_wish_member` | `performance_wish (user_id, performance_id)` | PERF-WISH-001 회원별·공연별 찜 유일성. 찜 목록 조회도 이 인덱스를 탄다 |
 | `PRIMARY` | `performance_view_hide (user_id, performance_id)` | PERF-VIEW-008 회원·공연당 표시 하나. 최근 본 목록(PERF-VIEW-004)이 지운 공연을 빼는 판정도 이 키를 탄다 |
 | `uk_performance_seat_zone_name` | `performance_seat_zone (performance_id, name)` UNIQUE | PERF-ZONE-001 공연 안 구역 이름 유일성. 선두 컬럼이 PERF-ZONE-002의 공연별 조회도 받는다(정렬 `display_order`는 filesort, 공연당 최대 100행) |
-| `ux_linked_account_user_no` | `linked_account (user_id, account_no)` | 같은 계좌 중복 연결 방지 |
+| `ux_linked_account_user_no` | `linked_account (user_id, account_no)` | 같은 계좌를 행 하나로 묶는다. 인증되지 않은 같은 번호를 다시 연결하면 새 행 없이 그 행에서 1원 인증을 다시 시작한다(`ACC-BANK-003`) |
 | `ix_idempotency_created` | `idempotency_record (created_at)` | 보관 기간 경과분 정리 |
 | `ix_user_session_user` | `user_session (user_id, revoked_at)` | ACC-AUTH-006·ACC-AUTH-007 로그인·로그아웃 시 그 사용자의 유효 세션 조회 |
 | `ix_phone_verification_user` | `phone_verification (user_id, created_at)` | ACC-PHONE-005 `CHANGE` 목적 인증 건의 회원별 조회 |
