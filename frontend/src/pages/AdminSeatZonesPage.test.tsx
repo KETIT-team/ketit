@@ -11,7 +11,10 @@ const performance = {
   availableListingCount: 0, lowestNormalPrice: null, dutchListingCount: 0, lowestUnitPrice: null,
 }
 
-function stubApi(savedZones: string[] = []) {
+function stubApi(savedZones: string[] = [], options: {
+  read?: () => Response | Promise<Response>
+  save?: (zones: string[]) => Response
+} = {}) {
   const puts: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -20,9 +23,9 @@ function stubApi(savedZones: string[] = []) {
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body)) as { zones: string[] }
         puts.push(body)
-        return new Response(JSON.stringify({ performanceId: 7, zones: body.zones }))
+        return options.save?.(body.zones) ?? new Response(JSON.stringify({ performanceId: 7, zones: body.zones }))
       }
-      return new Response(JSON.stringify({ performanceId: 7, zones: savedZones }))
+      return options.read?.() ?? new Response(JSON.stringify({ performanceId: 7, zones: savedZones }))
     }
     return new Response(null, { status: 404 })
   }))
@@ -37,6 +40,61 @@ async function open(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('AdminSeatZonesPage', () => {
+  it('구역을 읽는 중이거나 읽지 못했을 때 빈 목록을 저장할 수 없다', async () => {
+    let finishRead!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => { finishRead = resolve })
+    const read = vi.fn().mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ performanceId: 7, zones: ['A'] })))
+    const puts = stubApi([], { read })
+    const user = userEvent.setup()
+    await open(user)
+    expect(screen.getByRole('button', { name: '구역 목록 저장' })).toBeDisabled()
+
+    finishRead(new Response(JSON.stringify({ message: '구역 조회 실패' }), { status: 500 }))
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    expect(screen.getByRole('button', { name: '구역 목록 저장' })).toBeDisabled()
+    expect(puts).toEqual([])
+
+    await user.click(retry)
+    await waitFor(() => expect(screen.getByLabelText(/구역 목록/)).toHaveValue('A'))
+    expect(screen.getByRole('button', { name: '구역 목록 저장' })).toBeEnabled()
+  })
+
+  it('422 필드 오류를 보여 주고 고친 초안으로 다시 저장한다', async () => {
+    const save = vi.fn().mockReturnValueOnce(new Response(JSON.stringify({
+      code: 'VALIDATION_FAILED', message: '입력값 오류',
+      fieldErrors: [{ field: 'zones', code: 'SIZE', message: '구역 이름은 30자 이하여야 합니다.' }],
+    }), { status: 422 })).mockImplementation((zones: string[]) => new Response(JSON.stringify({ performanceId: 7, zones })))
+    const puts = stubApi(['A'], { save })
+    const user = userEvent.setup()
+    await open(user)
+    const textarea = screen.getByLabelText(/구역 목록/)
+    await user.clear(textarea)
+    await user.type(textarea, 'B')
+    await user.click(screen.getByRole('button', { name: '구역 목록 저장' }))
+    expect(await screen.findByRole('list', { name: '입력 오류' })).toHaveTextContent('구역 이름은 30자 이하여야 합니다.')
+    expect(textarea).toHaveValue('B')
+
+    await user.type(textarea, '구역')
+    await user.click(screen.getByRole('button', { name: '구역 목록 저장' }))
+    expect(puts).toEqual([{ zones: ['B'] }, { zones: ['B구역'] }])
+  })
+
+  it('저장 실패의 다시 시도는 읽어 오기 대신 입력해 둔 값으로 저장한다', async () => {
+    const save = vi.fn().mockReturnValueOnce(new Response(null, { status: 500 }))
+      .mockImplementation((zones: string[]) => new Response(JSON.stringify({ performanceId: 7, zones })))
+    const puts = stubApi(['A'], { save })
+    const user = userEvent.setup()
+    await open(user)
+    const textarea = screen.getByLabelText(/구역 목록/)
+    await user.clear(textarea)
+    await user.type(textarea, 'B')
+    await user.click(screen.getByRole('button', { name: '구역 목록 저장' }))
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    expect(puts).toEqual([{ zones: ['B'] }, { zones: ['B'] }])
+    expect(textarea).toHaveValue('B')
+  })
+
   it('앱 셸의 main을 쓰고 페이지 제목은 스크린 리더에 제공한다', () => {
     render(<main><AdminSeatZonesPage /></main>)
     expect(screen.getAllByRole('main')).toHaveLength(1)
