@@ -212,11 +212,12 @@ class SellerSanctionFlowTest {
     }
 
     /**
-     * 판매 정지는 판매자 행 → 그 판매자의 매물 순서로 잠근다. 예약 해제·재활성화가 매물 → 판매자 순서로
-     * 잠그면, 판정 중에 제안 예약이 만료될 때 둘이 서로를 기다려 InnoDB가 한쪽을 교착으로 되돌린다.
+     * 전이 메서드 하나만 놓고 본 순서다. 실제 진입점(만료 스케줄러·재활성화 API)은 이 메서드를 부르기 전에 매물을
+     * 먼저 잠그고, 매물 status UPDATE는 FK 검사로 판매자 행에 공유 잠금을 걸어 시스템의 실제 순서는 매물 → 판매자다.
+     * 판매 정지와의 교착은 남는다 — 이유는 {@code ListingStateTransitions#lock} 설명에 있다.
      */
     @Test
-    @DisplayName("예약 해제는 판매자 행을 매물보다 먼저 잠근다 — 판매 정지와 교착하지 않는다")
+    @DisplayName("예약 해제 전이는 안에서 판매자 행을 매물보다 먼저 잠근다")
     void reservationReleaseLocksSellerBeforeListing() {
         long listing = insertListing(SELLER, "RESERVED");
 
