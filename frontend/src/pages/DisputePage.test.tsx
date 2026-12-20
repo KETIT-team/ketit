@@ -190,6 +190,15 @@ describe('DisputePage — 이미 분쟁이 있는 주문', () => {
     expect(screen.queryByText('문제 신고를 접수할 수 없어요.')).not.toBeInTheDocument()
   })
 
+  it('접수할 수 없는 상태의 주문은 문제 신고 화면의 말로 막는다', async () => {
+    signedInAs(7)
+    vi.spyOn(workspace, 'loadDisputeOrder').mockResolvedValue(order('CANCELLED'))
+    vi.spyOn(workspace, 'findOrderDispute').mockResolvedValue(null)
+    renderOrder()
+    expect(await screen.findByText('문제 신고를 접수할 수 없어요.')).toBeInTheDocument()
+    expect(screen.getByText('현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.')).toBeInTheDocument()
+  })
+
   it('판정이 끝난 주문도 분쟁을 찾으면 그리로 간다', async () => {
     signedInAs(7)
     vi.spyOn(workspace, 'loadDisputeOrder').mockResolvedValue(order('REFUNDED'))

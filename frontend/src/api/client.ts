@@ -26,8 +26,10 @@ const errorMessages: Record<string, string> = {
   PAYMENT_DECLINED: '카드 승인이 거절되었습니다. 결제수단을 확인해주세요.',
   POINTS_INSUFFICIENT: '사용 가능한 포인트가 변경되었습니다. 잔액을 다시 확인해주세요.',
   AMOUNT_MISMATCH: '결제 금액이 변경되었습니다. 결제 정보를 다시 확인해주세요.',
-  PROVIDER_RESULT_UNKNOWN: '결제 결과를 확인 중입니다. 중복 결제하지 말고 잠시 기다려주세요.',
-  ORDER_NOT_MUTABLE: '현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.',
+  // 이 503은 정산 계좌 1원 인증과 카드 등록에서만 나온다(구매는 미확정이면 202다). 화면마다 제 문구로 덮는다.
+  PROVIDER_RESULT_UNKNOWN: '처리 결과를 확인하고 있습니다. 같은 내용을 바꾸지 말고 잠시 후 다시 확인해주세요.',
+  // 수령·전달·구매확정·문제 신고 등 주문 상태를 바꾸는 모든 명령이 낸다. 문제 신고 화면은 제 문구를 쓴다.
+  ORDER_NOT_MUTABLE: '지금 주문 상태에서는 할 수 없는 작업입니다. 주문을 다시 불러와 확인해주세요.',
   AUTO_CONFIRM_PASSED: '문제 신고 가능 기한이 지났습니다.',
   SETTLEMENT_ALREADY_TRANSFERRED: '판매자 정산이 완료되어 문제 신고를 접수할 수 없습니다.',
   DISPUTE_ALREADY_OPEN: '이미 검토 중인 문제 신고가 있습니다.',

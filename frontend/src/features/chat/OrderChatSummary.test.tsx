@@ -238,3 +238,11 @@ it('스탠딩 주문은 좌석 대신 입장번호를 보인다', async () => {
 
   expect(await screen.findByText('스탠딩 · 입장번호 12, 13')).toBeInTheDocument()
 })
+
+it('주문을 불러오지 못하면 채팅이 아니라 주문 정보를 말한다', async () => {
+  vi.mocked(tradeApi.order).mockRejectedValue(new ApiError(500, 'INTERNAL_ERROR', '서버 오류'))
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  expect(await screen.findByText('주문 정보를 불러오지 못했어요.')).toBeInTheDocument()
+  expect(screen.queryByText('채팅 요청을 처리하지 못했어요.')).not.toBeInTheDocument()
+})
