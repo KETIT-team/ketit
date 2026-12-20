@@ -1367,17 +1367,19 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 |---|---|---|---|
 | (신규) | `AVAILABLE` | 판매자 / 매물 등록 서비스 | `seller_status`가 신규 등록 허용, `price <= face_value`, 좌석·거래방식 필수값 충족 |
 | `AVAILABLE` | `RESERVED` | 판매자(가격제안 수락) | 매물 행 `FOR UPDATE` 보유, 제안이 `PENDING`, `reserved_buyer_id`·`reserved_until` 기록 |
-| `RESERVED` | `AVAILABLE` | 예약 만료 스케줄러 / 구매자 철회 | `reserved_until` 경과 또는 제안 철회. 복귀 직후 매칭 재실행 |
+| `RESERVED` | `AVAILABLE` | 예약 만료 스케줄러 / 구매자 철회 | `reserved_until` 경과 또는 제안 철회. `seller_status = 'ACTIVE'`(`LIST-STATE-007`)이면 복귀 직후 매칭 재실행 |
+| `RESERVED` | `SUSPENDED_BY_POLICY` | 예약 해제 경로 | 위 예약 해제 조건을 충족하고 `seller_status`가 `ACTIVE` 이외의 값(`LIST-STATE-007`). 예약 필드를 비우며 매칭을 재실행하지 않는다 |
 | `RESERVED` | `PAYMENT_PENDING` | 예약 구매자(제안가 결제) | 매물 행 잠금 보유, `reserved_buyer_id` 일치, `reserved_until` 미경과 |
 | `AVAILABLE` | `PAYMENT_PENDING` | 매칭 서비스 / 수동 구매 | 매물 행 잠금 보유. 자동 매칭은 `agent ACTIVE → PAYMENT_PENDING` 조건부 갱신이 1행일 때만 계속한다 |
 | `PAYMENT_PENDING` | `SOLD` | 결제 결과 서비스 / 관리자 대사 | 같은 트랜잭션에서 `payment SUCCEEDED` + `order PAID` |
-| `PAYMENT_PENDING` | `AVAILABLE` | 결제 결과 서비스 / 보상 환불 복구 | `payment FAILED`, 또는 확정 불가 승인 건의 보상 환불이 `SUCCEEDED`. **그 매물을 잡은 다른 열린 결제(`REQUESTED`·`UNKNOWN`·`REVIEW_REQUIRED`)가 없을 때만** — 실패로 정리된 결제에 늦게 온 승인을 보상할 때 매물은 이미 다른 결제의 `PAYMENT_PENDING`일 수 있다 |
+| `PAYMENT_PENDING` | `AVAILABLE` | 결제 결과 서비스 / 보상 환불 복구 | `payment FAILED`, 또는 확정 불가 승인 건의 보상 환불이 `SUCCEEDED`. **그 매물을 잡은 다른 열린 결제(`REQUESTED`·`UNKNOWN`·`REVIEW_REQUIRED`)가 없고** `seller_status = 'ACTIVE'`(`LIST-STATE-007`). 실패로 정리된 결제에 늦게 온 승인을 보상할 때 매물은 이미 다른 결제의 `PAYMENT_PENDING`일 수 있다 |
+| `PAYMENT_PENDING` | `SUSPENDED_BY_POLICY` | 결제 결과 서비스 / 보상 환불 복구 | 위 결제 해제 조건을 충족하고 `seller_status`가 `ACTIVE` 이외의 값(`LIST-STATE-007`). 매칭을 재실행하지 않는다 |
 | `AVAILABLE` | `SUSPENDED_BY_POLICY` | 제재 서비스(관리자 `BUYER_WON` 판정 트랜잭션) | 판매자 위반 확정. `PAYMENT_PENDING`·`SOLD`·진행 중 주문은 건드리지 않는다 |
 | `SUSPENDED_BY_POLICY` | `AVAILABLE` | 판매자(수동 재활성화) | `seller_status = 'ACTIVE'`(임시 정지 종료). 자동 재판매는 없고 복귀 직후 매칭 재실행 |
 
 `payment`가 `UNKNOWN` 또는 `REVIEW_REQUIRED`인 동안 매물은 `PAYMENT_PENDING`에 머문다. 이는 전이가 아니라 전이의 부재이며 매물 재판매를 차단한다(AP-PAY-005·AP-PAY-007).
 
-**판매자의 매물 비활성과 회차 경과 비활성은 이 표에 행을 더하지 않는다.** 둘 다 `listing.status`를 바꾸지 않고 `listing.deleted_at`에 시각을 쓰는 소프트 삭제이기 때문이다(§3.6, `LIST-STATE-003`·`LIST-STATE-008`). `SUSPENDED_BY_POLICY`는 위 표대로 제재 서비스만 기록한다. 재활성화(`SUSPENDED_BY_POLICY → AVAILABLE`)는 같은 트랜잭션에서 `deleted_at`도 NULL로 되돌린다.
+판매자의 매물 비활성과 회차 경과 비활성은 `listing.deleted_at`에 시각을 쓰는 소프트 삭제다(§3.6, `LIST-STATE-003`·`LIST-STATE-008`). 재활성화(`SUSPENDED_BY_POLICY → AVAILABLE`)는 같은 트랜잭션에서 `deleted_at`도 NULL로 되돌린다.
 
 ### 5.2 `agent.status`
 
