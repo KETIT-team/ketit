@@ -6,6 +6,7 @@ import com.getit.account.dto.PhoneVerificationRequest;
 import com.getit.account.dto.PhoneVerificationResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,8 +41,9 @@ public class PhoneVerificationController {
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "인증 발급",
             description = "사용자가 문자로 보낼 코드를 발급합니다. 같은 번호·같은 목적의 이전 코드는 밀려납니다.")
-    public PhoneVerificationResponse request(@Valid @RequestBody PhoneVerificationRequest request) {
-        return phoneVerificationService.request(request);
+    public PhoneVerificationResponse request(
+            @Valid @RequestBody PhoneVerificationRequest request, HttpServletRequest http) {
+        return phoneVerificationService.request(request, http.getRemoteAddr());
     }
 
     @PostMapping("/{phoneVerificationId}/check")

@@ -6,6 +6,7 @@ import com.getit.account.dto.PhoneVerificationRequest;
 import com.getit.account.dto.PhoneVerificationResponse;
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
+import com.getit.common.error.FieldErrorItem;
 import com.getit.common.security.CurrentUserProvider;
 import com.getit.common.time.Kst;
 import java.net.URLEncoder;
@@ -16,6 +17,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -73,6 +75,8 @@ public class PhoneVerificationService {
     private final CurrentUserProvider currentUserProvider;
     private final ObjectProvider<OctomoClient> octomoClient;
     private final TransactionTemplate transactionTemplate;
+    private final PasswordEncoder passwordEncoder;
+    private final LoginAttemptLimit loginAttempts;
     private final SecureRandom random = new SecureRandom();
 
     public PhoneVerificationService(
@@ -80,12 +84,16 @@ public class PhoneVerificationService {
             UserRepository userRepository,
             CurrentUserProvider currentUserProvider,
             ObjectProvider<OctomoClient> octomoClient,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            PasswordEncoder passwordEncoder,
+            LoginAttemptLimit loginAttempts) {
         this.verificationRepository = verificationRepository;
         this.userRepository = userRepository;
         this.currentUserProvider = currentUserProvider;
         this.octomoClient = octomoClient;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.passwordEncoder = passwordEncoder;
+        this.loginAttempts = loginAttempts;
     }
 
     /**
@@ -95,7 +103,10 @@ public class PhoneVerificationService {
      * <p><b>{@code PASSWORD_RESET}은 번호 선점 여부를 보지 않는다.</b> 여기서 409를 내면 그
      * 번호로 가입한 계정이 있는지가 드러난다. 계정 존재는 소유를 증명한 뒤에야 알려 준다.
      */
-    public PhoneVerificationResponse request(PhoneVerificationRequest request) {
+    public PhoneVerificationResponse request(PhoneVerificationRequest request, String address) {
+        if (request.purpose() == VerificationPurpose.CHANGE) {
+            requireCurrentPassword(request.currentPassword(), address);
+        }
         PhoneVerification issued = transactionTemplate.execute(status -> issue(request));
 
         // QR은 커밋 이후에 만든다 — 제공자 호출이므로 트랜잭션 안에 두지 않는다.
@@ -103,6 +114,33 @@ public class PhoneVerificationService {
                 ? provider().qrCodeDataUrl(issued.getCode())
                 : null;
         return PhoneVerificationResponse.of(issued, SEND_TO, smsUri(issued.getCode()), qrCode);
+    }
+
+    /**
+     * 번호 교체는 현재 비밀번호를 다시 받는다({@code ACC-PHONE-006}). 번호는 비밀번호를 되찾는 유일한
+     * 수단이라({@code ACC-AUTH-008}) 액세스 토큰만으로 바꿀 수 있으면, 훔친 토큰(만료까지 24시간,
+     * {@code ACC-AUTH-005})이 번호 교체 → 재설정으로 영구 탈취가 된다.
+     *
+     * <p>번호 선점(409) 검사보다 먼저 한다 — 비밀번호를 모르는 사람에게 그 번호의 가입 여부를 알려 주지
+     * 않는다. 대조 전에 로그인과 같은 시도 상한을 센다({@code ACC-AUTH-009}). 안 세면 이 경로가 토큰을 쥔
+     * 사람의 무제한 비밀번호 대입 창구가 된다. 틀린 값은 401이 아니라 422다 — 401은 화면이 세션 만료로
+     * 읽고 로그아웃시킨다.
+     */
+    private void requireCurrentPassword(String currentPassword, String address) {
+        Long userId = currentUserProvider.requireUserId();
+        if (currentPassword == null || currentPassword.isBlank()) {
+            throw ApiException.validation(List.of(new FieldErrorItem(
+                    "currentPassword", "CURRENT_PASSWORD_REQUIRED", "현재 비밀번호를 입력해 주세요.")));
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> ApiException.of(ErrorCode.UNAUTHENTICATED));
+        Instant now = Kst.now();
+        loginAttempts.acquire(address, user.getEmail(), now);
+        if (!passwordEncoder.matches(currentPassword, user.passwordHash())) {
+            throw ApiException.validation(List.of(new FieldErrorItem(
+                    "currentPassword", "CURRENT_PASSWORD_MISMATCH", "현재 비밀번호가 맞지 않습니다.")));
+        }
+        loginAttempts.succeeded(address, user.getEmail(), now);
     }
 
     private PhoneVerification issue(PhoneVerificationRequest request) {

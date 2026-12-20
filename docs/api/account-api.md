@@ -1,7 +1,7 @@
 # 계정·프로필·리뷰·알림 API 명세
 
 > 파생 원본: `docs/superpowers/specs/2026-08-25-getit-design.md` (§7.7, §9.4, §10, §11.3)
-> 요구사항: `docs/requirements/account-requirements.md` (`ACC-*` 46개. 목록의 정본은 그 문서의 매니페스트 표다)
+> 요구사항: `docs/requirements/account-requirements.md` (`ACC-*` 47개. 목록의 정본은 그 문서의 매니페스트 표다)
 > ERD: `docs/erd/getit-erd.md` (`user`, `linked_account`, `notification`, `seller_violation`, `point_transaction` 컬럼의 정본)
 > 형식 정본: `docs/api/trade-api.md` §1 (공통 규약). 이 문서는 그 규약을 그대로 따르고 다시 정의하지 않는다.
 > 작성일: 2026-08-27 · 상태: 동결(freeze)
@@ -493,6 +493,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `phoneNumber` | Y | **`010`으로 시작하는 11자리 숫자.** 위반 시 422 `VALIDATION_FAILED`. 제공자가 그 형식만 받으므로 서버에서 먼저 거른다 |
 | `purpose` | Y | `SIGNUP` \| `CHANGE` \| `PASSWORD_RESET`. 누락은 422 `VALIDATION_FAILED`이고, **목록에 없는 문자열은 400 `MALFORMED_REQUEST`다** — 역직렬화가 먼저 실패해 검증까지 가지 않는다 |
 | `channel` | N | `MOBILE`(기본) \| `PC`. **`PC`일 때만 QR을 발급한다** — QR도 제공자 호출 예산을 쓴다. 목록에 없는 문자열은 `purpose`와 같은 이유로 400 `MALFORMED_REQUEST`다 |
+| `currentPassword` | `CHANGE`만 Y | 회원의 현재 비밀번호(`ACC-PHONE-006`). 없으면 422 `CURRENT_PASSWORD_REQUIRED`, 틀리면 422 `CURRENT_PASSWORD_MISMATCH`(둘 다 `fieldErrors`의 `currentPassword`). 대조 전에 로그인 시도 상한을 세며 넘으면 429 `RATE_LIMITED`다(`ACC-AUTH-009`). `SIGNUP`·`PASSWORD_RESET`은 이 값을 보지 않는다 |
 
 응답 `201 Created`
 
@@ -518,6 +519,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 
 상태·`version` 선행조건
 
+- `CHANGE`는 **현재 비밀번호 대조가 가장 먼저다**(`ACC-PHONE-006`). 아래 번호 선점 검사보다 앞서야 비밀번호를 모르는 사람에게 그 번호의 가입 여부가 드러나지 않는다.
 - `SIGNUP`·`CHANGE`에서 **이미 다른 계정이 인증을 마친 번호**이면 409 `PHONE_NUMBER_TAKEN`이고 어떤 상태도 바꾸지 않는다(`ACC-PHONE-003`). 가입 화면에서 "이미 가입된 번호"를 알리는 것은 정상적인 안내다.
 - `PASSWORD_RESET`은 그 검사를 **하지 않는다.** 여기서 409를 내면 그 번호로 가입한 계정이 있는지가 로그인 전 화면에서 드러난다. 계정 존재 여부는 소유를 증명한 뒤에야 알려 준다(`ACC-PHONE-005`).
 - `CHANGE`에서 본인이 이미 인증한 번호와 같은 번호를 다시 제출하는 것은 허용한다. 확인이 성립할 때까지 기존 `phone_verified_at`은 그대로다.
@@ -539,12 +541,12 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `MALFORMED_REQUEST` | 400 | 본문 파싱 실패, 스키마에 없는 필드, `purpose`·`channel`에 목록에 없는 문자열 |
 | `UNAUTHENTICATED` | 401 | `purpose = CHANGE`인데 토큰 없음·만료 |
 | `PHONE_NUMBER_TAKEN` | 409 | 다른 계정이 이미 인증한 번호(`SIGNUP`·`CHANGE`만) |
-| `VALIDATION_FAILED` | 422 | `phoneNumber` 형식 위반, `purpose` 누락 |
-| `RATE_LIMITED` | 429 | 같은 번호로 3분에 3건 초과, 또는 제공자가 429로 거절(QR 발급) |
+| `VALIDATION_FAILED` | 422 | `phoneNumber` 형식 위반, `purpose` 누락, `CHANGE`의 `currentPassword` 누락·불일치 |
+| `RATE_LIMITED` | 429 | 같은 번호로 3분에 3건 초과, `CHANGE`의 비밀번호 시도 상한 초과(`ACC-AUTH-009`), 또는 제공자가 429로 거절(QR 발급) |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패. 제공자가 400을 준 경우도 여기다(우리가 잘못된 요청을 만든 것이다) |
 | `PROVIDER_UNAVAILABLE` | 503 | 제공자 키가 없거나(`GETIT_OCTOMO_API_KEY` 미설정) 제공자에 닿지 못함. `channel = PC`에서만 발생한다 |
 
-- **요구사항**: ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005
+- **요구사항**: ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005, ACC-PHONE-006
 
 ### POST /api/phone-verifications/{phoneVerificationId}/check
 
@@ -1733,7 +1735,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | `POST /api/auth/refresh` | ACC-AUTH-005, ACC-AUTH-006 |
 | `POST /api/auth/logout` | ACC-AUTH-005, ACC-AUTH-007 |
 | `POST /api/auth/password-reset` | ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-AUTH-009, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
-| `POST /api/phone-verifications` | ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
+| `POST /api/phone-verifications` | ACC-AUTH-009, ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005, ACC-PHONE-006 |
 | `POST /api/phone-verifications/{phoneVerificationId}/check` | ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-004, ACC-PHONE-005 |
 | `GET /api/users/me` | ACC-PROF-001, ACC-PROF-004, ACC-PROF-005, ACC-PROF-006, ACC-REV-006, ACC-VIBE-001, ACC-SANCT-001, ACC-SANCT-004 |
 | `PATCH /api/users/me` | ACC-PROF-002, ACC-PROF-003 |
@@ -1758,7 +1760,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | `GET /api/users/me/notification-settings` | ACC-PUSH-003 (추가 결정 D4) |
 | `PATCH /api/users/me/notification-settings` | ACC-PUSH-003 (추가 결정 D4) |
 
-### 11.2 요구사항 → 구현 지점 (45개 전수)
+### 11.2 요구사항 → 구현 지점 (47개 전수)
 
 | ID | 구현 지점 |
 |---|---|
@@ -1776,6 +1778,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | ACC-PHONE-003 | `POST /api/phone-verifications`의 409 `PHONE_NUMBER_TAKEN`(`SIGNUP`·`CHANGE`만), `POST .../check` 부수효과 4(교체는 확인 성립 시점에만), `POST /api/auth/signup` 부수효과 1 |
 | ACC-PHONE-004 | §3 도입부, `POST .../check` 부수효과 4. 발송 절차 자체는 `AP-NOTIFY-001~003`이 정본 |
 | ACC-PHONE-005 | `POST /api/phone-verifications`의 `purpose` 필드와 목적별 소유·열거 규칙, `POST .../check`의 403(`CHANGE` 타인)과 부수효과 4·5, `POST /api/auth/signup`의 선행조건 네 개와 부수효과 3, `POST /api/auth/password-reset`의 선행조건과 부수효과 2(`PASSWORD_RESET` 소진) |
+| ACC-PHONE-006 | `POST /api/phone-verifications`의 `currentPassword`(`CHANGE`만) — 422 `CURRENT_PASSWORD_REQUIRED`·`CURRENT_PASSWORD_MISMATCH`, 번호 선점 검사보다 앞선 대조, 로그인 시도 상한 공유(429) |
 | ACC-BANK-001 | `GET /api/linked-accounts`(`verified` 최대 1건), §8.1 |
 | ACC-BANK-002 | §8.1 — 정본은 `POST /api/linked-accounts/{linkedAccountId}/verify` |
 | ACC-BANK-003 | §8.1 — 10분 만료, 5회 실패 후 폐기, 기존 인증 계좌 불변 |

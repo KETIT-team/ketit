@@ -24,7 +24,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 /**
  * 휴대전화 인증 두 엔드포인트의 계약. 정본은 docs/api/account-api.md §3이다.
@@ -55,6 +57,7 @@ class PhoneVerificationApiTest {
     private static final String DOMAIN = "@phonemo.test";
     private static final long OWNER = 7101L;
     private static final long OTHER = 7102L;
+    private static final String PASSWORD = "phone-owner-pw1";
 
     @Autowired
     private MockMvc mockMvc;
@@ -66,6 +69,8 @@ class PhoneVerificationApiTest {
     private JdbcClient jdbcClient;
     @Autowired
     private JwtTokenService tokenService;
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     private String ownerToken;
     private String otherToken;
@@ -100,8 +105,9 @@ class PhoneVerificationApiTest {
     private void insertUser(long id, String email) {
         jdbcClient.sql("""
                 INSERT INTO `user` (id, email, password_hash, nickname, created_at, updated_at)
-                VALUES (:id, :email, '$2a$10$notusedinthistest', :nickname, NOW(6), NOW(6))
-                """).param("id", id).param("email", email).param("nickname", "인증" + id).update();
+                VALUES (:id, :email, :hash, :nickname, NOW(6), NOW(6))
+                """).param("id", id).param("email", email).param("hash", passwordEncoder.encode(PASSWORD))
+                .param("nickname", "인증" + id).update();
     }
 
     /** 그 회원이 그 번호를 인증한 상태로 만든다. */
@@ -133,14 +139,22 @@ class PhoneVerificationApiTest {
                 .andReturn().getResponse().getContentAsString();
     }
 
+    /** CHANGE는 현재 비밀번호를 함께 보낸다(ACC-PHONE-006). 다른 목적에는 싣지 않는다. */
     private MockHttpServletRequestBuilder issueRequest(String token, String phone,
             VerificationPurpose purpose, IssueChannel channel) {
+        return issueRequest(token, phone, purpose, channel,
+                purpose == VerificationPurpose.CHANGE ? PASSWORD : null);
+    }
+
+    private MockHttpServletRequestBuilder issueRequest(String token, String phone,
+            VerificationPurpose purpose, IssueChannel channel, String currentPassword) {
         String channelField = channel == null ? "" : ",\"channel\":\"%s\"".formatted(channel.name());
+        String passwordField = currentPassword == null ? "" : ",\"currentPassword\":\"%s\"".formatted(currentPassword);
         MockHttpServletRequestBuilder builder = post("/api/phone-verifications")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"phoneNumber":"%s","purpose":"%s"%s}"""
-                        .formatted(phone, purpose.name(), channelField));
+                        {"phoneNumber":"%s","purpose":"%s"%s%s}"""
+                        .formatted(phone, purpose.name(), channelField, passwordField));
         return token == null ? builder : builder.header("Authorization", "Bearer " + token);
     }
 
@@ -323,6 +337,40 @@ class PhoneVerificationApiTest {
                 .andExpect(status().isUnauthorized());
     }
     // ---- CHANGE — 회원 행을 쓰는 유일한 경로 ---------------------------------
+
+    /**
+     * 번호는 비밀번호를 되찾는 유일한 수단이다(ACC-AUTH-008). 액세스 토큰만으로 번호를 바꿀 수 있으면
+     * 훔친 토큰(만료까지 24시간, ACC-AUTH-005)이 번호 교체 → 재설정을 거쳐 영구 탈취가 된다.
+     */
+    @Test
+    @DisplayName("CHANGE 발급은 현재 비밀번호가 없거나 틀리면 422이고 인증 건을 만들지 않는다")
+    void changeRequiresCurrentPassword() throws Exception {
+        mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, null))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field=='currentPassword' && @.code=='CURRENT_PASSWORD_REQUIRED')]").exists());
+        mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, "not-my-password"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field=='currentPassword' && @.code=='CURRENT_PASSWORD_MISMATCH')]").exists());
+
+        assertThat(verificationRepository.findAll().stream()
+                .filter(v -> v.getPhoneNumber().equals(PHONE))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("CHANGE의 비밀번호 대조는 로그인과 같은 시도 상한을 쓴다 — 토큰으로 비밀번호를 무한정 맞혀 보지 못한다")
+    void changePasswordGuessesShareLoginLimit() throws Exception {
+        RequestPostProcessor attacker = request -> {
+            request.setRemoteAddr("203.0.113.77");
+            return request;
+        };
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, "guess-" + i).with(attacker))
+                    .andExpect(status().isUnprocessableEntity());
+        }
+        mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, PASSWORD).with(attacker))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+    }
 
     @Test
     @DisplayName("CHANGE 확인은 본인만 할 수 있다 — 남의 건이면 403이다")

@@ -78,6 +78,10 @@ export default function PhoneVerificationPanel({
   onInvalidated?: () => void
 }) {
   const [phoneNumber, setPhoneNumber] = useState('')
+  // 번호는 비밀번호를 되찾는 유일한 수단이라 바꿀 때만 현재 비밀번호를 다시 받는다(ACC-PHONE-006).
+  const asksPassword = purpose === 'CHANGE'
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [passwordError, setPasswordError] = useState('')
   const [issued, setIssued] = useState<PhoneVerificationIssued | null>(null)
   const [verifiedNumber, setVerifiedNumber] = useState<string | null>(null)
   const [settledId, setSettledId] = useState<number | null>(null)
@@ -106,21 +110,27 @@ export default function PhoneVerificationPanel({
     event.preventDefault()
     const normalized = normalizePhoneNumber(phoneNumber)
     setPhoneError('')
+    setPasswordError('')
     setCheckError('')
     setMessage('')
     setPendingNotice('')
     setSyncWarning('')
-    if (!phonePattern.test(normalized)) {
-      setPhoneError('휴대전화번호는 010으로 시작하는 숫자 11자리입니다.')
-      return
-    }
+    const badPhone = !phonePattern.test(normalized)
+    const missingPassword = asksPassword && currentPassword === ''
+    if (badPhone) setPhoneError('휴대전화번호는 010으로 시작하는 숫자 11자리입니다.')
+    if (missingPassword) setPasswordError('현재 비밀번호를 입력해주세요.')
+    if (badPhone || missingPassword) return
     setRequesting(true)
     const channel = currentChannel()
     try {
       const next = USE_MOCK_API
         ? previewIssued(channel)
-        : await accountApi.requestPhoneVerification(normalized, purpose, { token, channel })
+        : await accountApi.requestPhoneVerification(normalized, purpose, {
+          token, channel, ...(asksPassword ? { currentPassword } : {}),
+        })
       setPhoneNumber(normalized)
+      // 발급이 끝나면 비밀번호를 들고 있을 까닭이 없다. 새 코드를 다시 받을 때 한 번 더 묻는다.
+      setCurrentPassword('')
       setIssued(next)
       setRemainingSeconds(secondsUntil(next.expiresAt))
       // 발급은 같은 번호·목적의 이전 행을 폐기한다. 이미 넘긴 id가 있으면 그것도 버린다.
@@ -131,7 +141,9 @@ export default function PhoneVerificationPanel({
       }
     } catch (cause) {
       if (cause instanceof ApiError) {
-        setPhoneError(cause.fieldMessage('phoneNumber') ?? errorMessages[cause.code] ?? cause.userMessage)
+        const wrongPassword = cause.fieldMessage('currentPassword')
+        if (wrongPassword) setPasswordError(wrongPassword)
+        else setPhoneError(cause.fieldMessage('phoneNumber') ?? errorMessages[cause.code] ?? cause.userMessage)
       } else setPhoneError('인증 코드를 요청하지 못했습니다.')
     } finally {
       setRequesting(false)
@@ -207,6 +219,17 @@ export default function PhoneVerificationPanel({
           error={phoneError}
           disabled={requesting || checking}
         />
+        {asksPassword && (
+          <TextField
+            label="현재 비밀번호"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            error={passwordError}
+            disabled={requesting || checking}
+          />
+        )}
         <Button type="submit" variant="secondary" busy={requesting} className="w-full">
           {requesting ? '요청 중…' : issued ? '새 코드 다시 받기' : '인증 코드 받기'}
         </Button>
