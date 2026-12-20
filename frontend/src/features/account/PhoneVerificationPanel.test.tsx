@@ -43,9 +43,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function requestFor(number = '01012345678') {
+async function requestFor(number = '01012345678', currentPassword?: string) {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText('휴대전화번호'), number)
+  if (currentPassword !== undefined) await user.type(screen.getByLabelText('현재 비밀번호'), currentPassword)
   await user.click(screen.getByRole('button', { name: '인증 코드 받기' }))
   return user
 }
@@ -125,12 +126,49 @@ describe('PhoneVerificationPanel', () => {
     const onVerified = vi.fn()
     render(<PhoneVerificationPanel purpose="CHANGE" token="access-token" onVerified={onVerified} />)
 
-    const user = await requestFor()
+    const user = await requestFor('01012345678', 'my-password1')
     await user.click(screen.getByRole('button', { name: '인증 확인' }))
 
     expect(check).toHaveBeenCalledWith(91, CODE, { token: 'access-token' })
     expect(onVerified).toHaveBeenCalledWith(91, CODE)
     expect(screen.getByText('휴대전화 인증이 완료되었습니다.')).toBeInTheDocument()
+  })
+
+  // 번호는 비밀번호를 되찾는 유일한 수단이라 바꿀 때 현재 비밀번호를 다시 받는다(ACC-PHONE-006).
+  it('asks the current password only when changing the number, and sends it with the request', async () => {
+    const request = vi.spyOn(accountApi, 'requestPhoneVerification').mockResolvedValue(issued())
+    const { unmount } = render(<PhoneVerificationPanel purpose="SIGNUP" onVerified={vi.fn()} />)
+    expect(screen.queryByLabelText('현재 비밀번호')).not.toBeInTheDocument()
+    unmount()
+
+    render(<PhoneVerificationPanel purpose="CHANGE" token="access-token" onVerified={vi.fn()} />)
+    await requestFor('01012345678', 'my-password1')
+
+    expect(request).toHaveBeenCalledWith('01012345678', 'CHANGE', {
+      token: 'access-token', channel: 'PC', currentPassword: 'my-password1',
+    })
+  })
+
+  it('does not call the server without the current password', async () => {
+    const request = vi.spyOn(accountApi, 'requestPhoneVerification')
+    render(<PhoneVerificationPanel purpose="CHANGE" token="access-token" onVerified={vi.fn()} />)
+
+    await requestFor()
+
+    expect(request).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('현재 비밀번호')).toHaveAccessibleDescription('현재 비밀번호를 입력해주세요.')
+  })
+
+  it('shows a wrong current password under that field', async () => {
+    vi.spyOn(accountApi, 'requestPhoneVerification').mockRejectedValue(new ApiError(422, 'VALIDATION_FAILED', 'invalid', [
+      { field: 'currentPassword', code: 'CURRENT_PASSWORD_MISMATCH', message: '현재 비밀번호가 맞지 않습니다.' },
+    ]))
+    render(<PhoneVerificationPanel purpose="CHANGE" token="access-token" onVerified={vi.fn()} />)
+
+    await requestFor('01012345678', 'wrong-one')
+
+    expect(screen.getByLabelText('현재 비밀번호')).toHaveAccessibleDescription('현재 비밀번호가 맞지 않습니다.')
+    expect(screen.getByLabelText('휴대전화번호')).not.toHaveAccessibleDescription(/비밀번호/)
   })
 
   it('explains a provider outage', async () => {
@@ -151,7 +189,7 @@ describe('PhoneVerificationPanel', () => {
     const onVerified = vi.fn()
     render(<PhoneVerificationPanel purpose="CHANGE" token="token" onVerified={onVerified} />)
 
-    const user = await requestFor()
+    const user = await requestFor('01012345678', 'preview-pw')
     expect(screen.getByText('GETIT 482913')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '인증 확인' }))
 

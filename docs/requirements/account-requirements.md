@@ -54,6 +54,7 @@
 | ACC-PHONE-003 | A verified phone number belongs to exactly one account, and replacing a number swaps the number and verified_at together in one transaction only when the new number is verified. |
 | ACC-PHONE-004 | SMS is dispatched only to a number with verified_at set; without one the web notification is still persisted and no SMS call is made. |
 | ACC-PHONE-005 | A verification is issued for exactly one purpose out of SIGNUP, CHANGE and PASSWORD_RESET, which decides whether it is bound to a member and what consumes it once ownership is proven. |
+| ACC-PHONE-006 | Issuing a CHANGE verification requires the member's current password, checked before any other issuance rule and counted against the login attempt limit; a missing or wrong password issues nothing. |
 | ACC-BANK-001 | Sellers link a bank account for settlement, and a user holds at most one verified account; buyers no longer need one, since refunds are a card cancellation. |
 | ACC-BANK-002 | An account is verified by a 1 KRW transfer whose 4-digit code the user submits back, and only a successful check records verified_at. |
 | ACC-BANK-003 | The verification code lives 10 minutes and is discarded after 5 failed checks, and a discarded or expired code leaves the previously verified account untouched. |
@@ -160,6 +161,12 @@
   - 소유 확인을 마친 건은 **확인 시각으로부터 10분 안에** 소진해야 한다. 지나면 소진할 수 없고 새로 발급받아야 한다. 만료 판정의 기준이 발급 시각이 아니라 확인 시각인 것은, 확인까지 쓴 시간과 그 다음 화면을 채우는 시간이 서로 다른 일이기 때문이다.
   - 발급 시점에 **이미 다른 계정이 인증을 마친 번호**인지 보는 것은 `SIGNUP`과 `CHANGE`뿐이고, 그 경우는 충돌(409)이며 어떤 상태도 바꾸지 않는다(`ACC-PHONE-003`). `PASSWORD_RESET`은 이 검사를 하지 않는다 — 여기서 409를 내면 그 번호로 가입한 계정이 있는지가 로그인 전 화면에서 드러난다. 가입 화면에서 "이미 가입된 번호"를 알리는 것은 반대로 정상적인 안내다. 숨기면 회원이 중복 가입을 시도하다 막힌다.
   - 같은 번호·같은 목적으로 새로 발급하면 이전 미소진 건은 소진 처리되어 밀려난다. 살아 있는 건은 목적당 항상 최대 1개다.
+- **ACC-PHONE-006** `CHANGE` 인증 건은 회원의 현재 비밀번호를 함께 받아야 발급한다.
+  - **번호는 비밀번호를 되찾는 유일한 수단이다**(`ACC-AUTH-008`). 로그인 상태만으로 번호를 바꿀 수 있으면, 훔친 액세스 토큰(만료까지 폐기할 수 없다, `ACC-AUTH-005`)이 번호 교체 → 재설정을 거쳐 영구 탈취가 된다. 비밀번호는 그 토큰만으로는 알 수 없는 것이다.
+  - 다른 발급 규칙보다 먼저 본다. 번호 선점(409, `ACC-PHONE-003`)보다 앞서야 비밀번호를 모르는 사람에게 그 번호의 가입 여부를 알려 주지 않는다.
+  - 대조 전에 로그인과 같은 시도 상한을 센다(`ACC-AUTH-009`). 세지 않으면 이 경로가 토큰을 쥔 사람의 무제한 비밀번호 대입 창구가 된다.
+  - 없거나 틀린 비밀번호는 422이며 인증 건을 만들지 않는다. 401이 아닌 것은 의도다 — 토큰은 유효하고, 401은 클라이언트가 세션 만료로 읽는다.
+  - `SIGNUP`·`PASSWORD_RESET`은 이 값을 보지 않는다. 둘 다 로그인 전 경로이고 대조할 회원이 없다.
 
 ## 5-2. 계좌 연결(1원 인증) 요구사항
 
@@ -328,6 +335,7 @@
 | AC-ACC-PHONE-003 | 회원 A가 인증을 마친 번호와 회원 B | B가 같은 번호로 인증을 시도하고, 이어서 A가 다른 번호로 교체 | B의 요청은 409이고 A의 verified_at 불변. A의 교체는 새 번호의 소유 확인이 성립하는 순간에만 phone_number와 verified_at을 한 트랜잭션에서 함께 바꾸고, 그 전까지 A는 이전 번호로 인증된 상태를 유지 |
 | AC-ACC-PHONE-004 | 인증된 번호가 없는 회원과 인증된 번호가 있는 회원 | 두 회원 각각에게 자동구매 체결 알림이 발생 | 두 회원 모두 notification 1건 저장. 인증된 번호가 없는 회원에 대한 SMS 발송 호출 0회, 있는 회원에 대해 1회. 두 경우 모두 payment·order 상태 동일 |
 | AC-ACC-PHONE-005 | 같은 번호에 대한 SIGNUP·CHANGE·PASSWORD_RESET 인증 건과, 회원 A·B | 세 목적으로 각각 발급받아 확인을 마치고, B가 A의 CHANGE 건에 확인을 요청하며, 확인 후 10분이 지난 SIGNUP 건으로 가입을 시도 | CHANGE 건만 user_id가 채워지고 확인 성립 즉시 A의 번호와 verified_at이 바뀌며 건이 소진됨. SIGNUP·PASSWORD_RESET 건은 user_id NULL이고 확인만으로 user UPDATE 0건. B의 요청은 403이고 A의 인증 건 불변. 10분이 지난 SIGNUP 건의 가입은 409이고 user 미생성. 이미 다른 계정이 인증한 번호로의 발급은 SIGNUP·CHANGE만 409이고 PASSWORD_RESET은 201 |
+| AC-ACC-PHONE-006 | 현재 비밀번호를 아는 회원 A의 토큰 | `CHANGE` 발급을 비밀번호 없이, 틀린 비밀번호로, 맞는 비밀번호로 각각 요청하고, 다른 주소에서 틀린 비밀번호로 10번 요청한 뒤 맞는 비밀번호로 요청 | 앞의 둘은 422(`currentPassword`의 `CURRENT_PASSWORD_REQUIRED`·`CURRENT_PASSWORD_MISMATCH`)이고 `phone_verification` 0건, 셋째는 201. 다른 주소의 11번째 요청은 비밀번호가 맞아도 429 `RATE_LIMITED`이고 인증 건을 만들지 않음 |
 | AC-ACC-BANK-001 | 인증 계좌가 없는 판매자 1명 | 계좌 A를 연결해 인증을 마친 뒤 계좌 B를 연결해 인증을 마침 | 어느 시점에도 그 회원의 인증 완료 `linked_account`는 1건뿐이고, 최종 인증 계좌는 B이며, 정산 수령처로만 쓰임(환불은 이 계좌를 쓰지 않음) |
 | AC-ACC-BANK-002 | 계좌번호를 제출한 회원 | 1원 송금으로 받은 4자리 코드를 제출하고, 별도 회원은 코드를 제출하지 않은 채로 둠 | 코드 검증에 성공한 회원만 `verified_at` 기록, 미제출 회원은 `verified_at` NULL이고 인증 완료 계좌 0건, `holder_name`은 금융망 응답값으로 저장되고 사용자 지정값은 반영되지 않음 |
 | AC-ACC-BANK-003 | 발급된 4자리 인증코드와, 이미 인증을 마친 계좌 A를 가진 회원 | 10분 경과 후 제출, 그리고 별도 코드로 5회 오답 뒤 정답 제출 | 두 경우 모두 검증 실패이고 새 계좌의 `verified_at` NULL, 5회 실패한 코드는 폐기되어 정답으로도 통과하지 않음, 두 경우 모두 계좌 A의 인증은 그대로 유효 |

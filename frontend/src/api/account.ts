@@ -76,17 +76,23 @@ export const accountApi = {
   },
   deleteProfileImage: (token: string) => apiRequest<void>('/api/users/me/profile-image', { method: 'DELETE', token }),
   /**
-   * 인증 발급. purpose가 CHANGE일 때만 토큰이 필요하다 — 가입과 비밀번호 찾기는 로그인 전 경로다.
-   * channel은 QR이 필요할 때만 'PC'로 보낸다. QR 발급도 제공자 호출 예산을 쓴다.
+   * 인증 발급. purpose가 CHANGE일 때만 토큰과 현재 비밀번호가 필요하다(ACC-PHONE-006) — 가입과
+   * 비밀번호 찾기는 로그인 전 경로다. channel은 QR이 필요할 때만 'PC'로 보낸다. QR 발급도 제공자
+   * 호출 예산을 쓴다.
    */
   requestPhoneVerification: (
     phoneNumber: string,
     purpose: VerificationPurpose,
-    options: { token?: string; channel?: 'MOBILE' | 'PC' } = {},
+    options: { token?: string; channel?: 'MOBILE' | 'PC'; currentPassword?: string } = {},
   ) => apiRequest<PhoneVerificationIssued>('/api/phone-verifications', {
     method: 'POST',
     token: options.token,
-    body: { phoneNumber, purpose, ...(options.channel ? { channel: options.channel } : {}) },
+    body: {
+      phoneNumber,
+      purpose,
+      ...(options.channel ? { channel: options.channel } : {}),
+      ...(purpose === 'CHANGE' && options.currentPassword !== undefined ? { currentPassword: options.currentPassword } : {}),
+    },
   }),
   /**
    * 소유 확인. 사용자가 문자를 보낸 뒤 버튼을 누를 때만 호출한다 — 폴링하지 않는다.
