@@ -35,6 +35,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 카드가 긁힌 <b>뒤에</b> 결과를 잃은 결제의 복구({@code AP-PAY-006~008}·{@code AP-REC-002}).
@@ -62,6 +64,7 @@ class PaymentRecoveryTest {
     @Autowired private AgentRepository agents;
     @Autowired private OrderRepository orders;
     @Autowired private RefundRepository refunds;
+    @Autowired private PlatformTransactionManager transactionManager;
 
     @MockitoBean private CardPaymentGateway gateway;
     @MockitoBean private ChatRoomService chat;
@@ -275,6 +278,78 @@ class PaymentRecoveryTest {
         finalizer.finalizeSuccess(payment, "pk-list-price", Instant.now());
 
         assertThat(offerStatus(offer)).isEqualTo("ACCEPTED");
+    }
+
+    // ---- 미확정 전환과 성공 확정의 경합 ------------------------------------------
+
+    /**
+     * 유예는 승인을 <b>발행한 시각</b>부터 잰다. 자동구매 재개(AP-REC-002)는 오래전에 만든 미발행 결제에 마커를
+     * 이제 막 커밋하고 승인을 보낸다 — 만든 시각으로 재면 응답을 기다리는 바로 그 결제를 미확정으로 끌어간다.
+     */
+    @Test
+    @DisplayName("오래전에 만들었어도 방금 승인을 보낸 결제는 미확정 스캔이 건드리지 않는다")
+    void justIssuedOldPaymentIsLeftToItsRequest() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = agentPayment(listing);
+        jdbc.sql("UPDATE payment SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR) WHERE id = :id")
+                .param("id", payment).update();
+        finalizer.commitIdempotencyMarker(payment);
+
+        new ReconciliationScheduler(payments, finalizer, orchestrator, gateway).reconcileIssuedUnsettled();
+
+        assertThat(payments.findById(payment).orElseThrow().getStatus()).isEqualTo(PaymentStatus.REQUESTED);
+    }
+
+    /**
+     * 미확정 전환은 읽고-고쳐-쓰기다. 잠그지 않고 읽으면 성공 확정이 커밋되기 직전의 REQUESTED를 보고 통과한 뒤,
+     * 커밋된 SUCCEEDED 위에 UNKNOWN을 쓴다 — 엔터티 전체를 쓰므로 승인 키까지 지워진다. 그 결제는 주문이 있는
+     * 채로 다시 대사에 오른다.
+     */
+    @Test
+    @DisplayName("성공 확정이 커밋되는 순간 겹친 미확정 전환은 SUCCEEDED와 승인 키를 덮어쓰지 않는다")
+    void markUnknownDoesNotOverwriteConcurrentSuccess() throws Exception {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = agentPayment(listing);
+        finalizer.commitIdempotencyMarker(payment);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<?> late = tx.execute(status -> {
+                jdbc.sql("UPDATE payment SET status = 'SUCCEEDED', provider_payment_key = 'pk-won' WHERE id = :id")
+                        .param("id", payment).update();
+                java.util.concurrent.Future<?> started = pool.submit(() -> finalizer.markUnknown(payment, Instant.now()));
+                awaitLockWaitOnPayment();
+                return started;
+            });
+            late.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        Payment after = payments.findById(payment).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(after.getProviderPaymentKey()).isEqualTo("pk-won");
+    }
+
+    private void awaitLockWaitOnPayment() {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbc.sql("""
+                            SELECT COUNT(*) FROM performance_schema.data_lock_waits w
+                            JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                            WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'payment'
+                            """).query(Integer.class).single();
+            if (waiting > 0) {
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        throw new AssertionError("미확정 전환이 payment 행 잠금을 기다리지 않았다");
     }
 
     // ---- 도우미 -------------------------------------------------------------

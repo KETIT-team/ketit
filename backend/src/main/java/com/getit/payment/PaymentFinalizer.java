@@ -292,7 +292,9 @@ public class PaymentFinalizer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markUnknown(Long paymentId, Instant now) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        // 잠그고 읽는다. 평범한 조회는 성공 확정이 커밋되기 직전의 REQUESTED를 보여 주고, 이 트랜잭션은 그
+        // 판단으로 커밋된 SUCCEEDED 위에 UNKNOWN을 쓴다 — 엔터티 전체를 쓰므로 승인 키까지 지워진다.
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
         if (payment.getStatus().isTerminal()) {
             return;
         }
@@ -312,7 +314,7 @@ public class PaymentFinalizer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markUnderReview(Long paymentId, Instant now) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();  // markUnknown과 같은 이유
         if (payment.getStatus().isTerminal()) {
             return;
         }
