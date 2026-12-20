@@ -213,7 +213,10 @@ public class PhoneVerificationService {
      * 403은 호출자가 낸다.
      */
     private PhoneVerification beginCheck(Long verificationId, String code) {
-        PhoneVerification verification = verificationRepository.findById(verificationId)
+        // 배타 잠금으로 읽는다. 평범한 조회면 동시에 들어온 시도들이 같은 check_count를 읽고 각자 +1을
+        // 써서 증가가 사라진다 — 30건을 한꺼번에 보내면 30건 모두 코드가 대조됐다(상한 10, ACC-PHONE-002).
+        // 잠금 구간 안에서 제공자를 부르지 않는다. 조회는 이 트랜잭션이 커밋된 뒤다.
+        PhoneVerification verification = verificationRepository.findByIdForUpdate(verificationId)
                 .orElseThrow(PhoneErrors::verificationNotFound);
 
         // 이 경로는 permitAll이다. CHANGE만 대상 회원이 정해져 있으므로 여기서 본인을 강제한다 —
@@ -257,7 +260,8 @@ public class PhoneVerificationService {
      * 소진했을 수 있고, 그때는 소진된 건과 똑같이 굴어야 한다.
      */
     private PhoneCheckResponse finishCheck(Long verificationId, boolean delivered) {
-        PhoneVerification verification = verificationRepository.findById(verificationId)
+        // 같은 이유로 잠근다. 두 확인이 함께 "도착함"을 받으면 둘 다 성립시키고 CHANGE의 번호 교체를 두 번 한다.
+        PhoneVerification verification = verificationRepository.findByIdForUpdate(verificationId)
                 .orElseThrow(PhoneErrors::verificationNotFound);
 
         if (verification.isVerified()) {
