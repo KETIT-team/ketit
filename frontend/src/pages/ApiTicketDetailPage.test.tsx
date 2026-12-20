@@ -186,6 +186,39 @@ describe('ApiTicketDetailPage', () => {
     expect(screen.getByText('전달').nextElementSibling).toHaveTextContent('배송')
   })
 
+  describe('예약 중인 매물', () => {
+    // 가격제안이 수락되면 매물은 그 구매자에게 10분 예약된다(OFFER-RESV-001). 알림을 놓치고 매물 화면으로 온
+    // 그 구매자에게 "구매할 수 없어요"만 보이면, 결제할 수 있는 시간에 결제할 길을 잃는다.
+    function mockReserved(offers: unknown[]) {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input)
+        const payload = url.includes('/api/price-offers') ? { items: offers, hasNext: false, nextCursor: null }
+          : url.includes('/api/listings/') ? { ...listing, status: 'RESERVED', offerAvailable: false, remainingOfferCount: null } : performance
+        return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      })
+    }
+    const accepted = {
+      priceOfferId: 31, listingId: 5121, buyerId: 7, buyerNickname: '나', buyerReviewScore: null, offeredPrice: 100000,
+      status: 'ACCEPTED', expiresAt: new Date(Date.now() + 6 * 60_000).toISOString(), createdAt: '2026-09-03T10:00:00+09:00', updatedAt: '2026-09-03T10:00:00+09:00',
+    }
+
+    it('수락된 제안의 구매자에게는 제안가 결제로 가는 길을 준다', async () => {
+      mockReserved([accepted])
+      renderPage()
+      const pay = await screen.findByRole('link', { name: /제안가 결제하기/ })
+      expect(pay).toHaveAttribute('href', '/checkout/5121?priceOfferId=31')
+      expect(screen.getByText(/내 가격제안이 수락됐어요/)).toBeInTheDocument()
+      expect(screen.queryByText(/구매할 수 없어요/)).not.toBeInTheDocument()
+    })
+
+    it('결제 시한이 지난 제안이나 다른 사람의 예약이면 그대로 막는다', async () => {
+      mockReserved([{ ...accepted, expiresAt: new Date(Date.now() - 60_000).toISOString() }])
+      renderPage()
+      expect(await screen.findByText('현재 예약 중 상태라 구매할 수 없어요.')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: /제안가 결제하기/ })).not.toBeInTheDocument()
+    })
+  })
+
   it('does not expose purchase or offer actions for a sold listing', async () => {
     mockApi({ status: 'SOLD', offerAvailable: false, remainingOfferCount: null })
     renderPage()
