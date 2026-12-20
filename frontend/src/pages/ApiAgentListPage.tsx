@@ -15,7 +15,7 @@ import AgentEndedCard from '../features/agents/AgentEndedCard'
 import { PlusIcon } from '../AppShell/icons'
 import { recordAt, sessionAt } from '../features/common/datetime'
 import { afterRegistration } from '../features/agents/agentRegistered'
-import { extensionBlockedMessages, planExtension } from '../features/agents/agentExtension'
+import { extensionBlockedMessages, planExtension, planRecreate, recreateBlockedMessages } from '../features/agents/agentExtension'
 import { ONE_PER_PERFORMANCE_CODE, ONE_PER_PERFORMANCE_MESSAGE } from '../features/agents/agentLimit'
 
 const RUNNING = new Set<AutomaticPurchase['status']>(['ACTIVE', 'PAYMENT_PENDING'])
@@ -128,15 +128,15 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
       const page = await allAgents(token)
       const ids = [...new Set(page.items.map((item) => item.performanceId))]
       const performances = await Promise.all(ids.map((id) => catalogApi.performance(id)))
-      const withSession = [...new Set(page.items.filter((item) => item.sessionId !== null).map((item) => item.performanceId))]
-      const sessionMaps = await Promise.all(withSession.map((id) => sessionStarts(id)))
+      // 회차를 걸지 않은 자동구매도 공연 마지막 회차를 안다 — 연장·재등록의 만료 상한이다(AP-REG-003).
+      const sessionMaps = await Promise.all(ids.map((id) => sessionStarts(id)))
       const nextStarts: Record<string, string> = {}
       const nextFinals: Record<number, string> = {}
       sessionMaps.forEach((map, index) => {
         for (const [sessionId, startsAt] of Object.entries(map)) {
-          nextStarts[`${withSession[index]}:${sessionId}`] = startsAt
-          const final = nextFinals[withSession[index]]
-          if (!final || Date.parse(startsAt) > Date.parse(final)) nextFinals[withSession[index]] = startsAt
+          nextStarts[`${ids[index]}:${sessionId}`] = startsAt
+          const final = nextFinals[ids[index]]
+          if (!final || Date.parse(startsAt) > Date.parse(final)) nextFinals[ids[index]] = startsAt
         }
       })
       setItems(page.items)
@@ -161,6 +161,12 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
     return venues[item.performanceId] ? `${when} · ${venues[item.performanceId]}` : when
   }
 
+  /** 재등록 버튼 대신 적을 이유. 카드는 목록 타이머의 `now`로 그리고, 누를 때는 `mutate`가 다시 잰다. */
+  const recreateBlockedOf = (item: AutomaticPurchase) => {
+    const plan = planRecreate(now, finals[item.performanceId], startsOf(item))
+    return plan.ok ? null : recreateBlockedMessages[plan.reason]
+  }
+
   /** 재등록은 성공하거나 확정 거절될 때까지 본문과 멱등키를 함께 붙들고 있는다. */
   const recreateAttempt = useRef<{ id: number; body: { expiresAt: string }; key: string } | null>(null)
 
@@ -172,18 +178,19 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
     // eslint-disable-next-line react/purity
     const extension = action === 'extend' ? planExtension(item.expiresAt, Date.now(), finals[item.performanceId]) : null
     if (extension && !extension.ok) { setError(null); setNotice(extensionBlockedMessages[extension.reason]); return }
+    // 재등록 만료도 누른 시각으로 잰다. 카드가 버튼을 감췄더라도 목록이 1분마다만 갱신되니 여기서 한 번 더 본다.
+    // eslint-disable-next-line react/purity
+    const recreatePlan = action === 'recreate' ? planRecreate(Date.now(), finals[item.performanceId], startsOf(item)) : null
+    if (recreatePlan && !recreatePlan.ok) { setError(null); setNotice(recreateBlockedMessages[recreatePlan.reason]); return }
     setBusyId(id); setError(null)
     try {
       if (action === 'cancel') await tradeApi.cancelAutomaticPurchase(token, id, item.version)
-      // The expiry is intentionally based on the click time, not render time.
-      // eslint-disable-next-line react/purity
-      const nextExpiry = new Date(Date.now() + 60 * 60_000).toISOString()
       if (extension?.ok) await tradeApi.extendAutomaticPurchase(token, id, { version: item.version, expiresAt: extension.expiresAt.toISOString() })
-      if (action === 'recreate') {
+      if (recreatePlan?.ok) {
         // 만료 시각이 클릭 시각 기준이라 재시도마다 본문이 달라진다. 본문과 키를 함께 붙들어
         // 두지 않으면 결과를 모르는 재시도가 자동구매를 두 건 만든다(서버는 본문 해시도 본다).
         const held = recreateAttempt.current
-        const attempt = held?.id === id ? held : { id, body: { expiresAt: nextExpiry }, key: createIdempotencyKey() }
+        const attempt = held?.id === id ? held : { id, body: { expiresAt: recreatePlan.expiresAt.toISOString() }, key: createIdempotencyKey() }
         recreateAttempt.current = attempt
         const recreated = await tradeApi.recreateAutomaticPurchase(token, id, attempt.body, attempt.key)
         recreateAttempt.current = null
@@ -291,6 +298,7 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
               return <AgentEndedCard key={item.id} agent={item} title={title} busy={busyId === item.id}
                 eventInfo={eventInfoOf(item)}
                 recreated={item.recreated === true || recreatedSources.has(item.id)} onRecreate={() => void mutate(item.id, 'recreate')}
+                recreateBlocked={recreateBlockedOf(item)}
                 onHide={() => setHideTarget(item)} />
             })}
             {tab === 'running' && showCreateAction && <Link to="/agents/new"
