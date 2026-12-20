@@ -1965,7 +1965,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 - `CONFIRMED`를 받는 여덟 번째 화살표는 `ESCROW-STATE-006`이 확정했고, 정산 이체를 공연 시작 +24시간까지 미루는 `ESCROW-STATE-009`가 그 창을 실제로 열어 준다. 정본 서술은 `docs/api/order-api.md` §6.3이다.
 - 공연 시작 +24시간(`sessionStartsAt + 24h`)을 지났으면 상태와 무관하게 409 `AUTO_CONFIRM_PASSED`다. 없는 기능(404)이 아니라 시한이 지난 상태 충돌이다(AP-ORDER-003, `ESCROW-DISPUTE-005`).
-- `CONFIRMED` 주문의 `settlement` 외부 이체가 이미 실행되었으면 409 `SETTLEMENT_ALREADY_TRANSFERRED`다. 판매자에게 나간 돈을 되찾을 수단이 없다.
+- `CONFIRMED` 주문의 `settlement` 외부 이체가 이미 실행되었으면 409 `SETTLEMENT_ALREADY_TRANSFERRED`다. 판매자에게 나간 돈을 되찾을 수단이 없다. 접수는 주문 행을 잠그고 판단하고 이체 선점도 같은 행을 먼저 잠그므로, 시한 직전에 둘이 겹치면 먼저 잠근 쪽이 이긴다(ERD §5.5 "이체 발행 선점").
 - 같은 주문에 `OPEN` 분쟁이 있으면 409 `DISPUTE_ALREADY_OPEN`, `RESOLVED` 분쟁이 있으면 409 `DISPUTE_ALREADY_RESOLVED`다. 주문당 분쟁은 이력을 통틀어 하나이며 심사 결과를 뒤집는 경로를 만들지 않는다(`ESCROW-DISPUTE-004`).
 - `version` 불일치는 409 `VERSION_CONFLICT`다.
 
@@ -2190,6 +2190,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
    - **벌금·보증금·잔액 차감·추가 금전 공제는 없고 `review_score`도 직접 차감하지 않는다.**
    - 임시 정지가 끝나면 매물은 자동 재판매되지 않는다. 판매자가 판매자 소유 매물 변경 계약(자동구매 엔드포인트 집합 밖)으로 **직접, 항상 수동으로** 재활성화한다.
 3. 다른 사유(`TICKET_NOT_DELIVERED` 등)의 `BUYER_WON`은 제재를 기록하지 않는다(`sanction: null`). 판매자 위반 유형은 `FALSE_ADJACENCY` 하나뿐이다.
+4. 조기 확정으로 만든 `settlement REQUESTED`는 같은 트랜잭션에서 닫는다. 이체 전이면 `FAILED`다. 이체를 이미 발행했으면 정산과 환불을 둘 다 `REVIEW_REQUIRED`로 두어 환불을 자동으로 보내지 않는다(응답의 `refund.state`가 `REVIEW_REQUIRED`). 같은 거래에 정산과 환불이 둘 다 나가지 않게 사람이 판매자 회수와 함께 정하며, 구매자·판매자 알림도 "운영팀이 확인한 뒤"로 바뀐다.
    - 판매자 귀책 사유(`TICKET_NOT_DELIVERED`·`TICKET_INFO_MISMATCH`·`UNUSABLE_OR_DUPLICATE_TICKET`·`FALSE_FACE_VALUE`)이면 같은 트랜잭션에 `cancellation_penalty REQUESTED`(`amount = floor(order.total_amount × 0.1)`, `provider_idempotency_key` 커밋)를 기록한다. 판매자 취소와 같은 행이며 청구·복구·구매자 포인트 적립도 같다(`ESCROW-PT-001`~`004`). 판매자 판정 알림에 그 금액을 적는다.
    - `FALSE_ADJACENCY`(판매 정지로 처벌)와 `OTHER`(귀책 불명)에는 페널티가 없다.
 4. 커밋 이후 DB 트랜잭션 밖에서 `POST /v1/payments/{paymentKey}/cancel(cancelReason)`을 한 번 호출해 원 결제를 전액 취소한다(`payment.provider_payment_key`가 대상). **구매자의 계좌 연결 여부는 무관하며 보류 개념이 없다**(AP-PAY-011).

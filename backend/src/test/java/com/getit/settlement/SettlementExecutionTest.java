@@ -276,13 +276,15 @@ class SettlementExecutionTest {
                         ProviderOutcome.SUCCEEDED, "tx-1", false));
 
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            // 두 실행을 같은 출발선에 세운다. 선점은 주문 행을 먼저 잠그므로(분쟁 접수와 직렬화) 그 행을 쥐고
+            // 둘 다 기다리게 한다. 둘 다 "아직 안 보냈다"를 읽은 뒤라, 진 쪽은 선점 문장의 조건이 막아야 한다.
             List<Future<?>> racers = new TransactionTemplate(transactionManager).execute(tx -> {
-                jdbcClient.sql("SELECT id FROM settlement WHERE id = :id FOR UPDATE")
-                        .param("id", settlementId).query(Long.class).single();
+                jdbcClient.sql("SELECT id FROM `order` WHERE id = :id FOR UPDATE")
+                        .param("id", orderId).query(Long.class).single();
                 List<Future<?>> started = List.of(
                         pool.submit(() -> executor.execute(settlementId)),
                         pool.submit(() -> executor.execute(settlementId)));
-                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnSettlementRow() == 2);
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnRow("order") == 2);
                 return started;
             });
             for (Future<?> racer : racers) {
@@ -558,14 +560,15 @@ class SettlementExecutionTest {
     }
 
     /** 정산 행의 잠금을 기다리며 멈춰 있는 트랜잭션 수. */
-    private int waitingOnSettlementRow() {
+    private int waitingOnRow(String table) {
         return jdbcClient.sql("""
                         SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
                         FROM performance_schema.data_lock_waits w
                         JOIN performance_schema.data_locks l
                           ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
-                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'settlement'
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = :table
                         """)
+                .param("table", table)
                 .query(Integer.class).single();
     }
 
