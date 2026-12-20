@@ -362,6 +362,14 @@ describe('order chat', () => {
     expect(await findOrderRoom('token', 9107)).toBe(7781)
     expect(chatWorkspace.rooms).toHaveBeenLastCalledWith('token', 'next')
   })
+  it('finds the order room among rooms the user deleted from the list', async () => {
+    // 삭제는 거래가 끝난 방을 내 목록에서만 빼는 것이다(OFFER-CHAT-011). 주문 화면의 채팅 버튼은 그 방에도 가야 한다.
+    vi.spyOn(chatWorkspace, 'rooms')
+      .mockResolvedValueOnce({ items: [], hasNext: false, nextCursor: null })
+      .mockResolvedValueOnce({ items: [{ roomId: 7790, orderId: 9200 } as never], hasNext: false, nextCursor: null })
+    expect(await findOrderRoom('token', 9200)).toBe(7790)
+    expect(chatWorkspace.rooms).toHaveBeenLastCalledWith('token', undefined, true)
+  })
   it('reports missing order room without creating one', async () => {
     vi.spyOn(chatWorkspace, 'rooms').mockResolvedValue({ items: [], hasNext: false, nextCursor: null })
     await expect(findOrderRoom('token', 123)).rejects.toMatchObject({ status: 404 })
