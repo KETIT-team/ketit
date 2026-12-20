@@ -71,6 +71,7 @@ public class PurchaseClaimService {
             throw PurchaseErrors.selfPurchaseForbidden();
         }
         requireStatus(listingId, "AVAILABLE");
+        requireSessionNotStarted(listing);
         requireDeliveryOffered(listing, input.deliveryMethod());
 
         int unitPrice = DutchPricer.unitPriceOf(listing, now);
@@ -97,12 +98,28 @@ public class PurchaseClaimService {
 
         requireStatus(offer.listingId(), "RESERVED");
         requireReservedFor(offer.listingId(), buyerId, now);
+        requireSessionNotStarted(listing);
         requireDeliveryOffered(listing, input.deliveryMethod());
 
         return claim(listing, buyerId, offer.unitPrice(), input, priceOfferId, "RESERVED");
     }
 
     // ---- 공통 -----------------------------------------------------------
+
+    /**
+     * 시작한 공연의 표는 팔지 않는다 — 자동구매 선점({@code MatchClaimService})과 같은 조건이다.
+     *
+     * <p>회차가 지난 매물을 숨기는 스케줄러({@code LIST-STATE-008})만 믿으면 두 틈이 남는다. 그 스케줄러는
+     * {@code AVAILABLE}만 숨기므로 회차 직전에 수락된 제안의 {@code RESERVED} 매물은 예약 창(10분)이 끝날 때까지
+     * 결제할 수 있고, {@code AVAILABLE}도 다음 주기까지는 살 수 있다. 그렇게 만든 주문은 자동확정 시한(시작
+     * +24시간)이 이미 지나 있거나 코앞이라 구매자의 분쟁 기간이 사라진다. 매물 잠금을 쥔 채 보므로 판정과
+     * 선점 사이에 틈이 없다.
+     */
+    private void requireSessionNotStarted(ListingRow listing) {
+        if (matchingRepository.findPerformanceIdOfUpcomingSession(listing.sessionId()).isEmpty()) {
+            throw PurchaseErrors.listingNotAvailable();
+        }
+    }
 
     private Claim claim(
             ListingRow listing,
