@@ -8,6 +8,7 @@ Jira: S15P21B105-59. 근거: OFFER-OFFER-001~013, OFFER-RESV-001~007, offer-chat
 
 - `PriceOfferService`(BE-2가 호출)는 `PriceOfferContract`가 구현하고 `OfferService`에 위임한다. 접점 빈을 따로 둔 이유는 BE-2 테스트가 접점을 `@MockitoBean`으로 바꿔도 이 패키지의 빈이 함께 바뀌지 않게 하기 위해서다. `requirePayable`은 403 `FORBIDDEN`·404 `PRICE_OFFER_NOT_FOUND`·409 `PRICE_OFFER_NOT_PAYABLE`·409 `RESERVATION_EXPIRED`를 낸다(trade-api.md §4). `markPaid`는 `expires_at`을 보지 않는다 — 대사로 늦게 확정된 결제도 `PAID`가 맞다(OFFER-RESV-007).
 - OFFER-OFFER-013(수락 외 경로로 매물이 `AVAILABLE`을 벗어나면 같은 트랜잭션에서 남은 `PENDING` 거절)은 `contract.ListingUnavailableEvent`로 받는다. 발행 지점은 매물 숨김·영구 삭제·회차 경과 비활성(BE-3)과 `MatchClaimService`·`PurchaseClaimService`의 `AVAILABLE → PAYMENT_PENDING` 전이(BE-2, 이 티켓에서 한 줄씩 추가)다. `@EventListener`는 발행 스레드에서 동기로 실행되어 발행 트랜잭션에 합류한다.
+- OFFER-OFFER-015(매물 수정으로 조건을 잃은 `PENDING`만 거절)는 `contract.ListingTermsChangedEvent`로 받는다. 발행 지점은 `ListingService.update`(설명 단독 수정 제외)이고 매칭 재실행보다 먼저다. 수락도 같은 조건(`stillFits`)을 다시 본다.
 - WebSocket `PRICE_OFFER_EVENT`는 커밋 뒤 `/sub/listings/{listingId}/price-offers`(판매자)와 `/sub/price-offers/{priceOfferId}`(구매자)에 발행한다. 구독 인가는 `chat.ChatStompInterceptor`가 `OfferSubscriptionGuard`로 확인한다.
 
 ## 예약 만료

@@ -13,7 +13,7 @@ GETIT은 티켓 중고거래 플랫폼이다. 일반거래·더치옥션·조건
 | [`requirements/escrow-order-requirements.md`](requirements/escrow-order-requirements.md) | 주문 생명주기와 수동구매·제안가 결제 요구사항 36개 `ESCROW-*`, 분쟁, 금액 계산, 취소 페널티·포인트 | 주문 상태 전이, 분쟁, 에스크로 금액, 판매자 취소 페널티. **HTTP 오류코드 관례(§1.2)도 여기** |
 | [`requirements/account-requirements.md`](requirements/account-requirements.md) | 회원·인증·프로필·리뷰·알림함·판매자 제재 요구사항 46개 `ACC-*` | 로그인, 휴대전화 인증, 신뢰점수, 제재 표시 |
 | [`requirements/listing-requirements.md`](requirements/listing-requirements.md) | 매물 등록·수정·좌석·배송·더치옥션·홈 DUTCH·홈 최신 매물·티켓 OCR 자동 채움 요구사항 44개 `LIST-*`(등록에는 판매자 인증 계좌가 필요하다) | 매물 등록 폼, 매물 상태 전이, 더치 가격·홈 노출 규칙, OCR 자동 채움 |
-| [`requirements/offer-chat-requirements.md`](requirements/offer-chat-requirements.md) | 채팅방·가격제안·10분 예약 요구사항 31개 `OFFER-*`. 채팅방은 결제(주문 생성) 시점에만 만들어진다 — 결제 전 협상은 가격제안만으로 한다(2026-09-01 개정) | 채팅, 가격제안, 수락 후 결제 권한 |
+| [`requirements/offer-chat-requirements.md`](requirements/offer-chat-requirements.md) | 채팅방·가격제안·10분 예약 요구사항 32개 `OFFER-*`. 채팅방은 결제(주문 생성) 시점에만 만들어진다 — 결제 전 협상은 가격제안만으로 한다(2026-09-01 개정) | 채팅, 가격제안, 수락 후 결제 권한 |
 | [`requirements/search-requirements.md`](requirements/search-requirements.md) | 검색 필터·정렬·검색 챗봇 요구사항 44개 `SRCH-*`. 줄거리·분위기 주제를 공연 집합으로 해석하는 규칙 포함(2026-09-25) | 검색 화면, 필터 조합, 챗봇 |
 | [`requirements/performance-catalog-requirements.md`](requirements/performance-catalog-requirements.md) | 공연·회차 카탈로그, KOPIS 야간 적재, 정가 검증, 공연 탐색·공식 구역·포스터 이미지 전달·소개 이미지 줄거리 요구사항 60개 `PERF-*` | 공연 탐색·회차 선택·정가 상한 |
 | [`erd/getit-erd.md`](erd/getit-erd.md) | 플랫폼 스키마 전체. 엔터티 34개의 컬럼·제약·인덱스·상태 전이표(포인트·취소 페널티 포함) | 테이블/엔티티/마이그레이션을 만들 때. 컬럼 이름의 유일한 정본 |

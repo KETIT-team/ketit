@@ -710,6 +710,7 @@ Content-Type: image/png
 - `price_offer.status = 'PENDING'`이어야 한다. 그 외는 409 `PRICE_OFFER_NOT_TRANSITIONABLE`이다.
 - `listing.status = 'AVAILABLE'`이어야 한다. 아니면 409 `LISTING_NOT_AVAILABLE`이며 아무 상태도 바꾸지 않는다(OFFER-RESV-001). 같은 매물의 **두 번째 수락 요청은 이 조건에 걸려 409**다 — 첫 수락이 이미 매물을 `RESERVED`로 바꿨기 때문이다(OFFER-OFFER-009).
 - `listingVersion`이 현재 값과 다르면 409 `VERSION_CONFLICT`이며 아무 상태도 바꾸지 않는다.
+- 제안이 지금 매물 조건(`OFFER-OFFER-003`·`OFFER-OFFER-004`)을 만족하지 않으면 409 `OFFER_NOT_ALLOWED`이며 아무 상태도 바꾸지 않는다(OFFER-OFFER-015). 매물 수정이 그런 제안을 이미 거절하므로 정상 경로에서는 나지 않는 방어선이다.
 
 부수 효과 — 전부 한 트랜잭션이며 시작 시 `SELECT ... FOR UPDATE`로 매물 행을 잠근다(OFFER-RESV-005).
 
@@ -735,9 +736,10 @@ Content-Type: image/png
 | `PRICE_OFFER_NOT_TRANSITIONABLE` | 409 | 제안이 `PENDING`이 아님 |
 | `LISTING_NOT_AVAILABLE` | 409 | 매물이 `AVAILABLE`이 아님(두 번째 수락 포함) |
 | `VERSION_CONFLICT` | 409 | `listingVersion` 불일치 |
+| `OFFER_NOT_ALLOWED` | 409 | 제안이 지금 매물 조건을 만족하지 않음(`DUTCH`·`negotiable = false`·제안가 ≥ 공개 단가·최소 제안 단가 미달) |
 | `VALIDATION_FAILED` | 422 | `listingVersion`이 0 이상 정수가 아님 |
 
-- **요구사항**: OFFER-OFFER-001, OFFER-OFFER-008, OFFER-OFFER-009, OFFER-OFFER-011, OFFER-RESV-001, OFFER-RESV-002, OFFER-RESV-005, OFFER-RESV-006
+- **요구사항**: OFFER-OFFER-001, OFFER-OFFER-008, OFFER-OFFER-009, OFFER-OFFER-011, OFFER-OFFER-015, OFFER-RESV-001, OFFER-RESV-002, OFFER-RESV-005, OFFER-RESV-006
 
 ### POST /api/price-offers/{priceOfferId}/reject
 
@@ -937,10 +939,11 @@ Content-Type: image/png
 | **UNKNOWN 제안가 결제의 대사 결말** | 관리자 대사(`POST /api/admin/payments/{paymentId}/reconcile`, 자동구매 API §5가 정본)의 결과 트랜잭션 | 제안가 결제의 승인 응답이 불명확해 `payment UNKNOWN`·`listing PAYMENT_PENDING`이 된 건은 10분 시계가 더 이상 적용되지 않는다. 대사가 **`SUCCEEDED`로 확정하면 `price_offer.status = 'PAID'`**이며 `reserved_until`이 이미 지났어도 만료시키지 않는다. **`FAILED`로 확정하면 `price_offer.status = 'EXPIRED'`**이고 매물은 `AP-PAY-004`에 따라 `AVAILABLE`로 복귀하며 그 복귀가 `AP-MATCH-001`의 트리거이므로 매칭이 1회 재실행된다. 이 만료도 3회 한도에 포함된 채로 남는다 | OFFER-RESV-007, OFFER-RESV-003 |
 | **주문 생성 트랜잭션의 채팅방 생성** | `POST /api/listings/{listingId}/purchase`, `POST /api/price-offers/{priceOfferId}/purchase`, 에이전트 체결, 더치 체결의 주문 생성 트랜잭션 | 그 `매물 + 구매자` 조합의 `chat_room`을 새로 만들고 `order_id`를 처음부터 채운다. 이 트랜잭션 이전에는 그 조합의 방이 존재하지 않는다. 같은 트랜잭션이므로 주문이 롤백되면 방도 롤백된다. `(listing_id, buyer_id)` 유니크 제약을 지난다 | OFFER-CHAT-001 |
 | **잔여 제안 정리** | 매물이 수락이 아닌 경로로 `AVAILABLE`을 벗어나는 트랜잭션(주문 생성, 판매자의 매물 삭제·비활성화 `LIST-STATE-003`) | 그 매물에 남아있는 `PENDING` 제안을 같은 트랜잭션에서 전부 `REJECTED`로 바꾼다 — 수락(`OFFER-OFFER-009`)이 아닌 경로로 팔리거나 매물이 사라져도 제안이 방치되지 않게 한다 | OFFER-OFFER-013 |
+| **조건 잃은 제안 정리** | 판매자의 매물 수정 트랜잭션(`PATCH /api/listings/{listingId}`, 매칭 재실행 전) | 수정된 매물로 `OFFER-OFFER-003`·`OFFER-OFFER-004`를 더는 만족하지 않는 `PENDING` 제안만 같은 트랜잭션에서 `REJECTED`로 바꾸고 구매자에게 거절 알림을 저장한다. 아직 만족하는 제안은 그대로 둔다. 커밋 뒤 `PRICE_OFFER_EVENT`를 발행한다 | OFFER-OFFER-015, OFFER-OFFER-014 |
 | **채팅 보관 스케줄러** | 고정 지연 스케줄러(`getit.scheduling.chat-retention-interval`, 기본 1시간) | `buyer_hidden_at`·`seller_hidden_at`이 모두 30일보다 오래됐고, 주문이 `CONFIRMED`면 `performance_session.starts_at + 24h`가 지났으며(`ESCROW-STATE-006`), 그 주문의 `dispute` 행이 없고, `admin_dispute_chat_audit`에 그 방의 행이 없는 방을 한 번에 최대 500개 골라, 한 트랜잭션에서 `chat_message_image` → `chat_message` → `chat_room` 순서로 지운다. 커밋 뒤 첨부 이미지 파일도 지운다. 한쪽만 삭제한 방, 새 메시지로 삭제가 풀린 방은 대상이 아니다 | OFFER-CHAT-011, ESCROW-STATE-006 |
 | **커밋 이후 WebSocket 발행** | 메시지·제안 관련 모든 결과 트랜잭션의 `afterCommit` | §5의 `MESSAGE_CREATED`·`PRICE_OFFER_EVENT`를 발행한다. 발행 실패는 롤백·상태 변경을 유발하지 않으며 재전송 큐를 두지 않는다 | OFFER-CHAT-009, OFFER-CHAT-010 |
 
-### 6.3 요구사항 → 구현 지점 (29개)
+### 6.3 요구사항 → 구현 지점 (30개)
 
 | 요구사항 | 구현 지점 |
 |---|---|
@@ -966,6 +969,7 @@ Content-Type: image/png
 | OFFER-OFFER-010 | 엔드포인트 11의 `PENDING` 한정과 409 `PRICE_OFFER_NOT_TRANSITIONABLE` |
 | OFFER-OFFER-011 | §4.1 전이표, 엔드포인트 9·10·11의 409 |
 | OFFER-OFFER-013 | 내부 트리거 4(잔여 제안 정리) |
+| OFFER-OFFER-015 | 내부 트리거 조건 잃은 제안 정리, 엔드포인트 9의 409 `OFFER_NOT_ALLOWED` |
 | OFFER-RESV-001 | 엔드포인트 9의 부수효과 2·3 |
 | OFFER-RESV-002 | 엔드포인트 9의 부수효과 5, `RESERVED`가 매칭 후보에서 제외됨(AP-MATCH-004 정본) |
 | OFFER-RESV-003 | 내부 트리거 1 |
