@@ -331,6 +331,83 @@ class PaymentRecoveryTest {
         assertThat(after.getProviderPaymentKey()).isEqualTo("pk-won");
     }
 
+    /**
+     * 실패로 끝난 결제에 뒤늦게 성공이 도착해도 주문을 만들지 않는다. 실패 확정이 매물을 이미 다시 팔았으므로, 주문을
+     * 만들면 AVAILABLE 매물에 주문이 붙는다(다른 구매자가 사면 이중 판매다). 돈은 나갔으니 보상 환불로 상쇄한다.
+     */
+    @Test
+    @DisplayName("실패로 끝난 결제에 늦게 온 승인은 주문을 만들지 않고 보상 환불로 상쇄한다")
+    void lateSuccessOnFailedPaymentIsCompensated() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-late-success");
+        finalizer.commitIdempotencyMarker(payment);
+        finalizer.finalizeFailure(payment);
+
+        orchestrator.apply(payment, new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-late"));
+
+        assertThat(orders.findByPaymentId(payment)).isEmpty();
+        assertThat(listingStatus(listing)).isEqualTo("AVAILABLE");
+        assertThat(refunds.findByPaymentId(payment)).get()
+                .satisfies(refund -> assertThat(refund.getCause()).isEqualTo(RefundCause.APPROVAL_COMPENSATION));
+    }
+
+    /**
+     * 마커 커밋이 겹치면 두 실행이 각자 새 키를 채번해 승인을 두 번 보낸다 — 제공자의 멱등 보장은 키가 같을 때만이다.
+     * 잠그고 읽으면 늦은 쪽이 먼저 커밋된 키를 보고 그대로 쓴다.
+     */
+    @Test
+    @DisplayName("동시에 마커를 커밋해도 두 실행이 같은 멱등키를 쓴다")
+    void concurrentMarkerCommitsShareOneKey() throws Exception {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = agentPayment(listing);
+
+        String key = whileHoldingPaymentRow(payment,
+                "UPDATE payment SET provider_idempotency_key = 'key-first' WHERE id = :id",
+                () -> finalizer.commitIdempotencyMarker(payment));
+
+        assertThat(key).isEqualTo("key-first");
+        assertThat(payments.findById(payment).orElseThrow().getProviderIdempotencyKey()).isEqualTo("key-first");
+    }
+
+    /**
+     * 멈춘 수동 결제 정리는 "멱등키가 없다"를 보고 실패로 적는다. 그 판단을 잠그지 않고 하면, 같은 순간 커밋된 마커를
+     * 못 보고 FAILED와 키 NULL을 덮어써 승인이 나간 결제를 청구 없는 실패로 만든다.
+     */
+    @Test
+    @DisplayName("멈춘 수동 결제 정리는 그 순간 커밋된 마커를 보고 물러난다")
+    void stalledReleaseBacksOffFromConcurrentMarker() throws Exception {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-stalled-race");
+
+        Long released = whileHoldingPaymentRow(payment,
+                "UPDATE payment SET provider_idempotency_key = 'key-issued' WHERE id = :id",
+                () -> finalizer.releaseStalledHumanPayment(payment));
+
+        assertThat(released).isNull();
+        Payment after = payments.findById(payment).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(PaymentStatus.REQUESTED);
+        assertThat(after.getProviderIdempotencyKey()).isEqualTo("key-issued");
+        assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
+    }
+
+    /** 결제 행에 쓰기를 쥔 채 {@code contender}를 띄우고, 그것이 행 잠금을 기다리는 것을 본 뒤 커밋한다. */
+    private <T> T whileHoldingPaymentRow(long payment, String write, java.util.concurrent.Callable<T> contender)
+            throws Exception {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<T> late = tx.execute(status -> {
+                jdbc.sql(write).param("id", payment).update();
+                java.util.concurrent.Future<T> started = pool.submit(contender);
+                awaitLockWaitOnPayment();
+                return started;
+            });
+            return late.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private void awaitLockWaitOnPayment() {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {

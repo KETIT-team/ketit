@@ -45,7 +45,7 @@ public class ApprovalCompensationTransactions {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void compensate(Long paymentId, String providerPaymentKey) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
 
         // 승인은 실제로 성공했다. 그런데 그 사실을 적은 트랜잭션이 롤백되면서 상태와 승인 키가
         // 함께 사라졌으므로 여기서 다시 적는다. 이 키가 없으면 RefundExecutor가 취소할 대상을
