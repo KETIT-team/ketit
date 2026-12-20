@@ -141,9 +141,10 @@ class PaymentRecoveryTest {
         assertThat(payments.findById(payment).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.REVIEW_REQUIRED);
         assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
-        // 사람이 산 결제다. 등록한 적 없는 자동구매 이야기를 하지 않고 그 매물을 연다.
+        // 사람이 산 결제다. 등록한 적 없는 자동구매 이야기를 하지 않는다. 매물 화면은 "결제 진행 중이라
+        // 구매할 수 없어요"라 정작 그 결제를 한 사람에게 아무것도 말하지 않으므로, 그 결제의 상태 화면을 연다.
         verify(notifications).notify(eq(BUYER), eq("PURCHASE_REVIEW_REQUIRED"), eq(listing),
-                anyString(), anyString(), eq("/tickets/" + listing));
+                anyString(), anyString(), eq("/payments/" + payment));
     }
 
     @Test

@@ -337,12 +337,17 @@ public class PaymentFinalizer {
         notifyPurchaseUnderReview(payment);
     }
 
+    /**
+     * 경로는 매물이 아니라 그 결제의 상태 화면이다. 매물 화면은 "결제 진행 중이라 구매할 수 없어요"라
+     * 정작 그 결제를 한 사람에게 아무것도 말하지 않는다. refId는 예전대로 매물이다 — 경로가 없는 옛 알림은
+     * 화면이 refId로 매물을 연다.
+     */
     private void notifyPurchaseUnderReview(Payment payment) {
         notificationService.notify(
                 payment.getBuyerId(), "PURCHASE_REVIEW_REQUIRED", payment.getListingId(),
                 "결제 결과를 확인하고 있습니다",
                 "결제 결과 확인이 끝나는 대로 안내해 드리겠습니다.",
-                "/tickets/" + payment.getListingId());
+                "/payments/" + payment.getId());
     }
 
     /**

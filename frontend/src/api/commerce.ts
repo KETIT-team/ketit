@@ -210,6 +210,8 @@ export type PaymentStatus = {
   state: 'AWAITING_RESULT' | 'PAID' | 'FAILED' | 'UNDER_REVIEW' | 'OFFSET_BY_REFUND'
   orderId: number | null
   nextAction: string
+  /** 서버는 늘 싣는다. 결제 화면이 조회에 실패했을 때 만드는 임시 상태에만 없다. */
+  listingId?: number
 }
 
 type ListingBaseRequest = {
