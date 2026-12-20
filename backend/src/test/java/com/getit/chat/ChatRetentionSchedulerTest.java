@@ -17,6 +17,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -145,6 +148,28 @@ class ChatRetentionSchedulerTest {
 
     static final Duration DAYS_31 = Duration.ofDays(31), DAYS_29 = Duration.ofDays(29);
     static final Instant LONG_AGO = NOW.minus(60, ChronoUnit.DAYS);
+
+    @Test
+    void keepsRoomRestoredWhilePurgeIsSelectingCandidates() throws Exception {
+        Room restored = room("CANCELLED", LONG_AGO, DAYS_31, DAYS_31);
+
+        var purge = new TransactionTemplate(transactions).execute(status -> {
+            jdbc.sql("UPDATE chat_room SET buyer_hidden_at = NULL WHERE id = :id")
+                    .param("id", restored.id()).update();
+            var pending = CompletableFuture.supplyAsync(() -> scheduler.purge(NOW));
+            Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> jdbc.sql("""
+                    SELECT COUNT(*) FROM performance_schema.data_lock_waits w
+                    JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                    WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'chat_room'
+                    """).query(Integer.class).single() > 0);
+            return pending;
+        });
+
+        assertThat(purge.get(10, TimeUnit.SECONDS)).isZero();
+        assertThat(exists(restored)).isTrue();
+        assertThat(messages(restored)).isEqualTo(1);
+        assertThat(restored.file()).exists();
+    }
 
     @Test
     void purgesRowsAndImageFilesOnlyWhenBothSidesDeletedMoreThan30DaysAgo() throws Exception {
