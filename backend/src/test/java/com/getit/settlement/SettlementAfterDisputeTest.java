@@ -92,6 +92,7 @@ class SettlementAfterDisputeTest {
         jdbcClient.sql("DELETE FROM dispute").update();
         jdbcClient.sql("DELETE FROM cancellation_penalty").update();
         jdbcClient.sql("DELETE FROM refund").update();
+        jdbcClient.sql("UPDATE financial_operation SET parent_operation_id = NULL").update();
         jdbcClient.sql("DELETE FROM financial_operation").update();
         jdbcClient.sql("DELETE FROM settlement").update();
         jdbcClient.sql("DELETE FROM `order`").update();

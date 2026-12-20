@@ -50,10 +50,23 @@ public interface BankTransferGateway {
 
     /**
      * @param providerTransactionId 성공 시 제공자 거래 식별자. 아니면 {@code null}
-     * @param retryable             실패가 <b>상대방 개입 없이</b> 재시도 가능한지(잔액 부족·한도
-     *                              초과 등). 계좌 오류처럼 판매자가 고쳐야 하는 실패는 {@code false}
+     * @param failureCode           {@link ProviderOutcome#FAILED}일 때 제공자의 거절 코드. 누가 재시도를
+     *                              촉발할지(복구 서비스인가 판매자의 계좌 재연결인가)를 이 코드로 가른다.
+     *                              그 밖에는 {@code null}
      */
-    record TransferResult(
-            ProviderOutcome outcome, String providerTransactionId, boolean retryable) {
+    record TransferResult(ProviderOutcome outcome, String providerTransactionId, String failureCode) {
+
+        public static TransferResult succeeded(String providerTransactionId) {
+            return new TransferResult(ProviderOutcome.SUCCEEDED, providerTransactionId, null);
+        }
+
+        /** 이체를 <b>실행하기 전에</b> 거절됐다고 믿을 수 있을 때만 쓴다. 아니면 {@link #unknown()}이다. */
+        public static TransferResult failed(String failureCode) {
+            return new TransferResult(ProviderOutcome.FAILED, null, failureCode);
+        }
+
+        public static TransferResult unknown() {
+            return new TransferResult(ProviderOutcome.UNKNOWN, null, null);
+        }
     }
 }

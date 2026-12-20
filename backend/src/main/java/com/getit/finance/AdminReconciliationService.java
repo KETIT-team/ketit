@@ -214,7 +214,7 @@ public class AdminReconciliationService {
             // 제공자 거래 식별자는 관리자가 조회로 확인한 것이고 여기로 들어오지 않는다.
             settlementTransactions.finalizeSuccess(settlementId, operationId, null);
         } else {
-            settlementTransactions.finalizeFailure(settlementId, operationId);
+            settlementTransactions.recordAdminFailure(settlementId, operationId);
         }
 
         Settlement after = settlementRepository.findById(settlementId).orElseThrow();

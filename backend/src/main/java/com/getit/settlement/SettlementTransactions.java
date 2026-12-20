@@ -90,8 +90,10 @@ public class SettlementTransactions {
         if (settlementRepository.claimForTransfer(settlementId, account.id(), now) == 0) {
             return null;
         }
+        // 재시도면 실패한 앞 작업을 부모로 잇는다. 원 작업을 다시 보내는 것이 아니라는 감사 근거다(ERD §5.5).
+        Long previousTransfer = findTransferOperationId(settlementId);
         FinancialOperation operation = operationRepository.save(FinancialOperation.prepared(
-                OwnerType.SETTLEMENT, settlementId, OperationType.ACCOUNT_TRANSFER, null));
+                OwnerType.SETTLEMENT, settlementId, OperationType.ACCOUNT_TRANSFER, previousTransfer));
         operation.start(now);
         operationRepository.flush();
 
@@ -147,13 +149,47 @@ public class SettlementTransactions {
     }
 
     /**
-     * 명확한 실패.
+     * 제공자가 이체를 실행하기 전에 거절했다({@code AP-ORDER-004}·{@code AP-ORDER-008}).
      *
      * <p><b>주문 상태는 바꾸지 않는다.</b> 이체가 실패했다고 확정된 거래가 되돌아가지는 않는다 —
-     * 판매자에게 줄 돈이 남아 있을 뿐이고, 그건 재시도로 푼다.
+     * 판매자에게 줄 돈이 남아 있을 뿐이고, 그건 재시도로 푼다. 재시도는 여기서 하지 않는다. 행을
+     * {@code FAILED}로 남기면 복구 스캔({@link #reopenIfDue})이 다시 연다 — 실패를 적는 트랜잭션과
+     * 다시 여는 트랜잭션을 나눠 두면 그 사이에 서버가 죽었을 때 행이 {@code FAILED}에 갇혔다.
+     *
+     * <ul>
+     *   <li>받는 계좌 오류는 판매자만 고칠 수 있다. 같은 트랜잭션에서 판매자에게 알린다.</li>
+     *   <li>그 밖의 실패가 {@value SettlementPolicy#MAX_RETRIES}회째면 {@code REVIEW_REQUIRED}로 올린다.</li>
+     * </ul>
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void finalizeFailure(Long settlementId, Long operationId) {
+    public void finalizeFailure(Long settlementId, Long operationId, String failureCode) {
+        Settlement settlement = settlementRepository.findById(settlementId).orElse(null);
+        if (settlement == null) {
+            return;
+        }
+        settlement.fail(failureCode);
+        resolve(operationId, FinancialOperation::fail);
+
+        if (SettlementPolicy.isSellerFixable(failureCode)) {
+            notificationService.notify(settlement.getSellerId(), "SETTLEMENT_FAILED", settlement.getOrderId(),
+                    "정산금을 보내지 못했습니다",
+                    "등록하신 계좌로 입금되지 않았습니다. 정산 계좌를 다시 연결해 주시면 다시 보내 드립니다.",
+                    "/my/accounts");
+            return;
+        }
+        if (countTransfers(settlementId) >= SettlementPolicy.MAX_RETRIES) {
+            log.warn("정산 이체가 {}회 실패했다. 관리자 확인으로 넘긴다. settlement={}, code={}",
+                    SettlementPolicy.MAX_RETRIES, settlementId, failureCode);
+            settlement.requireReview();
+        }
+    }
+
+    /**
+     * 관리자가 거래 내역으로 "보내지 않았다"를 확정했다. 제공자 코드가 없으므로 플랫폼측 실패처럼
+     * 복구 스캔이 백오프 뒤 한 번 더 보낸다 — 그것도 실패하면 그 코드로 다시 갈린다.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordAdminFailure(Long settlementId, Long operationId) {
         settlementRepository.findById(settlementId).ifPresent(Settlement::fail);
         resolve(operationId, FinancialOperation::fail);
     }
@@ -187,32 +223,37 @@ public class SettlementTransactions {
     }
 
     /**
-     * 플랫폼측 원인 실패의 자동 재시도({@code AP-ORDER-008}).
+     * 실패한 정산을 다시 보낼 때가 됐으면 대기 상태로 되돌린다({@code AP-ORDER-008}).
      *
-     * <p><b>원 작업을 재전송하지 않는다.</b> 실패한 작업을 부모로 하는 새 {@code PREPARED}
-     * 작업을 만들고 새 기관거래고유번호를 쓴다. 정산 행은 다시 {@code REQUESTED}로 돌아가
-     * 다음 스캔에 잡힌다.
+     * <p><b>원 작업을 재전송하지 않는다.</b> 다음 이체 스캔이 새 {@code PREPARED} 작업과 새
+     * 기관거래고유번호로 보낸다({@link #prepareAndStart}). 때가 됐는지는 실패 원인이 정한다.
      *
-     * <p>연속 {@value SettlementPolicy#MAX_RETRIES}회로 한도에 닿으면 {@code REVIEW_REQUIRED}로
-     * 올린다. 무한 재시도를 두지 않기 위한 상한이다.
+     * <ul>
+     *   <li>받는 계좌 오류: 실패 뒤에 판매자가 계좌를 다시 인증했다. 시간은 이 실패를 고치지 못한다.</li>
+     *   <li>그 밖: 보낸 횟수에 따른 백오프가 지났다({@link SettlementPolicy#retryBackoff}).</li>
+     * </ul>
      *
-     * @return 재시도를 예약했으면 {@code true}, 한도에 닿아 에스컬레이션했으면 {@code false}
+     * <p>주문이 {@code CONFIRMED}가 아니면 열지 않는다. 분쟁 환불로 닫은 정산도 {@code FAILED}다.
+     *
+     * @return 다시 열었으면 {@code true}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean scheduleRetry(Long settlementId) {
+    public boolean reopenIfDue(Long settlementId, Instant now) {
         Settlement settlement = settlementRepository.findById(settlementId).orElse(null);
         if (settlement == null || settlement.getStatus() != SettlementStatus.FAILED) {
             return false;
         }
-        long attempts = operationRepository
-                .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.SETTLEMENT, settlementId).stream()
-                .filter(o -> o.getOperationType() == OperationType.ACCOUNT_TRANSFER)
-                .count();
-        if (attempts >= SettlementPolicy.MAX_RETRIES) {
-            settlement.requireReview();
+        if (!"CONFIRMED".equals(lockOrderStatus(settlement.getOrderId()))) {
             return false;
         }
-        // 다음 스캔이 집어 가도록 되돌린다. 발행 표시도 지워야 새 이체가 나간다.
+        Instant failedAt = settlement.getUpdatedAt();
+        boolean due = SettlementPolicy.isSellerFixable(settlement.getFailureCode())
+                ? sellerVerifiedAccountAfter(settlement.getSellerId(), failedAt)
+                : !failedAt.plus(SettlementPolicy.retryBackoff(countTransfers(settlementId))).isAfter(now);
+        if (!due) {
+            return false;
+        }
+        // 발행 표시도 지워야 새 이체가 나간다.
         settlement.reopenForRetry();
         return true;
     }
@@ -273,6 +314,25 @@ public class SettlementTransactions {
 
     private static Account mapAccount(ResultSet rs, int rowNumber) throws SQLException {
         return new Account(rs.getLong("id"), rs.getString("bank_code"), rs.getString("account_no"));
+    }
+
+    private long countTransfers(Long settlementId) {
+        return operationRepository
+                .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.SETTLEMENT, settlementId).stream()
+                .filter(o -> o.getOperationType() == OperationType.ACCOUNT_TRANSFER)
+                .count();
+    }
+
+    /** 실패 뒤에 판매자가 계좌를 (다시) 인증했는가. 같은 계좌를 다시 인증한 것도 고친 것으로 본다. */
+    private boolean sellerVerifiedAccountAfter(Long sellerId, Instant failedAt) {
+        return jdbcClient.sql("""
+                        SELECT COUNT(*) FROM linked_account
+                        WHERE user_id = :seller AND verified_at > :failedAt
+                        """)
+                .param("seller", sellerId)
+                .param("failedAt", failedAt)
+                .query(Long.class)
+                .single() > 0;
     }
 
     private Long findTransferOperationId(Long settlementId) {

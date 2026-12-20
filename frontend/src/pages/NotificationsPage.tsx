@@ -39,6 +39,8 @@ function guessedDestination(item: NotificationItem): string | null {
   if (item.type === 'OFFER_ACCEPTED' || item.type === 'OFFER_REJECTED') return '/my/purchases?tab=offers'
   // 연결 계좌 전용 화면이 없어 서버도 마이로 보낸다.
   if (item.type === 'LINKED_ACCOUNT_VERIFIED') return '/my'
+  // refId는 주문이지만 할 일은 받는 계좌를 다시 연결하는 것이다. 다시 인증하면 서버가 다시 보낸다.
+  if (item.type === 'SETTLEMENT_FAILED') return '/my/accounts'
   // 경로가 없는 옛 OFFER_RECEIVED는 매물별 제안 화면(/tickets/{매물}/offers)으로 가야 하는데 refId가
   // 제안 번호라 매물 번호를 알 수 없다. 추측해서 엉뚱한 매물로 보내느니 링크를 두지 않는다.
   return null

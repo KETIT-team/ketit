@@ -1,11 +1,12 @@
 package com.getit.settlement;
 
 import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.Lock;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -92,6 +93,39 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
             """, nativeQuery = true)
     int claimForTransfer(
             @Param("id") Long id, @Param("linkedAccountId") Long linkedAccountId, @Param("now") Instant now);
+
+    /**
+     * 다시 보낼 때가 된 {@code FAILED} 정산({@code AP-ORDER-008}). 주문이 {@code CONFIRMED}인 것만이다 —
+     * 분쟁 환불로 닫은 정산도 {@code FAILED}라서 이 조건이 없으면 환불한 거래에 정산이 다시 나간다.
+     *
+     * <ul>
+     *   <li>판매자가 고칠 실패(받는 계좌 오류)는 실패 뒤에 판매자가 계좌를 다시 인증했을 때만.</li>
+     *   <li>그 밖의 실패는 {@code platformDueBefore} 이전에 실패한 것. 호출자가 첫 백오프
+     *       ({@link SettlementPolicy#RETRY_BACKOFF_BASE})만큼 앞선 시각을 넘긴다. 시도 횟수에 따른
+     *       정확한 간격은 {@code SettlementTransactions.reopenIfDue}가 본다.</li>
+     * </ul>
+     *
+     * <p>판매자를 기다리는 건을 조건에서 미리 걸러야 한다. 시각 순으로 잘라 읽으므로, 오래 기다리는
+     * 건이 앞자리를 차지하면 뒤의 건이 영영 집히지 않는다. {@code ix_settlement_recovery}를 탄다.
+     */
+    @Query(value = """
+            SELECT s.* FROM settlement s
+            JOIN `order` o ON o.id = s.order_id
+            WHERE s.status = 'FAILED'
+              AND o.status = 'CONFIRMED'
+              AND (
+                    (s.failure_code IN (:sellerFixable)
+                     AND EXISTS (SELECT 1 FROM linked_account la
+                                 WHERE la.user_id = s.seller_id AND la.verified_at > s.updated_at))
+                 OR ((s.failure_code IS NULL OR s.failure_code NOT IN (:sellerFixable))
+                     AND s.updated_at <= :platformDueBefore))
+            ORDER BY s.updated_at ASC, s.id ASC
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<Settlement> findRetryable(
+            @Param("platformDueBefore") Instant platformDueBefore,
+            @Param("sellerFixable") Collection<String> sellerFixable,
+            @Param("limit") int limit);
 
     /**
      * 이체를 보내 놓고 결과를 적지 못한 정산. 이체 직후 서버가 죽으면 이 모양으로 남는다.

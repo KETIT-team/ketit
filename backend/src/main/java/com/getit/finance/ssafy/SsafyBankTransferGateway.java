@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,8 +40,22 @@ class SsafyBankTransferGateway implements BankTransferGateway {
      */
     private static final int LOOKUP_DAYS = 7;
 
-    /** 잔액 부족·한도 초과. 시간이 지나면 같은 요청이 성공할 수 있다. */
-    private static final List<String> RETRYABLE_CODES = List.of("A1014", "A1016", "A1017");
+    /**
+     * 이체를 <b>실행하기 전에</b> 거절했다고 믿을 수 있는 코드. 이것만 {@code FAILED}다.
+     *
+     * <p>헤더 검증(H1000~H1010)과 본문 형식(Q1001), 이체 API가 명세한 업무 거절(계좌번호 A1003,
+     * 거래금액 A1011, 잔액 부족 A1014, 1회·1일 한도 A1016·A1017, 요약 길이 A1018)이다
+     * (ssafy-api-details.md). <b>H1007(기관거래고유번호 중복)은 뺀다</b> — 같은 번호가 이미 접수됐다는
+     * 뜻이라 원거래가 나갔을 수 있다. Q1000("기타")과 명세에 없는 코드도 뺀다.
+     *
+     * <p>여기서 빠진 거절은 {@code UNKNOWN}으로 돌려 거래 내역 조회로 판별한다. 실행된 이체를
+     * {@code FAILED}로 적으면 재시도가 새 이체를 보내 두 번 나가고, 반대로 실행 안 된 이체를
+     * {@code UNKNOWN}으로 적는 비용은 조회 한 번과 사람의 확인이다.
+     */
+    private static final Set<String> PRE_EXECUTION_REJECTIONS = Set.of(
+            "H1000", "H1001", "H1002", "H1003", "H1004", "H1005", "H1006", "H1008", "H1009", "H1010",
+            "Q1001",
+            "A1003", "A1011", "A1014", "A1016", "A1017", "A1018");
 
     private final SsafyFinanceClient client;
     private final String platformUserKey;
@@ -80,12 +95,16 @@ class SsafyBankTransferGateway implements BankTransferGateway {
                         "depositTransactionSummary", summary));
 
         return switch (response.outcome()) {
-            case SUCCEEDED -> new TransferResult(
-                    ProviderOutcome.SUCCEEDED, withdrawalTransactionNo(response), false);
-            case FAILED -> new TransferResult(
-                    ProviderOutcome.FAILED, null,
-                    RETRYABLE_CODES.contains(response.responseCode()));
-            case UNKNOWN -> new TransferResult(ProviderOutcome.UNKNOWN, null, false);
+            case SUCCEEDED -> TransferResult.succeeded(withdrawalTransactionNo(response));
+            case FAILED -> {
+                if (PRE_EXECUTION_REJECTIONS.contains(response.responseCode())) {
+                    yield TransferResult.failed(response.responseCode());
+                }
+                log.warn("정산 이체 거절 코드를 실행 전 거절로 믿을 수 없다. 조회로 판별한다. code={}",
+                        response.responseCode());
+                yield TransferResult.unknown();
+            }
+            case UNKNOWN -> TransferResult.unknown();
         };
     }
 
@@ -116,18 +135,17 @@ class SsafyBankTransferGateway implements BankTransferGateway {
         if (response.outcome() != ProviderOutcome.SUCCEEDED) {
             log.warn("정산 대사 조회가 판별에 실패했다. outcome={}, responseCode={}",
                     response.outcome(), response.responseCode());
-            return new TransferResult(ProviderOutcome.UNKNOWN, null, false);
+            return TransferResult.unknown();
         }
 
         for (Map<String, Object> row : historyRows(response)) {
             if (summaryMarker.equals(stringOf(row, "transactionSummary"))
                     && accountNo.equals(stringOf(row, "transactionAccountNo"))) {
-                return new TransferResult(
-                        ProviderOutcome.SUCCEEDED, stringOf(row, "transactionUniqueNo"), false);
+                return TransferResult.succeeded(stringOf(row, "transactionUniqueNo"));
             }
         }
         log.warn("최근 {}일 거래 내역에서 원거래를 찾지 못했다. 실패로 단정하지 않는다.", LOOKUP_DAYS);
-        return new TransferResult(ProviderOutcome.UNKNOWN, null, false);
+        return TransferResult.unknown();
     }
 
     /**
