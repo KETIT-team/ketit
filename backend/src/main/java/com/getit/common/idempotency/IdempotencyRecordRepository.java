@@ -1,8 +1,10 @@
 package com.getit.common.idempotency;
 
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,20 +17,33 @@ import org.springframework.data.repository.query.Param;
  */
 public interface IdempotencyRecordRepository extends JpaRepository<IdempotencyRecord, String> {
 
-    @Query("""
+    String SCOPE_QUERY = """
             select r from IdempotencyRecord r
-            where r.ownerUserId = :ownerUserId
-              and r.method = :method
-              and r.routeTemplate = :routeTemplate
-              and r.resourceScopeKey = :resourceScopeKey
-              and r.key = :key
-            """)
-    Optional<IdempotencyRecord> findByScope(
-            @Param("ownerUserId") Long ownerUserId,
-            @Param("method") String method,
-            @Param("routeTemplate") String routeTemplate,
-            @Param("resourceScopeKey") String resourceScopeKey,
-            @Param("key") String key);
+            where r.ownerUserId = :#{#scope.ownerUserId()}
+              and r.method = :#{#scope.method()}
+              and r.routeTemplate = :#{#scope.routeTemplate()}
+              and r.resourceScopeKey = :#{#scope.resourceScopeKey()}
+              and r.key = :#{#scope.key()}
+            """;
+
+    @Query(SCOPE_QUERY)
+    Optional<IdempotencyRecord> findByScope(@Param("scope") IdempotencyScope scope);
+
+    /** INSERT가 먼저 온 요청을 기다린 뒤라면 최초 조회 시점의 스냅샷 대신 최신 행을 읽어야 한다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query(SCOPE_QUERY)
+    Optional<IdempotencyRecord> findByScopeForUpdate(@Param("scope") IdempotencyScope scope);
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO idempotency_record (id, owner_user_id, operation, resource_type, resource_scope_key,
+                                            method, route_template, `key`, request_fingerprint, created_at)
+            VALUES (:#{#record.id}, :#{#record.ownerUserId}, :#{#record.operation}, :#{#record.resourceType},
+                    :#{#record.resourceScopeKey}, :#{#record.method}, :#{#record.routeTemplate},
+                    :#{#record.key}, :#{#record.requestFingerprint}, :createdAt)
+            ON DUPLICATE KEY UPDATE id = id
+            """, nativeQuery = true)
+    void insertIfAbsent(@Param("record") IdempotencyRecord record, @Param("createdAt") Instant createdAt);
 
     /**
      * 버려진 처리 중 표시를 지운다. 조건부라 이어받으려는 요청이 둘이어도 한쪽만 1을 받는다 — 다른 쪽은 행 잠금을
