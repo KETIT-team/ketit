@@ -41,6 +41,16 @@ class NotificationDeliveryEntityTest {
         assertThat(delivery.getDedupKey()).isNull();
     }
 
+    @Test
+    @DisplayName("8인자 create는 우선순위 0과 무작위 발송 키로 위임한다")
+    void legacyCreateDefaults() {
+        NotificationDelivery a = sample();
+        NotificationDelivery b = sample();
+
+        assertThat(a.getPriority()).isZero();
+        assertThat(a.getDeliveryKey()).hasSize(36).isNotEqualTo(b.getDeliveryKey());
+    }
+
     private static NotificationDelivery sample() {
         return NotificationDelivery.create(
                 7L, "WEB_PUSH", 11L, "제목", "본문", "/trade/9107", "CHAT_ROOM:12", NOW);

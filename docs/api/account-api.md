@@ -61,7 +61,7 @@
 | 계좌 연결 생성과 1원 인증 개시 | `docs/api/trade-api.md`의 `POST /api/linked-accounts`가 정본 |
 | 1원 인증코드 검증 | `docs/api/trade-api.md`의 `POST /api/linked-accounts/{linkedAccountId}/verify`가 정본 |
 | 결제수단(정기결제 카드) 등록·목록·교체·해지 | `docs/api/trade-api.md` §2의 네 엔드포인트가 정본 |
-| 알림 저장과 발송 경계(결과 트랜잭션 안 저장, 트랜잭션 밖 스케줄러 발송) | `AP-NOTIFY-001~003` |
+| 알림 저장과 발송 경계(결과 트랜잭션 안 저장, 커밋 뒤 릴레이·소비자 발송) | `AP-NOTIFY-001~003` |
 | 정산 이체의 실행, 환불(카드 취소)의 실행 | `AP-ORDER-004`·`AP-PAY-011` |
 | 판매자 제재의 발생 조건·기간 산정·판정 | `AP-ORDER-006`과 에스크로 주문 요구사항 문서 |
 | 매물·주문·분쟁 상태 전이 | 자동구매 API 문서 §4·§5와 에스크로 주문 요구사항 문서 |
@@ -1174,7 +1174,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 
 ## 7. 알림함 API
 
-`notification`과 발송 대기 항목은 결과 트랜잭션 안에서 저장되고, 발송은 트랜잭션 밖 스케줄러가 회원이 켠 채널로 수행한다(`AP-NOTIFY-001~003`이 정본). 삭제는 원본을 물리 삭제하지 않고 `dismissed_at`으로 본인의 알림함에서만 숨긴다. 읽은 알림은 한 번에 숨길 수 있다(`ACC-NOTIF-002`). 읽음 취소는 제공하지 않는다(`ACC-NOTIF-001`).
+`notification`과 발송 대기 항목은 결과 트랜잭션 안에서 저장되고, 발송은 커밋 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 회원이 켠 채널로 수행한다(`AP-NOTIFY-001~003`이 정본). 삭제는 원본을 물리 삭제하지 않고 `dismissed_at`으로 본인의 알림함에서만 숨긴다. 읽은 알림은 한 번에 숨길 수 있다(`ACC-NOTIF-002`). 읽음 취소는 제공하지 않는다(`ACC-NOTIF-001`).
 
 #### 알림 종류(`notification.type`)
 
@@ -1800,7 +1800,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | ACC-SANCT-005 | `GET /api/users/{userId}/violations` — `disputeId`·`resolvedBy` 포함, 제3자 403, 공개 프로필 미노출 |
 | ACC-SANCT-006 | §12 내부 트리거 T1 |
 | ACC-PUSH-001 | `POST /api/push/subscriptions`(`endpoint` 유니크, 조회 후 갱신 또는 삽입으로 소유자 갱신), `DELETE /api/push/subscriptions`(본인 소유만 삭제, 403 존재 은닉 안 함) |
-| ACC-PUSH-002 | 이 문서의 범위 밖 — 시행 지점은 `WebPushChannel`·`NotificationDeliveryWorker`(발송 실패 응답에 따른 구독 삭제). 엔드포인트 없음 |
+| ACC-PUSH-002 | 이 문서의 범위 밖 — 시행 지점은 `WebPushChannel`·`PushConsumer`(전송 방식이 `db`이면 `NotificationDeliveryWorker`)(발송 실패 응답에 따른 구독 삭제). 엔드포인트 없음 |
 | ACC-PUSH-003 | `GET`·`PATCH /api/users/me/notification-settings`(SMS 조회·변경, 행 없으면 `false`, 조회는 행을 만들지 않음), `docs/erd/getit-erd.md` §3(`notification_channel_setting`에 `WEB_PUSH` 행을 두지 않음) |
 | ACC-PUSH-004 | 이 문서의 범위 밖 — 시행 지점은 `AP-NOTIFY-001~003`(채널별 발송 여부 판정). 엔드포인트 없음 |
 | ACC-PUSH-005 | `POST /api/push/subscriptions` — 같은 회원·`installationId`의 새 endpoint는 기존 행을 교체하고 다른 설치의 구독은 유지 |

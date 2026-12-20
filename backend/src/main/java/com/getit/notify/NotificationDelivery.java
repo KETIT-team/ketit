@@ -8,6 +8,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * 발송 대기줄 1건. 스키마 정본은 docs/erd/getit-erd.md다.
@@ -53,6 +54,14 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
     @Column(name = "attempt_count", nullable = false)
     private int attemptCount;
 
+    /** 클수록 먼저 꺼낸다. 기본 0이고 {@code OFFER_ACCEPTED}만 1이다(설계 §5). */
+    @Column(nullable = false)
+    private int priority;
+
+    /** 발송 지시의 영구 식별자(UUID). 재시도로 줄이 다시 만들어져도 유지된다. */
+    @Column(name = "delivery_key", nullable = false, updatable = false, length = 36)
+    private String deliveryKey;
+
     @Column(name = "next_attempt_at", nullable = false)
     private Instant nextAttemptAt;
 
@@ -64,6 +73,13 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
 
     public static NotificationDelivery create(Long userId, String channel, Long notificationId,
             String title, String body, String path, String dedupKey, Instant firstAttemptAt) {
+        return create(userId, channel, notificationId, title, body, path, dedupKey, firstAttemptAt,
+                0, UUID.randomUUID().toString());
+    }
+
+    public static NotificationDelivery create(Long userId, String channel, Long notificationId,
+            String title, String body, String path, String dedupKey, Instant firstAttemptAt,
+            int priority, String deliveryKey) {
         NotificationDelivery delivery = new NotificationDelivery();
         delivery.userId = userId;
         delivery.channel = channel;
@@ -73,6 +89,8 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
         delivery.path = path;
         delivery.dedupKey = dedupKey;
         delivery.attemptCount = 0;
+        delivery.priority = priority;
+        delivery.deliveryKey = deliveryKey;
         delivery.nextAttemptAt = firstAttemptAt;
         return delivery;
     }
@@ -91,6 +109,29 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
             return;
         }
         this.nextAttemptAt = nextAttemptAt;
+    }
+
+    /**
+     * MQ에서 실패해 돌아온 메시지의 횟수를 그대로 반영한다(증가가 아니라 대입). 한도에 닿으면 포기한다.
+     */
+    void rescheduled(int attemptCount, Instant nextAttemptAt, int maxAttempts, Instant now) {
+        this.attemptCount = attemptCount;
+        this.nextAttemptAt = nextAttemptAt;
+        if (attemptCount >= maxAttempts) {
+            this.abandonedAt = now;
+            this.dedupKey = null;
+        }
+    }
+
+    /** 횟수를 세지 않고 다음 시도만 미룬다(제공자 속도 제한). */
+    void postponed(Instant nextAttemptAt) {
+        this.nextAttemptAt = nextAttemptAt;
+    }
+
+    /** 확정 거절로 포기한다. 줄은 남겨 수동 복구 대상이 된다. */
+    void abandoned(Instant now) {
+        this.abandonedAt = now;
+        this.dedupKey = null;
     }
 
     public Long getId() {
@@ -125,13 +166,20 @@ public class NotificationDelivery extends BaseCreatedAtEntity {
         return dedupKey;
     }
 
+    public Instant getNextAttemptAt() {
+        return nextAttemptAt;
+    }
+
     public int getAttemptCount() {
         return attemptCount;
     }
 
-    /** 다음 시도 시각. 새 내용으로 바뀔 때도 움직여서, 읽은 뒤 줄이 바뀌었는지 알려 준다. */
-    public Instant getNextAttemptAt() {
-        return nextAttemptAt;
+    public int getPriority() {
+        return priority;
+    }
+
+    public String getDeliveryKey() {
+        return deliveryKey;
     }
 
     public Instant getAbandonedAt() {

@@ -1,9 +1,11 @@
 package com.getit.notify;
 
+import com.getit.account.SmsSendResult;
 import com.getit.account.SmsSender;
 import com.getit.account.User;
 import com.getit.account.UserRepository;
 import com.getit.common.security.CorsProperties;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 
 /**
@@ -41,24 +43,37 @@ class SmsChannel implements NotificationChannel {
         boolean enabled = settings.findByUserIdAndChannel(userId, name())
                 .map(NotificationChannelSetting::isEnabled)
                 .orElse(false);
-        return enabled && verifiedPhoneNumber(userId) != null;
+        return enabled && verifiedPhoneNumber(userId).isPresent();
     }
 
     @Override
     public void send(Long userId, NotificationDelivery delivery) {
-        String phoneNumber = verifiedPhoneNumber(userId);
-        if (phoneNumber == null) {
+        Optional<String> phoneNumber = verifiedPhoneNumber(userId);
+        if (phoneNumber.isEmpty()) {
             // 판정과 발송 사이에 번호가 바뀐 경우다. 던지지 않는다 — 재시도해도 결과가 같다.
             return;
         }
-        smsSender.send(phoneNumber, text(delivery));
+        SmsSendResult result = smsSender.send(phoneNumber.get(),
+                text(delivery.getTitle(), delivery.getBody(), delivery.getPath()),
+                delivery.getDeliveryKey());
+        if (!(result instanceof SmsSendResult.Accepted)) {
+            // 번호·본문은 메시지에 싣지 않는다. 던지면 DB 방식 워커가 재시도를 판단한다.
+            throw new IllegalStateException("문자가 접수되지 않았다: " + describe(result));
+        }
     }
 
-    private String verifiedPhoneNumber(Long userId) {
+    private static String describe(SmsSendResult result) {
+        if (result instanceof SmsSendResult.Rejected rejected) {
+            return "statusCode=" + rejected.statusCode() + ", " + rejected.statusMessage();
+        }
+        return String.valueOf(result == null ? "응답 없음" : result.getClass().getSimpleName());
+    }
+
+    /** 인증된 번호. 번호가 없거나 인증되지 않았으면 비어 있다. */
+    Optional<String> verifiedPhoneNumber(Long userId) {
         return users.findById(userId)
                 .filter(user -> user.getPhoneVerifiedAt() != null)
-                .map(User::getPhoneNumber)
-                .orElse(null);
+                .map(User::getPhoneNumber);
     }
 
     /**
@@ -67,9 +82,8 @@ class SmsChannel implements NotificationChannel {
      * <p>오리진은 새 프로퍼티를 만들지 않고 {@code getit.cors.allowed-origins}의 첫 항목을 쓴다.
      * 그게 프론트엔드 오리진이고, 두 곳에 적으면 배포 도메인이 생길 때 한쪽만 바뀐다.
      */
-    private String text(NotificationDelivery delivery) {
-        String text = delivery.getTitle() + "\n" + delivery.getBody();
-        String path = delivery.getPath();
+    String text(String title, String body, String path) {
+        String text = title + "\n" + body;
         if (path == null || path.isBlank()) {
             return text;
         }

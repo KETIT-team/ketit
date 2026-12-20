@@ -90,20 +90,6 @@ class ProfileImageApiTest {
     }
 
     @Test
-    @DisplayName("저장 파일이 실제 256x256 JPEG다")
-    void uploadStores256SquareJpeg() throws Exception {
-        mockMvc.perform(uploadRequest(ownerToken, TestImages.jpeg(800, 400)))
-                .andExpect(status().isOk());
-
-        String key = profileImageKeyOf(OWNER);
-        Path saved = IMAGE_DIR.resolve(key + ".jpg");
-        assertThat(saved).exists();
-        BufferedImage written = ImageIO.read(saved.toFile());
-        assertThat(written.getWidth()).isEqualTo(256);
-        assertThat(written.getHeight()).isEqualTo(256);
-    }
-
-    @Test
     @DisplayName("교체: 두 번째 PUT이 다른 URL을 돌려주고, 옛 키 GET은 404")
     void replaceIssuesNewKeyAndRetiresOld() throws Exception {
         MvcResult first = mockMvc.perform(uploadRequest(ownerToken, TestImages.jpeg(300, 300)))

@@ -1,9 +1,12 @@
 package com.getit.notify;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -122,11 +125,13 @@ class NotificationDeliveryWorkerTest {
     @Test
     @DisplayName("발송에 성공하면 줄을 지운다")
     void deletesOnSuccess() {
+        when(smsSender.send(anyString(), anyString(), any()))
+                .thenReturn(new com.getit.account.SmsSendResult.Accepted("M1"));
         insertDelivery(0);
 
         worker.deliverDue();
 
-        verify(smsSender).send(anyString(), anyString());
+        verify(smsSender).send(anyString(), anyString(), any());
         assertThat(remaining()).isZero();
     }
 
@@ -134,7 +139,7 @@ class NotificationDeliveryWorkerTest {
     @DisplayName("발송에 실패하면 줄을 남기고 시도 횟수를 올린다")
     void keepsAndCountsOnFailure() {
         doThrow(new IllegalStateException("제공자 오류")).when(smsSender)
-                .send(anyString(), anyString());
+                .send(anyString(), anyString(), any());
         insertDelivery(0);
 
         worker.deliverDue();
@@ -148,7 +153,7 @@ class NotificationDeliveryWorkerTest {
     @DisplayName("5회째 실패면 포기 시각을 찍고 다시 집지 않는다")
     void abandonsAtLimit() {
         doThrow(new IllegalStateException("제공자 오류")).when(smsSender)
-                .send(anyString(), anyString());
+                .send(anyString(), anyString(), any());
         insertDelivery(4);
 
         worker.deliverDue();
@@ -180,7 +185,7 @@ class NotificationDeliveryWorkerTest {
 
         worker.deliverDue();
 
-        verify(smsSender, never()).send(anyString(), anyString());
+        verify(smsSender, never()).send(anyString(), anyString(), any());
         assertThat(remaining()).isZero();
     }
 
@@ -193,8 +198,8 @@ class NotificationDeliveryWorkerTest {
         doAnswer(sending -> {
             inTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
             heldConnections.set(pool.getActiveConnections());
-            return null;
-        }).when(smsSender).send(anyString(), anyString());
+            return new com.getit.account.SmsSendResult.Accepted("M1");
+        }).when(smsSender).send(anyString(), anyString(), any());
         insertDelivery(0);
 
         worker.deliverDue();
@@ -209,15 +214,15 @@ class NotificationDeliveryWorkerTest {
         enqueueChat("첫 메시지");
         doAnswer(sending -> {
             enqueueChat("새 메시지");
-            return null;
-        }).doNothing().when(smsSender).send(anyString(), anyString());
+            return new com.getit.account.SmsSendResult.Accepted("M1");
+        }).doReturn(new com.getit.account.SmsSendResult.Accepted("M1")).when(smsSender).send(anyString(), anyString(), any());
 
         worker.deliverDue();
         assertThat(bodies()).containsExactly("새 메시지");
 
         worker.deliverDue();
-        verify(smsSender).send(anyString(), contains("첫 메시지"));
-        verify(smsSender).send(anyString(), contains("새 메시지"));
+        verify(smsSender).send(anyString(), contains("첫 메시지"), any());
+        verify(smsSender).send(anyString(), contains("새 메시지"), any());
         assertThat(remaining()).isZero();
     }
 
@@ -228,7 +233,7 @@ class NotificationDeliveryWorkerTest {
         doAnswer(sending -> {
             enqueueChat("새 메시지");
             throw new IllegalStateException("제공자 오류");
-        }).when(smsSender).send(anyString(), anyString());
+        }).when(smsSender).send(anyString(), anyString(), any());
 
         worker.deliverDue();
 
@@ -242,7 +247,7 @@ class NotificationDeliveryWorkerTest {
         CompletableFuture<Void> delivering = new CompletableFuture<>();
 
         transactions.executeWithoutResult(chat -> {
-            publisher.enqueue(USER, "SMS", null, "새 메시지", "새 메시지", "/chat/1", CHAT_ROOM, Instant.now());
+            publisher.enqueue(USER, "SMS", null, "새 메시지", "새 메시지", "/chat/1", CHAT_ROOM, dueNow(), 0);
             delivering.completeAsync(() -> {
                 worker.deliverDue();
                 return null;
@@ -255,9 +260,14 @@ class NotificationDeliveryWorkerTest {
         assertThat(bodies()).containsExactly("새 메시지");
     }
 
+    /** 채팅 줄은 합치기 창(기본 3초)만큼 늦게 나간다. 창을 이미 지난 시각으로 넣어 바로 차례가 오게 한다. */
+    private static Instant dueNow() {
+        return Instant.now().minusSeconds(60);
+    }
+
     private void enqueueChat(String body) {
         transactions.executeWithoutResult(chat -> publisher.enqueue(
-                USER, "SMS", null, "판매자님", body, "/chat/1", CHAT_ROOM, Instant.now()));
+                USER, "SMS", null, "판매자님", body, "/chat/1", CHAT_ROOM, dueNow(), 0));
     }
 
     private static void waitUpTo(Duration limit, CompletableFuture<?> work) {
@@ -283,9 +293,9 @@ class NotificationDeliveryWorkerTest {
         jdbcClient.sql("""
                 INSERT INTO notification_delivery
                     (user_id, channel, notification_id, title, body, path, dedup_key,
-                     attempt_count, next_attempt_at, abandoned_at, created_at)
+                     attempt_count, delivery_key, next_attempt_at, abandoned_at, created_at)
                 VALUES (:id, :channel, NULL, '체결', '본문', '/trade/9107', NULL,
-                        :attempts, :past, NULL, :now)
+                        :attempts, UUID(), :past, NULL, :now)
                 """)
                 .param("id", USER).param("channel", channel).param("attempts", attemptCount)
                 .param("past", Utc.toDb(Instant.now().minusSeconds(60)))

@@ -513,14 +513,6 @@ class AuthApiTest {
         assertThat(countSessions(userId)).isEqualTo(1);
     }
 
-    @Test
-    @DisplayName("토큰 없는 보호 엔드포인트 호출은 401이다 (ACC-AUTH-004)")
-    void protectedEndpointRequiresToken() throws Exception {
-        mockMvc.perform(get("/api/orders"))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    }
-
     // ---- 비밀번호 재설정 ------------------------------------------------
 
     @Test

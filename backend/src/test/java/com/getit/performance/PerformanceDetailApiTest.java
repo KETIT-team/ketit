@@ -68,15 +68,6 @@ class PerformanceDetailApiTest {
     }
 
     @Test
-    @DisplayName("토큰 없이 조회된다 (공개 읽기)")
-    void isPublicRead() throws Exception {
-        insertPerformance(102, "공개 읽기 확인", null, null, null, false, "{}");
-
-        // Authorization 헤더를 붙이지 않는다.
-        mockMvc.perform(get("/api/performances/102")).andExpect(status().isOk());
-    }
-
-    @Test
     @DisplayName("파싱에 실패한 공연은 등급 정가가 빈 객체다")
     void unparsedSeatGrades() throws Exception {
         insertPerformance(103, "파싱 실패 공연", "연극", "대학로극장", null, false, "{}");

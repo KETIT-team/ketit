@@ -14,8 +14,8 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code @Transactional} 메서드를 부르면 프록시를 거치지 않아 경계가 사라진다.
  *
  * <p><b>내가 보낸 그 내용일 때만 적는다.</b> 보내는 동안 같은 채팅방에 새 메시지가 오면 그 줄은
- * 새 내용으로 바뀐다({@link NotificationDeliveryRepository#refresh}). 그때 줄을 지우면 새 메시지가
- * 사라지므로 그대로 두고, 다음 주기가 새 내용을 보낸다.
+ * 새 내용으로 바뀐다({@link NotificationDeliveryRepository#refreshContent}). 그때 줄을 지우면 새 메시지가
+ * 사라지므로 그대로 두고, 다음 주기가 새 내용을 보낸다. 비교 기준은 릴레이의 조건부 삭제와 같다.
  */
 @Service
 public class NotificationDeliveryTransactions {
@@ -29,8 +29,8 @@ public class NotificationDeliveryTransactions {
     /** 다 보냈거나 보낼 수 없는 줄을 지운다. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void remove(NotificationDelivery handled) {
-        deliveries.findUnchangedForUpdate(handled.getId(), handled.getNextAttemptAt())
-                .ifPresent(deliveries::delete);
+        deliveries.deleteIfUnchanged(handled.getId(), handled.getNextAttemptAt(), handled.getAttemptCount(),
+                handled.getTitle(), handled.getBody(), handled.getPath());
     }
 
     /**
@@ -41,8 +41,9 @@ public class NotificationDeliveryTransactions {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<NotificationDelivery> recordFailure(NotificationDelivery attempted,
             Instant nextAttemptAt, int maxAttempts, Instant now) {
-        Optional<NotificationDelivery> delivery =
-                deliveries.findUnchangedForUpdate(attempted.getId(), attempted.getNextAttemptAt());
+        Optional<NotificationDelivery> delivery = deliveries.findUnchangedForUpdate(attempted.getId(),
+                attempted.getNextAttemptAt(), attempted.getAttemptCount(), attempted.getTitle(),
+                attempted.getBody(), attempted.getPath());
         delivery.ifPresent(found -> found.failed(nextAttemptAt, maxAttempts, now));
         return delivery;
     }

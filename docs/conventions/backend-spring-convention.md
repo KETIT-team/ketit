@@ -141,7 +141,7 @@ Optional<Listing> findByIdForUpdate(@Param("id") Long id);
 ```
 
 - 마커가 이미 있으면 원 호출을 재전송하지 않고 조회 전용 복구 경로로만 진행한다.
-- 알림은 다르다 — `notification`과 발송 대기 항목은 결과 트랜잭션 안에 커밋하고, 발송은 그 뒤 스케줄러가 회원이 켠 채널로 수행한다(`AP-NOTIFY-001`). 위 3단계 마커 절차는 SSAFY 금융망(정산 이체·1원 인증) 호출에만 해당하고 알림 발송에는 적용되지 않는다.
+- 알림은 다르다 — `notification`과 발송 대기 항목은 결과 트랜잭션 안에 커밋하고, 발송은 그 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 회원이 켠 채널로 수행한다(`AP-NOTIFY-001`). 위 3단계 마커 절차는 SSAFY 금융망(정산 이체·1원 인증) 호출에만 해당하고 알림 발송에는 적용되지 않는다.
 - 자세한 절차는 `docs/api/trade-api.md` §1.7과 `docs/sequences/automatic-purchase-sequences.md`가 정본이다.
 
 ---
@@ -160,4 +160,5 @@ Optional<Listing> findByIdForUpdate(@Param("id") Long id);
 - **MySQL 잠금 동작(`SELECT ... FOR UPDATE`, 예약어 인용, JSON 컬럼, `DATETIME(6)`)은 H2로 대체하지 않고 Testcontainers MySQL로 검증한다.** H2는 잠금 경쟁과 예약어 처리를 MySQL과 다르게 처리한다.
 - 체결 경로는 동시 요청 두 건이 하나만 성공하는 것을 확인하는 테스트를 둔다.
 - **Testcontainers MySQL은 서버 하나를 공유하고 스프링 컨텍스트마다 별도 DATABASE를 쓴다**(`TestcontainersConfiguration`). 컨테이너를 `@Bean`으로 두면 컨텍스트마다 하나씩 누적돼(실측 23개) Docker VM의 `fs.aio-max-nr`가 차고 이후 컨테이너가 전부 InnoDB 초기화에 실패한다. 반대로 DATABASE까지 하나로 합치면 각 클래스의 `DELETE FROM`이 자기 테이블만 지우므로 다른 클래스가 남긴 행의 FK에 걸린다.
+- **컨텍스트마다 받는 DATABASE는 마이그레이션을 한 번 적용한 원본(`getit_test_template`)의 복사본이다.** Flyway는 JVM마다 원본에 한 번만 돌고, 컨텍스트마다 `SHOW CREATE TABLE`로 구조를, `INSERT … SELECT`로 시드와 `flyway_schema_history`를 복사한다. 컨텍스트마다 마이그레이션 41개를 다시 적용하던 때는 기동 시간의 절반이 거기에 들었다(로컬 전체 275초→205초, 컨텍스트 기동 중앙값 3.4초→1.1초). 마이그레이션에 뷰·트리거·프로시저·이벤트를 넣으면 이 복사가 놓치므로 `SchemaTemplateCopyTest`가 실패한다 — 그때는 `TestcontainersConfiguration`의 복사에 그 객체를 더한다.
 - 새 테스트는 스스로 격리한다 — `@Transactional`로 롤백하거나, `DELETE FROM`으로 정리하거나, DB에 쓰지 않는다. 고정 ID는 클래스별 대역을 쓴다(예: `535xx`, `555xx`).

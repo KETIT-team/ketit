@@ -63,7 +63,7 @@ class WebPushChannelTest {
 
         channel.send(USER, delivery());
 
-        verify(subscriptions).deleteByEndpoint("https://web.push.apple.com/gone");
+        verify(subscriptions).deleteIfPresent(gone.getId(), "https://web.push.apple.com/gone");
     }
 
     @Test
@@ -75,7 +75,7 @@ class WebPushChannelTest {
 
         channel.send(USER, delivery());
 
-        verify(subscriptions).deleteByEndpoint("https://web.push.apple.com/gone");
+        verify(subscriptions).deleteIfPresent(gone.getId(), "https://web.push.apple.com/gone");
     }
 
     @Test
