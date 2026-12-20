@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import Button from '../common/Button'
 import { buttonClass } from '../common/buttonStyles'
 import { StatusPill } from '../my/ui'
+import { noticeAt } from '../common/datetime'
 import type { SellerEligibility } from './listingWorkspace'
 
 /**
@@ -18,6 +19,12 @@ import type { SellerEligibility } from './listingWorkspace'
  * 끝난 조건도 함께 보여준다. 남은 것만 나열하면 둘 중 하나를 이미 했는지 알 수 없다.
  */
 const STEP_PREVIEW = ['공연·회차', '좌석', '가격·전달', '확인'] as const
+
+/** 영구 정지는 기한이 없다(`sellSuspendedUntil = null`, `ACC-SANCT-001`). 일시 정지인데 기한을 모르면 기한을 빼고 말한다. */
+function suspensionText({ sellerStatus, sellSuspendedUntil }: SellerEligibility): string {
+  if (sellerStatus === 'PERMANENTLY_SUSPENDED') return '판매가 영구 정지된 계정이에요.'
+  return sellSuspendedUntil ? `${noticeAt(sellSuspendedUntil)}까지 판매가 정지됐어요.` : '판매가 일시 정지된 계정이에요.'
+}
 
 type Requirement = { done: boolean; label: string; note: string }
 
@@ -56,7 +63,9 @@ export default function SellPrerequisites({
         <h2 className="text-xl font-extrabold text-ink">
           {suspended ? '지금은 판매할 수 없어요' : `판매를 시작하려면 ${remaining}가지가 남았어요`}
         </h2>
-        {suspended && <p className="text-sm text-ink-secondary">판매가 제한된 계정입니다. 제재 상태를 확인해주세요.</p>}
+        {/* 풀리는 때와 사유를 볼 곳을 함께 준다. 예전 문구는 "제재 상태를 확인해주세요"였는데 확인할 곳으로 가는 길이 없었다. */}
+        {suspended && <p className="text-sm text-ink-secondary">{suspensionText(eligibility)}</p>}
+        {suspended && <Link to="/my/violations" className="justify-self-center text-sm font-bold text-ink underline underline-offset-4">제재 내역 보기</Link>}
       </div>
 
       {remaining > 0 && (

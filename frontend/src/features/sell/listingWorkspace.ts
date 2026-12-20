@@ -1,7 +1,7 @@
 import { priceOffersApi } from '../../api/priceOffers'
 import { accountApi, apiRequest, catalogApi, listingApi, toQuery, tradeApi, type Listing, type ListingCreateRequest, type OwnedListingFilters, type OwnedListingPage, type Page, type SellerStatus } from '../../api'
 
-export type SellerEligibility = { userId: number; sellerStatus: SellerStatus; verifiedAccount: boolean; activeCard: boolean }
+export type SellerEligibility = { userId: number; sellerStatus: SellerStatus; sellSuspendedUntil: string | null; verifiedAccount: boolean; activeCard: boolean }
 export const realListingWorkspace = {
   ocrAutofill: listingApi.ocrAutofill,
   performances: catalogApi.performances,
@@ -50,7 +50,7 @@ export const realListingWorkspace = {
       cursor = page.nextCursor
       seen.add(cursor)
     } while (cursor)
-    return { userId: user.id, sellerStatus: user.sellerStatus, verifiedAccount: accounts.verified?.verified === true, activeCard }
+    return { userId: user.id, sellerStatus: user.sellerStatus, sellSuspendedUntil: user.sellSuspendedUntil ?? null, verifiedAccount: accounts.verified?.verified === true, activeCard }
   },
 }
 export type ListingWorkspace = typeof realListingWorkspace

@@ -328,11 +328,11 @@ describe('listing registration and editing', () => {
     expect(listingWorkspace.create).toHaveBeenCalledWith('mock-token', expect.objectContaining({ type: 'DUTCH', dutch: expect.objectContaining({ startPrice: 120000, floorPrice: 100000, stepAmount: 6000, stepIntervalSec: 3600 }) }), expect.any(String))
   })
   it('blocks registration when account, card or seller status is not eligible', async () => {
-    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 1, verifiedAccount: false, activeCard: false, sellerStatus: 'TEMPORARILY_SUSPENDED' })
+    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 1, verifiedAccount: false, activeCard: false, sellerStatus: 'TEMPORARILY_SUSPENDED', sellSuspendedUntil: null })
     renderSell()
     expect(await screen.findByRole('alert')).toHaveTextContent('정산 계좌 인증')
     expect(screen.getByRole('link', { name: '정산 계좌 인증하러 가기' })).toHaveAttribute('href', '/my/accounts?from=sell')
-    expect(screen.getByRole('alert')).toHaveTextContent('판매가 제한')
+    expect(screen.getByRole('alert')).toHaveTextContent('판매가 일시 정지된 계정이에요.')
     // 폼을 비활성으로 깔아 두는 대신 아예 그리지 않는다. `다음`을 disabled로 확인하던 자리다.
     expect(screen.queryByRole('button', { name: '다음' })).not.toBeInTheDocument()
     // 헤더 검색창도 `공연명` 자리표시자를 쓰므로 폼 고유의 컨트롤로 확인한다.
@@ -601,7 +601,7 @@ describe('listing registration and editing', () => {
     expect(screen.getByRole('radio', { name: /일반 판매/ })).toBeDisabled()
   })
   it('refuses another sellers direct edit route', async () => {
-    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 999, verifiedAccount: true, activeCard: true, sellerStatus: 'ACTIVE' })
+    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 999, verifiedAccount: true, activeCard: true, sellerStatus: 'ACTIVE', sellSuspendedUntil: null })
     renderSell('/sell/7101/edit')
     expect(await screen.findByRole('alert')).toHaveTextContent('권한')
     expect(screen.queryByRole('button', { name: '변경 내용 저장' })).not.toBeInTheDocument()
