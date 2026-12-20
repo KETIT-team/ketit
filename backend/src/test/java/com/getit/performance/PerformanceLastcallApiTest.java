@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.TestcontainersConfiguration;
+import com.getit.performance.dto.LastcallResponse;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -14,9 +16,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
@@ -36,6 +40,9 @@ class PerformanceLastcallApiTest {
 
     @Autowired
     private JdbcClient jdbcClient;
+
+    @Autowired
+    private JdbcConnectionDetails connectionDetails;
 
     /**
      * 커서를 정규식으로 긁지 않는다. 필드가 없거나 순서가 바뀌면 {@code replaceAll}이 본문
@@ -93,6 +100,28 @@ class PerformanceLastcallApiTest {
                 .param("ids", List.of(SELLER, VIEWER)).update();
         jdbcClient.sql("DELETE FROM performance").update();
         jdbcClient.sql("DELETE FROM `user` WHERE id IN (:ids)").param("ids", List.of(SELLER, VIEWER)).update();
+    }
+
+    @Test
+    @DisplayName("PERF-LAST-001/007: JDBC 연결이 KST여도 회차의 UTC 저장값과 UTC 조회 경계가 일치한다")
+    void lastcallUsesUtcAtTheJdbcBoundary() {
+        insertPerformance(3228, "UTC 경계 공연", "뮤지컬", "블루스퀘어");
+        long session = insertSession(3228, "2026-10-05 15:00:00.123456");
+        normal(9001, session, 30000);
+        var source = new DriverManagerDataSource(connectionDetails.getJdbcUrl()
+                .replace("serverTimezone=UTC", "serverTimezone=Asia%2FSeoul"),
+                connectionDetails.getUsername(), connectionDetails.getPassword());
+        var repository = new LastcallRepository(JdbcClient.create(source));
+        Instant start = Instant.parse("2026-10-05T15:00:00Z");
+
+        var rows = repository.findSessions(start, start.plusSeconds(1), null, null, 2);
+
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.sessionId()).isEqualTo(session);
+            assertThat(row.startsAt()).isEqualTo(Instant.parse("2026-10-05T15:00:00.123456Z"));
+        });
+        assertThat(repository.countByKstDate(start, start.plusSeconds(1)))
+                .containsExactly(new LastcallResponse.Day("2026-10-06", 1));
     }
 
     @Test

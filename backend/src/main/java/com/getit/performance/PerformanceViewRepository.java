@@ -36,7 +36,7 @@ public class PerformanceViewRepository {
                         """)
                 .param("userId", userId)
                 .param("performanceId", performanceId)
-                .param("since", since)
+                .param("since", Utc.toDb(since))
                 .query(Integer.class)
                 .single();
         return count > 0;
@@ -100,8 +100,8 @@ public class PerformanceViewRepository {
                                         AND %1$s) a
                         ORDER BY top.viewer_count DESC, p.id ASC
                         """.formatted(ListingSql.AVAILABLE, genreFilter, UNIT_PRICE))
-                .param("since", since)
-                .param("now", now)
+                .param("since", Utc.toDb(since))
+                .param("now", Utc.toDb(now))
                 .param("limit", limit);
         if (genre != null) {
             spec = spec.param("genre", genre);
@@ -142,8 +142,8 @@ public class PerformanceViewRepository {
                         GROUP BY p.genre
                         ORDER BY COUNT(DISTINCT p.id) DESC, p.genre ASC
                         """)
-                .param("since", since)
-                .param("now", now)
+                .param("since", Utc.toDb(since))
+                .param("now", Utc.toDb(now))
                 .query((rs, rowNum) -> new GenreCount(rs.getString("genre"), rs.getLong("performance_count")))
                 .list();
     }

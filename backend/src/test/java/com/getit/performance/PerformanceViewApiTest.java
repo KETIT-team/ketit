@@ -10,13 +10,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.Role;
 import com.getit.common.security.JwtTokenService;
+import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -50,6 +53,7 @@ class PerformanceViewApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired JwtTokenService tokens;
+    @Autowired JdbcConnectionDetails connectionDetails;
 
     String authorization;
 
@@ -96,6 +100,31 @@ class PerformanceViewApiTest {
                 .param("p", WITH_LISTING).update();
         insertListing(58301, 58201, 40000);
         insertListing(58302, 58201, 52000);
+    }
+
+    @Test
+    @DisplayName("PERF-VIEW-001/002: JDBC 연결이 KST여도 조회와 회차를 같은 UTC 경계로 거른다")
+    void viewWindowsUseUtcAtTheJdbcBoundary() {
+        jdbc.sql("UPDATE performance_session SET starts_at = '2026-10-05 13:00:00' WHERE id = 58201").update();
+        jdbc.sql("""
+                INSERT INTO performance_view (user_id, performance_id, viewed_at)
+                VALUES (:recent, :performance, '2026-10-05 11:59:00'), (:old, :performance, '2026-10-05 10:59:00')
+                """).param("recent", USER).param("old", OTHER_USER).param("performance", WITH_LISTING).update();
+        var source = new DriverManagerDataSource(connectionDetails.getJdbcUrl()
+                .replace("serverTimezone=UTC", "serverTimezone=Asia%2FSeoul"),
+                connectionDetails.getUsername(), connectionDetails.getPassword());
+        var repository = new PerformanceViewRepository(JdbcClient.create(source));
+        Instant since = Instant.parse("2026-10-05T11:00:00Z");
+        Instant now = Instant.parse("2026-10-05T12:00:00Z");
+
+        assertThat(repository.viewedSince(USER, WITH_LISTING, since)).isTrue();
+        assertThat(repository.viewedSince(OTHER_USER, WITH_LISTING, since)).isFalse();
+        assertThat(repository.popular(since, now, 10, null)).singleElement().satisfies(row -> {
+            assertThat(row.performanceId()).isEqualTo(WITH_LISTING);
+            assertThat(row.viewerCount()).isEqualTo(1);
+        });
+        assertThat(repository.popularGenres(since, now))
+                .containsExactly(new PerformanceViewRepository.GenreCount("대중음악", 1));
     }
 
     @Test
