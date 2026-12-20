@@ -401,7 +401,7 @@ sequenceDiagram
 - 외부 호출 횟수: 에이전트 A 승인 1회 실패, 같은 카드·다른 카드 재시도 0회. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001). 에이전트 B는 별도의 새 마커로 승인 1회.
 - 상태 소유자: 세 전이 모두 결제 결과 서비스이며 `agent`는 `PAYMENT_FAILED`로 종결해 다시 나가는 전이가 없다.
 
-> SEQ-06은 타임아웃이 실패가 아니라 `UNKNOWN`이라는 점, 그리고 같은 `provider_idempotency_key`로 재시도해 토스페이먼츠가 원 응답을 재생하는 것만으로 성공을 확정하는 경로를 보인다. 이 경로는 자동구매·수동구매·가격제안 결제 셋 다 동일하다(`docs/integrations/toss-payments-contract.md`). 요구사항: AP-PAY-005, AP-PAY-006, AP-PAY-003, AP-PAY-010.
+> SEQ-06은 자동구매 타임아웃 뒤 `UNKNOWN`을 남기고 같은 `provider_idempotency_key`로 재전송해 성공을 확정하는 흐름이다(AP-PAY-005·AP-PAY-006·AP-PAY-003·AP-PAY-010). 수동구매·가격제안 결제에서 승인 응답이 불명확하면 관리자 확인으로 넘긴다. 승인 발행 후 결과를 기록하기 전에 프로세스가 중단된 건은 재기동 뒤 주문 조회로만 대사한다(ESCROW-BUY-005).
 
 ### SEQ-06 UNKNOWN 조회 후 성공
 ```mermaid
@@ -466,7 +466,7 @@ sequenceDiagram
 - 외부 호출 횟수: 최초 승인 1회, `Idempotency-Key` 재시도 1회(1차 수단), 그래도 판별 안 되면 `GET /v1/payments/orders/{provider_order_id}` 조회 1회(2차 수단). 두 번째 승인은 토스페이먼츠 자체의 멱등 보장으로 발생하지 않는다. 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001).
 - 상태 소유자: `payment REQUESTED → UNKNOWN`은 결제 결과 서비스, `UNKNOWN → SUCCEEDED`는 대사 스케줄러다.
 
-> SEQ-07은 `Idempotency-Key` 재시도와 주문 조회로도 판별하지 못한 결제만 즉시 `REVIEW_REQUIRED`가 되고(고정 폴링 일정 없음) 매물·에이전트는 `PAYMENT_PENDING`에 머물며, 관리자가 정상 성공·실패 전이로만 해소한다는 것을 보인다. 이 경로는 자동구매·수동구매·가격제안 결제 셋 다 동일하다. 요구사항: AP-PAY-007, AP-REC-001, AP-NOTIFY-003, AP-PAY-004.
+> SEQ-07은 `Idempotency-Key` 재시도와 주문 조회로도 판별하지 못한 자동구매 결제를 즉시 `REVIEW_REQUIRED`로 옮기는 흐름이다. 매물·에이전트는 `PAYMENT_PENDING`에 머물며 관리자가 정상 성공·실패 전이로 해소한다(AP-PAY-007·AP-REC-001·AP-NOTIFY-003·AP-PAY-004). 수동구매·가격제안 결제의 미확정 처리는 ESCROW-BUY-005를 따른다.
 
 ### SEQ-07 REVIEW_REQUIRED 관리자 조정
 ```mermaid
