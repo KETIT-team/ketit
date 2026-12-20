@@ -1,5 +1,6 @@
 package com.getit.finance;
 
+import java.util.Collection;
 import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -11,4 +12,7 @@ public interface FinancialOperationRepository extends JpaRepository<FinancialOpe
      * <p>{@code ix_fin_op_owner}를 탄다.
      */
     List<FinancialOperation> findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType ownerType, Long ownerId);
+
+    List<FinancialOperation> findByOwnerTypeAndOwnerIdInOrderByIdAsc(
+            OwnerType ownerType, Collection<Long> ownerIds);
 }

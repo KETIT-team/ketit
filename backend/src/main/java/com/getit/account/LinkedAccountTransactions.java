@@ -134,8 +134,8 @@ public class LinkedAccountTransactions {
      * <p>한 트랜잭션이어야 인증 완료 계좌가 0건이거나 2건인 순간이 생기지 않는다. 기존 행은
      * <b>지우지 않고</b> 인증만 해제한다 — {@code settlement.linked_account_id}가 그 행을 FK로
      * 참조하므로, 그 계좌로 이미 나간 정산이 있으면 삭제가 막힌다({@code AC-ACC-BANK-004}가
-     * 교체 전 정산이 A로 실행된 경우를 명시한다). 남은 행은 {@code pending}으로 보이며 사용자가
-     * 다시 인증할 수 있다.
+     * 교체 전 정산이 A로 실행된 경우를 명시한다). 남은 행은 받을 코드가 없어 {@code pending}으로
+     * 보이지 않고, 같은 번호를 다시 연결하면 그 행으로 1원 인증을 다시 시작한다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public LinkedAccountResponse markVerified(Long accountId) {

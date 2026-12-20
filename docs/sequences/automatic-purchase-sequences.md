@@ -1003,7 +1003,7 @@ sequenceDiagram
     end
     rect rgb(226, 240, 255)
         Note over API,DB: 계좌 행 커밋. verified_at=NULL 이면 이체 대상이 아니다
-        API->>DB: INSERT linked_account verified_at=NULL, holder_name=userName, bank_code=bankCode
+        API->>DB: INSERT linked_account verified_at=NULL, holder_name=userName, bank_code=bankCode. 같은 번호의 미인증 행이 있으면 그 행을 쓴다(ACC-BANK-003)
         API->>DB: INSERT financial_operation owner=LINKED_ACCOUNT type=ACCOUNT_AUTH_OPEN parent=NULL, 새 기관거래고유번호, PREPARED → STARTED
         DB-->>API: commit
     end
@@ -1014,7 +1014,7 @@ sequenceDiagram
     end
     Seller->>API: POST /api/linked-accounts/12/verify with authCode
     rect rgb(226, 240, 255)
-        Note over API,DB: 검증 자식 작업 마커
+        Note over API,DB: 검증 자식 작업 마커. 실패 횟수는 가장 최근 ACCOUNT_AUTH_OPEN 을 부모로 둔 실패한 CHECK 만 센다
         API->>DB: INSERT financial_operation ACCOUNT_AUTH_CHECK parent=ACCOUNT_AUTH_OPEN, 새 기관거래고유번호, PREPARED → STARTED
         DB-->>API: commit
     end

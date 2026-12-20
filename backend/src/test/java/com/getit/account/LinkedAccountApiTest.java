@@ -329,9 +329,13 @@ class LinkedAccountApiTest {
     }
 
     @Test
-    @DisplayName("같은 계좌 중복 연결은 409, 멱등키 누락은 400이다")
+    @DisplayName("이미 인증된 계좌를 또 연결하면 409, 멱등키 누락은 400이다")
     void duplicateAndMissingIdempotencyKey() throws Exception {
-        link(ACCOUNT_A, "배용호").andExpect(status().isCreated());
+        long id = linkedId(ACCOUNT_A);
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.succeeded());
+        submitCode(id, "7412").andExpect(status().isOk());
+
         link(ACCOUNT_A, "배용호")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("LINKED_ACCOUNT_DUPLICATE"));
@@ -354,6 +358,107 @@ class LinkedAccountApiTest {
                 .andExpect(jsonPath("$.pending").doesNotExist());
 
         mockMvc.perform(get("/api/linked-accounts")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("만료된 계좌를 다시 연결하면 같은 행으로 1원을 다시 보내고 새 코드로 인증된다 (ACCOUNT_AUTH_EXPIRED)")
+    void relinkAfterExpiryRestartsAuth() throws Exception {
+        long id = linkedId(ACCOUNT_A);
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.failed(AuthFailure.EXPIRED));
+        submitCode(id, "7412").andExpect(status().isConflict());
+
+        // 만료 오류가 안내하는 복구가 "계좌를 다시 연결"이다. 전에는 같은 번호라 409로 막혀
+        // 그 계좌를 영영 인증할 수 없었다.
+        link(ACCOUNT_A, "배용호")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.verified").value(false));
+        verify(gateway, times(2)).openAuth(anyString(), anyString(), eq(ACCOUNT_A), anyString());
+        assertThat(linkedCountOf(SELLER)).isEqualTo(1);
+
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.succeeded());
+        submitCode(id, "7412").andExpect(status().isOk());
+        assertThat(verifiedAtOf(id)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("5회 틀려 폐기된 뒤 다시 연결하면 새 코드에는 시도 횟수가 새로 주어진다 (ACC-BANK-003)")
+    void relinkAfterDiscardGivesFreshAttempts() throws Exception {
+        long id = linkedId(ACCOUNT_A);
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.failed(AuthFailure.MISMATCH));
+        for (int i = 0; i < 5; i++) {
+            submitCode(id, "0000").andExpect(status().isUnprocessableEntity());
+        }
+        submitCode(id, "0000").andExpect(status().isTooManyRequests());
+
+        link(ACCOUNT_A, "배용호").andExpect(status().isCreated());
+
+        // 폐기는 그 코드에 걸린다. 새 코드의 첫 오답은 429가 아니라 422다.
+        submitCode(id, "0000").andExpect(status().isUnprocessableEntity());
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.succeeded());
+        submitCode(id, "7412").andExpect(status().isOk());
+        assertThat(verifiedAtOf(id)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("교체로 인증이 풀린 계좌는 pending으로 보이지 않고, 다시 연결해 되돌릴 수 있다 (ACC-BANK-004)")
+    void replacedAccountCanBeRelinked() throws Exception {
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.succeeded());
+        long accountA = linkedId(ACCOUNT_A);
+        submitCode(accountA, "7412").andExpect(status().isOk());
+        long accountB = linkedId(ACCOUNT_B);
+        submitCode(accountB, "7412").andExpect(status().isOk());
+
+        // A는 인증만 풀렸을 뿐 받을 코드가 없다. pending으로 내면 아무도 모르는 코드를 묻는다.
+        mockMvc.perform(get("/api/linked-accounts").header("Authorization", "Bearer " + sellerToken))
+                .andExpect(jsonPath("$.verified.id").value(accountB))
+                .andExpect(jsonPath("$.pending").doesNotExist());
+
+        link(ACCOUNT_A, "배용호")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(accountA));
+        mockMvc.perform(get("/api/linked-accounts").header("Authorization", "Bearer " + sellerToken))
+                .andExpect(jsonPath("$.verified.id").value(accountB))
+                .andExpect(jsonPath("$.pending.id").value(accountA));
+
+        submitCode(accountA, "7412").andExpect(status().isOk());
+        assertThat(verifiedCountOf(SELLER)).isEqualTo(1);
+        assertThat(verifiedAtOf(accountA)).isNotNull();
+        assertThat(verifiedAtOf(accountB)).isNull();
+    }
+
+    @Test
+    @DisplayName("코드를 더 쓸 수 없는 계좌는 pending으로 내지 않는다 — 10분 경과·5회 실패·송금 거절")
+    void statusHidesUnusablePending() throws Exception {
+        long id = linkedId(ACCOUNT_A);
+        pendingIs(id);
+
+        jdbcClient.sql("""
+                UPDATE financial_operation
+                SET request_started_at = DATE_SUB(request_started_at, INTERVAL 11 MINUTE)
+                WHERE owner_type = 'LINKED_ACCOUNT' AND owner_id = :id
+                """).param("id", id).update();
+        pendingIs(null);
+
+        link(ACCOUNT_A, "배용호").andExpect(status().isCreated());
+        pendingIs(id);
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.failed(AuthFailure.MISMATCH));
+        for (int i = 0; i < 5; i++) {
+            submitCode(id, "0000").andExpect(status().isUnprocessableEntity());
+        }
+        pendingIs(null);
+
+        // 1원 송금을 제공자가 거절하면 받을 코드가 없다.
+        when(gateway.openAuth(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ProviderOutcome.FAILED);
+        link(ACCOUNT_B, "배용호").andExpect(status().isUnprocessableEntity());
+        pendingIs(null);
     }
 
     // ---- 도우미 ---------------------------------------------------------
@@ -385,6 +490,16 @@ class LinkedAccountApiTest {
     private long linkedId(String accountNo) throws Exception {
         String body = link(accountNo, "배용호").andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    private void pendingIs(Long id) throws Exception {
+        var result = mockMvc.perform(get("/api/linked-accounts")
+                .header("Authorization", "Bearer " + sellerToken));
+        if (id == null) {
+            result.andExpect(jsonPath("$.pending").doesNotExist());
+        } else {
+            result.andExpect(jsonPath("$.pending.id").value(id));
+        }
     }
 
     private void insertUser(long id, String email) {
