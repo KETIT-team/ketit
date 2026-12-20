@@ -86,6 +86,9 @@ class PurchaseApiTest {
     @MockitoBean
     private CardPaymentGateway cardPaymentGateway;
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private com.getit.matching.ListingMatchingService listingMatchingService;
+
     @MockitoBean
     private ChatRoomService chatRoomService;
 
@@ -380,6 +383,8 @@ class PurchaseApiTest {
         assertThat(orderRepository.findAll()).isEmpty();
         // 주문이 없으면 판매도 없다. 판매자에게 알릴 것이 생기지 않는다(AP-NOTIFY-004).
         assertThat(notificationCount(SELLER, "SALE_DONE")).isZero();
+        // 다시 판매 중이 된 매물의 다음 후보를 곧바로 찾는다(SEQ-05). 복구 스캔(1분)을 기다리지 않는다.
+        org.mockito.Mockito.verify(listingMatchingService).rematchAfterFailure(listingId);
     }
 
     @Test
