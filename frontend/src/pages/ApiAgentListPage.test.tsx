@@ -157,6 +157,41 @@ describe('ApiAgentListPage 재등록 성공', () => {
   })
 })
 
+// 재등록도 만료를 `min(now + 24h, 마지막 회차 시작)` 안에서 요청 시각 기준으로 검증한다(trade-api.md recreate,
+// AP-REG-003). 지난 공연에서 `지금 + 1시간`을 보내면 몇 번을 눌러도 422라, 누르면 반드시 실패하는 버튼이 된다.
+describe('ApiAgentListPage 재등록 만료 상한', () => {
+  function renderEnded(item: Partial<AutomaticPurchase>, sessions: { id: number; startsAt: string }[]) {
+    vi.spyOn(catalogApi, 'sessions').mockResolvedValue({ items: sessions, nextCursor: null, hasNext: false } as never)
+    vi.spyOn(tradeApi, 'automaticPurchases').mockResolvedValue({ items: [{ ...agent, status: 'EXPIRED', ...item }], nextCursor: null, hasNext: false })
+    vi.spyOn(catalogApi, 'performance').mockResolvedValue({ id: 214, title: '레미제라블 내한공연' } as never)
+    render(<MemoryRouter initialEntries={['/agents?sub=ended']}><ApiAgentListPage /></MemoryRouter>)
+  }
+
+  it('마지막 회차가 시작한 공연은 재등록 버튼 대신 이유를 적는다', async () => {
+    renderEnded({}, [{ id: 1, startsAt: new Date(Date.now() - 60 * 60_000).toISOString() }])
+    expect(await screen.findByText('마지막 회차가 시작해 다시 등록할 수 없어요')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '같은 조건으로 다시 등록' })).not.toBeInTheDocument()
+  })
+
+  it('고른 회차가 시작했으면 뒤 회차가 남아도 재등록 버튼을 그리지 않는다', async () => {
+    renderEnded({ sessionId: 1 }, [
+      { id: 1, startsAt: new Date(Date.now() - 10 * 60_000).toISOString() },
+      { id: 2, startsAt: new Date(Date.now() + 26 * 60 * 60_000).toISOString() },
+    ])
+    expect(await screen.findByText('고른 회차가 시작해 다시 등록할 수 없어요')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '같은 조건으로 다시 등록' })).not.toBeInTheDocument()
+  })
+
+  it('마지막 회차가 한 시간 안이면 그 시각까지만 걸어 보낸다', async () => {
+    const final = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 30 * 60_000).toISOString()
+    const recreate = vi.spyOn(tradeApi, 'recreateAutomaticPurchase').mockResolvedValue({ ...agent, id: 99, status: 'ACTIVE' } as never)
+    renderEnded({}, [{ id: 1, startsAt: final }])
+    await userEvent.click(await screen.findByRole('button', { name: '같은 조건으로 다시 등록' }))
+    await waitFor(() => expect(recreate).toHaveBeenCalledOnce())
+    expect((recreate.mock.calls[0][2] as { expiresAt: string }).expiresAt).toBe(final)
+  })
+})
+
 // 목록은 최신 등록순 20건씩이다(trade-api.md). 첫 페이지만 받으면 오래전에 걸어 둔 진행 중 자동구매가 탭에서
 // 사라져 취소·연장할 길이 없다.
 describe('ApiAgentListPage 여러 페이지', () => {
