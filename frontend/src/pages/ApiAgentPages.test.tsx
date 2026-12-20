@@ -1106,6 +1106,28 @@ describe('결과를 모르는 재시도가 자동구매를 두 건 만들지 않
     expect(expiries[1]).toBe(expiries[0])
   })
 
+  // 서버는 4xx도 키에 묶어 재생한다(trade-api §1.5). 다른 탭에서 진행 중 자동구매를 취소하고 돌아와 다시
+  // 눌러도 같은 키면 저장된 409만 돌아온다.
+  it('거절(4xx)된 뒤 다시 누르면 새 멱등키와 지금 기준 만료 시각을 보낸다', async () => {
+    const requests = mockCreate(() => new Response(JSON.stringify({ code: 'AGENT_ALREADY_ACTIVE_FOR_PERFORMANCE', message: 'server' }), { status: 409 }))
+    const user = userEvent.setup()
+    render(<MemoryRouter><ApiAgentCreatePage /></MemoryRouter>)
+    await fillAndSubmit(user)
+    await waitFor(() => expect(postKeys(requests)).toHaveLength(1))
+
+    const realNow = Date.now.bind(Date)
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 90_000)
+    await user.click(screen.getByRole('button', { name: '자동구매 등록하기' }))
+    await waitFor(() => expect(postKeys(requests)).toHaveLength(2))
+
+    const [first, second] = postKeys(requests)
+    expect(second).not.toBe(first)
+    const expiries = requests
+      .filter(({ url, init }) => url.endsWith('/api/automatic-purchases') && init?.method === 'POST')
+      .map(({ init }) => Date.parse(JSON.parse(String(init?.body)).expiresAt))
+    expect(expiries[1]).toBeGreaterThan(expiries[0])
+  })
+
   it('조건을 바꿔 다시 등록하면 새 멱등키를 쓴다', async () => {
     const requests = mockCreate(() => new Response(JSON.stringify({ code: 'INTERNAL_ERROR', message: 'nope' }), { status: 500 }))
     const user = userEvent.setup()

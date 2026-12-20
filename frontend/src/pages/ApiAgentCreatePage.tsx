@@ -563,6 +563,12 @@ export default function ApiAgentCreatePage() {
     } catch (cause) {
       // 거절당했으면 접힌 칸을 연다. 422가 가리키는 필드가 접혀 있으면 무엇을 고치라는 건지
       // 알 방법이 없다 — 오류만 뜨고 고칠 칸은 안 보이는 화면이 된다.
+      // 4xx는 서버가 결과를 확정한 응답이고 그 응답이 키에 묶여 재생된다(trade-api §1.5). 키와 만료 기준 시각을
+      // 들고 있으면 다른 탭에서 진행 중 자동구매를 취소하거나 카드를 고치고 돌아와도 같은 거절만 돌아오고, 기준 시각이
+      // 낡아 빠른 선택이 과거가 된다. 처리 중 충돌만 같은 키로 다시 보낸다. 네트워크 끊김·5xx는 결과를 모르니 그대로 둔다.
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.code !== 'IDEMPOTENCY_REQUEST_IN_PROGRESS') {
+        createKey.current = null; expiryBase.current = null
+      }
       setError(cause); setErrors(serverFieldErrors(cause)); focusFirstError()
       // 공연당 하나(`AP-REG-010`)에 걸린 것은 조건 칸의 문제가 아니라 펼칠 이유가 없다.
       if (cause instanceof ApiError && cause.code === ONE_PER_PERFORMANCE_CODE) setAlreadyRunning(true)
