@@ -2097,7 +2097,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 - `SUCCEEDED`: 한 트랜잭션에서 `payment SUCCEEDED` + `order PAID` + `listing SOLD` + (자동구매면) `agent DONE`을 기록한다. AP-PAY-003과 동일한 결과다. 수동·제안 결제(`agent_id = NULL`)는 에이전트 전이가 없다.
 - `FAILED`: 한 트랜잭션에서 `payment FAILED` + `listing AVAILABLE` + (자동구매면) `agent PAYMENT_FAILED`를 기록한다. AP-PAY-004와 동일한 결과이며, 커밋 이후 그 매물에 대해 다음 후보 매칭을 실행한다.
-- **새 승인 호출은 없다.** `payment`는 `financial_operation`을 쓰지 않으므로(§1.7) 이 명령이 확정하는 것은 `payment.status` 자체다. 근거는 관리자가 `GET /v1/payments/orders/{provider_order_id}` 조회나 제공자 콘솔의 out-of-band 증빙으로 확보한다 — 자동구매·수동구매·가격제안 세 경로 모두 같은 조회 API를 쓴다(§4.3).
+- **새 승인 호출은 없다.** `payment`는 `financial_operation`을 쓰지 않으므로(§1.7) 이 명령이 확정하는 것은 `payment.status` 자체다. 제공자 `paymentKey`는 이 명령으로 들어오지 않아 `provider_payment_key`가 비어 남는다 — 그 결제를 나중에 환불하면 환불 실행이 `GET /v1/payments/orders/{provider_order_id}`로 키를 찾아 채운 뒤 취소한다. 조회가 응답을 남기지 않으면 환불은 `UNKNOWN`으로 재전송 주기를 타고, 제공자가 승인된 적 없다고 답하면 취소하지 않고 `REVIEW_REQUIRED`로 넘긴다. 근거는 관리자가 `GET /v1/payments/orders/{provider_order_id}` 조회나 제공자 콘솔의 out-of-band 증빙으로 확보한다 — 자동구매·수동구매·가격제안 세 경로 모두 같은 조회 API를 쓴다(§4.3).
 - 구매자 알림을 저장하고, 발송은 커밋 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 수행한다(AP-NOTIFY-001, AP-NOTIFY-003 — 제공자 비밀값 없이 상태와 다음 행동만). `SUCCEEDED` 판정은 체결이 그때 성립하므로 판매자 판매 알림도 함께 저장한다(AP-NOTIFY-004).
 
 멱등 동작: 같은 키·같은 지문은 원 응답 재생, 다른 지문은 409 `IDEMPOTENCY_KEY_REUSED`다.

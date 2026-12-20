@@ -51,6 +51,12 @@ public class RefundExecutor {
             transactions.finalizeSuccess(refundId, null);
             return;
         }
+        if (!cancellation.knowsPaymentKey()) {
+            cancellation = withLookedUpPaymentKey(refundId, cancellation);
+            if (cancellation == null) {
+                return;
+            }
+        }
         CardPaymentGateway.CardCancellation result;
         try {
             // ---- 외부 호출 구간. 트랜잭션 밖이다.
@@ -80,6 +86,44 @@ public class RefundExecutor {
         } else {
             transactions.markUnknown(refundId);
         }
+    }
+
+    /**
+     * 결제 키가 빈 결제(관리자 대사로 성공을 확정했다)의 키를 주문 조회로 찾는다.
+     *
+     * <p>전에는 키가 없으면 그 자리에서 관리자 확인으로 넘겨, 관리자가 성공으로 확정한 결제는 환불할
+     * 때마다 사람이 제공자 콘솔에서 직접 취소해야 했다. 조회는 결제를 만들지 않으므로 반복해도
+     * 안전하다. 조회가 응답을 남기지 않으면 결과 미확인으로 두어 재전송 주기가 다시 부르고, 오래 남으면
+     * 에스컬레이션된다. 제공자가 승인된 적 없다고 하면 관리자 판정과 어긋나므로 취소하지 않고 넘긴다.
+     *
+     * @return 찾은 키를 실은 취소 값. 이번에는 취소하지 않을 때는 {@code null}
+     */
+    private RefundTransactions.Cancellation withLookedUpPaymentKey(
+            Long refundId, RefundTransactions.Cancellation cancellation) {
+
+        CardPaymentGateway.CardApproval looked;
+        try {
+            // ---- 외부 호출 구간. 트랜잭션 밖이다.
+            looked = cardPaymentGateway.lookupByOrderId(
+                    cancellation.providerOrderId(), cancellation.merchant());
+        } catch (UnsupportedOperationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("결제 키 조회가 응답을 남기지 않았다. 다음 주기에 다시 조회한다. refund={}", refundId, e);
+            transactions.markUnknown(refundId);
+            return null;
+        }
+        if (looked.outcome() == ProviderOutcome.SUCCEEDED && looked.providerPaymentKey() != null) {
+            transactions.recordPaymentKey(cancellation.paymentId(), looked.providerPaymentKey());
+            return cancellation.withPaymentKey(looked.providerPaymentKey());
+        }
+        if (looked.outcome() == ProviderOutcome.FAILED) {
+            log.error("제공자가 승인된 적 없는 결제라고 답했다. 관리자 확인으로 넘긴다. refund={}", refundId);
+            transactions.escalate(refundId);
+            return null;
+        }
+        transactions.markUnknown(refundId);
+        return null;
     }
 
     /**

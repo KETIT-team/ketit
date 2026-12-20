@@ -70,8 +70,9 @@ public class RefundTransactions {
             // 전액 포인트 결제다. 취소할 카드가 없을 뿐 정상 환불이라 사람에게 넘기지 않는다(ESCROW-PT-005).
             return Cancellation.pointsOnly(refund.getCause());
         }
-        if (payment == null || payment.getProviderPaymentKey() == null) {
-            // 승인된 적이 없는 결제는 취소할 대상이 없다. 사람이 봐야 한다.
+        if (payment == null
+                || (payment.getProviderPaymentKey() == null && payment.getProviderOrderId() == null)) {
+            // 취소할 결제를 가리킬 키도, 키를 찾을 주문 식별자도 없다. 사람이 봐야 한다.
             log.warn("취소할 결제 키가 없다. 관리자 확인으로 넘긴다. refund={}", refundId);
             refund.requireReview();
             return null;
@@ -82,9 +83,18 @@ public class RefundTransactions {
             refund.markIdempotencyKey(ProviderOrderIds.nextIdempotencyKey());
             refundRepository.flush();
         }
+        // 키가 비었으면(관리자 대사로 성공을 확정한 결제) 실행기가 트랜잭션 밖에서 주문 조회로 찾는다.
         return new Cancellation(
                 refund.getProviderIdempotencyKey(), payment.getProviderPaymentKey(),
-                CardPaymentGateway.Merchant.of(payment.getPaymentMethodId()), refund.getCause());
+                CardPaymentGateway.Merchant.of(payment.getPaymentMethodId()), refund.getCause(),
+                payment.getId(), payment.getProviderOrderId());
+    }
+
+    /** 주문 조회로 찾은 결제 키를 적는다. 이미 있으면 그대로 둔다. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordPaymentKey(Long paymentId, String providerPaymentKey) {
+        paymentRepository.findById(paymentId)
+                .ifPresent(p -> p.recordProviderPaymentKey(providerPaymentKey));
     }
 
     /**
@@ -191,15 +201,24 @@ public class RefundTransactions {
      */
     public record Cancellation(
             String providerIdempotencyKey, String providerPaymentKey,
-            CardPaymentGateway.Merchant merchant, RefundCause cause) {
+            CardPaymentGateway.Merchant merchant, RefundCause cause,
+            Long paymentId, String providerOrderId) {
 
         /** 카드로 낸 돈이 없는 환불. 제공자를 부르지 않는다. */
         static Cancellation pointsOnly(RefundCause cause) {
-            return new Cancellation(null, null, null, cause);
+            return new Cancellation(null, null, null, cause, null, null);
         }
 
         boolean chargedCard() {
+            return providerPaymentKey != null || providerOrderId != null;
+        }
+
+        boolean knowsPaymentKey() {
             return providerPaymentKey != null;
+        }
+
+        Cancellation withPaymentKey(String key) {
+            return new Cancellation(providerIdempotencyKey, key, merchant, cause, paymentId, providerOrderId);
         }
     }
 }

@@ -198,6 +198,19 @@ public class Payment extends BaseTimeEntity {
         }
     }
 
+    /**
+     * 성공으로 확정된 결제에 나중에 찾은 {@code paymentKey}를 적는다. 이미 있으면 덮어쓰지 않는다 —
+     * 다른 키로 바꾸면 취소가 엉뚱한 결제를 가리킨다.
+     *
+     * <p>관리자 대사로 성공을 확정하면 키 없이 남는다(제공자 키는 그 명령으로 들어오지 않는다).
+     * 환불이 그 결제를 취소하려 할 때 주문 조회로 찾아 여기 적는다.
+     */
+    public void recordProviderPaymentKey(String providerPaymentKey) {
+        if (this.providerPaymentKey == null) {
+            this.providerPaymentKey = providerPaymentKey;
+        }
+    }
+
     public void succeed(String providerPaymentKey) {
         this.providerPaymentKey = providerPaymentKey;
         this.status = PaymentStatus.SUCCEEDED;

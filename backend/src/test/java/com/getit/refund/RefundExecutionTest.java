@@ -188,6 +188,60 @@ class RefundExecutionTest {
     }
 
     @Test
+    @DisplayName("관리자 확정으로 결제 키가 비었으면 주문 조회로 키를 찾아 취소한다 — 사람에게 넘기지 않는다")
+    void looksUpMissingPaymentKey() {
+        clearPaymentKey();
+        long refundId = newRefund(RefundCause.SELLER_CANCEL);
+        markOrderRefundPending();
+        given(cardPaymentGateway.lookupByOrderId(eq("refund-test-order"), any()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-looked-up"));
+        cancelSucceeds();
+
+        refundExecutor.execute(refundId);
+
+        assertThat(refundRepository.findById(refundId).orElseThrow().getStatus())
+                .isEqualTo(RefundStatus.SUCCEEDED);
+        verify(cardPaymentGateway).cancel(anyString(), eq("pk-looked-up"), any());
+        // 찾은 키를 남겨 재전송·다음 환불이 같은 결제를 가리키게 한다.
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getProviderPaymentKey())
+                .isEqualTo("pk-looked-up");
+    }
+
+    @Test
+    @DisplayName("조회가 응답을 남기지 않으면 결과 미확인으로 두고 재전송 주기에 맡긴다")
+    void keyLookupOutageLeavesUnknown() {
+        clearPaymentKey();
+        long refundId = newRefund(RefundCause.SELLER_CANCEL);
+        markOrderRefundPending();
+        given(cardPaymentGateway.lookupByOrderId(anyString(), any()))
+                .willThrow(new IllegalStateException("timeout"));
+
+        refundExecutor.execute(refundId);
+
+        assertThat(refundRepository.findById(refundId).orElseThrow().getStatus())
+                .isEqualTo(RefundStatus.UNKNOWN);
+        verify(cardPaymentGateway, never()).cancel(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("제공자가 승인된 적 없다고 답하면 취소하지 않고 관리자 확인으로 넘긴다")
+    void keyLookupDeniedEscalates() {
+        clearPaymentKey();
+        long refundId = newRefund(RefundCause.SELLER_CANCEL);
+        markOrderRefundPending();
+        given(cardPaymentGateway.lookupByOrderId(anyString(), any()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.FAILED, null));
+
+        refundExecutor.execute(refundId);
+
+        assertThat(refundRepository.findById(refundId).orElseThrow().getStatus())
+                .isEqualTo(RefundStatus.REVIEW_REQUIRED);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.REFUND_PENDING);
+        verify(cardPaymentGateway, never()).cancel(anyString(), anyString(), any());
+    }
+
+    @Test
     @DisplayName("유실 응답은 같은 멱등키로 재전송해 대사한다 — 정산과 정반대다")
     void retriesWithSameKey() {
         long refundId = newRefund(RefundCause.SELLER_CANCEL);
@@ -438,6 +492,12 @@ class RefundExecutionTest {
     private long newPenalty() {
         return penaltyRepository.saveAndFlush(CancellationPenalty.requested(
                 orderId, SELLER, TOTAL, ProviderOrderIds.nextIdempotencyKey())).getId();
+    }
+
+    /** 관리자 대사로 성공 확정된 결제처럼 결제 키 없이 둔다. */
+    private void clearPaymentKey() {
+        jdbcClient.sql("UPDATE payment SET provider_payment_key = NULL WHERE id = :id")
+                .param("id", paymentId).update();
     }
 
     private void markOrderRefundPending() {
