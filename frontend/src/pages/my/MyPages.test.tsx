@@ -143,7 +143,7 @@ describe('구매·판매 내역', () => {
     renderAt('/my/purchases')
     expect(screen.getAllByRole('article')).toHaveLength(initialOrders.length)
     // 원시 enum은 화면 글자로 새어나가지 않는다 — 매핑된 한국어 문구만 그린다.
-    expect(screen.getByText('양도 대기')).toBeInTheDocument()
+    expect(screen.getByText('전달 대기')).toBeInTheDocument()
     expect(screen.queryByText('매칭 대기')).not.toBeInTheDocument()
     expect(screen.queryByText('PAID')).not.toBeInTheDocument()
     expect(screen.queryByText('ACTIVE')).not.toBeInTheDocument()
