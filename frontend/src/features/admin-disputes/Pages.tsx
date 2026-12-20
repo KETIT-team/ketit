@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
-import { ApiError, createIdempotencyKey, type Order, type Page } from '../../api'
+import { ApiError, commandKey, type Order, type Page } from '../../api'
 import { useAuth } from '../../auth/AuthProvider'
 import Button from '../common/Button'
 import Modal from '../common/Modal'
@@ -99,7 +99,9 @@ function Detail({ api, token, base, id }: Props & { id: number }) {
     if (lock.current || !data || !resolution) return
     lock.current = true; setPending(true)
     try {
-      const result = await api.resolve(token, id, { version: data.version, orderVersion: data.orderVersion, resolution, note: note.trim() }, createIdempotencyKey())
+      const body = { version: data.version, orderVersion: data.orderVersion, resolution, note: note.trim() }
+      // 같은 판정을 같은 버전으로 다시 누르면 같은 키다 — 응답을 잃은 판정이 409 대신 원 응답을 재생받는다.
+      const result = await api.resolve(token, id, body, commandKey('resolve', body))
       if (!live.current) return
       if (result.disputeId !== id || result.status !== 'RESOLVED' || result.resolution !== resolution) throw new Error('판정 결과를 확인할 수 없습니다.')
       setNotice('판정 요청이 처리되었습니다. 최신 분쟁·주문·회원 상태를 다시 조회합니다.')
