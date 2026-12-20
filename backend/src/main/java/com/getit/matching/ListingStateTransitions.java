@@ -24,7 +24,7 @@ public class ListingStateTransitions implements ListingStateService {
 
     @Override @Transactional
     public void reserveForOffer(Long id, Long buyerId, Instant until, int version) {
-        // 판매자 행은 잠그지 않는다. 정지는 판매자 → 매물 순으로 잠그므로 여기서 거꾸로 잡으면 교착한다.
+        // 판매자 행을 따로 잠그지 않는다. 다만 아래 status UPDATE가 FK 검사로 판매자 행에 공유 잠금을 건다(lock() 설명).
         State state = lock(id, "l");
         if (state.version() != version) throw ApiException.of(ErrorCode.VERSION_CONFLICT);
         if (!"AVAILABLE".equals(state.status()) || state.hidden() || !state.startsAt().isAfter(Instant.now())) throw conflict("LISTING_NOT_AVAILABLE");
@@ -69,10 +69,19 @@ public class ListingStateTransitions implements ListingStateService {
     /**
      * @param tables 잠글 테이블 별칭. 회차 행은 잠그지 않는다 — 같은 회차의 다른 매물까지 기다리게 된다
      *
-     * <p>판매자 행도 잠글 때는 <b>판매자 → 매물</b> 순서로 두 번 잠근다. 한 문장의 {@code FOR UPDATE OF l, u}는
-     * 조인 순서대로 매물을 먼저 잠그는데, 판매 정지({@code SellerSuspensionService})는 판매자 행을 잡은 뒤
-     * {@link #suspendOnSale}로 그 판매자의 매물을 잠근다. 판정 중에 제안 예약이 만료되면 둘이 서로를 기다려
-     * InnoDB가 한쪽을 교착으로 되돌렸다. 판매자 id는 바뀌지 않으므로 잠그지 않고 읽어도 된다.
+     * <p><b>매물 → 판매자가 이 시스템의 실제 잠금 순서다.</b> {@code listing.status}를 바꾸는 UPDATE는 어디서든 판매자
+     * {@code user} 행에 공유 잠금을 건다 — {@code fk_listing_seller}를 받치는 인덱스가 {@code ix_listing_seller(seller_id,
+     * status)}라, status를 바꾸면 그 인덱스 항목이 다시 쓰이고 InnoDB가 FK를 다시 검사한다(2026-12-21
+     * {@code SHOW ENGINE INNODB STATUS}로 확인: 제안가 결제의 {@code UPDATE listing SET status} 가 {@code user} PRIMARY에
+     * {@code lock mode S}를 기다렸다). 매칭·구매·예약·만료가 모두 매물을 먼저 잠그므로 이 순서는 저절로 지켜진다.
+     *
+     * <p>예외는 판매 정지({@code SellerSuspensionService})다. 판매자 행을 먼저 잡고 {@link #suspendOnSale}로 매물을 잠근다 —
+     * 정지가 커밋되기 전에 새 매물 등록({@code SellerEligibilityReader}의 공유 잠금)이 끼지 않게 하려는 의도라 뒤집지
+     * 않는다(뒤집으면 등록과 교착한다). 그래서 판정과 같은 판매자 매물의 구매·만료·재활성화가 겹치면 InnoDB가 한쪽을
+     * 교착으로 되돌린다. 양쪽 다 트랜잭션 안에 외부 호출이 없어 되돌려도 돈은 움직이지 않고, 진 쪽은 409를 받거나
+     * 다음 주기에 다시 한다. 2026-12-20에 이것을 판매자 → 매물로 바꾸려다(여기서 판매자 행을 먼저 따로 잠근다) 호출자가
+     * 이미 매물을 쥐고 들어와 효과가 없었고, 호출자까지 판매자부터 잡게 하면 예약 마감 시각에 늘 겹치는 만료와 제안가
+     * 결제가 교착했다 — 드문 판정 경합을 흔한 마감 경합과 바꾸는 셈이라 두었다.
      */
     private State lock(Long id, String tables) {
         if (tables.contains("u")) {
