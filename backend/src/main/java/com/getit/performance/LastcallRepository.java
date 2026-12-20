@@ -64,15 +64,15 @@ public class LastcallRepository {
                 LIMIT :fetchSize
                 """;
         return jdbc.sql(sql)
-                .param("fromInclusive", fromInclusive)
-                .param("toExclusive", toExclusive)
-                .param("cursorStartsAt", cursorStartsAt)
+                .param("fromInclusive", Utc.toDb(fromInclusive))
+                .param("toExclusive", Utc.toDb(toExclusive))
+                .param("cursorStartsAt", Utc.toDb(cursorStartsAt))
                 .param("cursorId", cursorId)
                 .param("fetchSize", fetchSize)
                 .query((rs, rowNum) -> new SessionRow(
                         rs.getLong("session_id"),
                         rs.getLong("performance_id"),
-                        rs.getTimestamp("starts_at").toInstant(),
+                        Utc.fromDb(rs, "starts_at"),
                         rs.getString("title"),
                         rs.getString("genre"),
                         rs.getString("venue_name"),
@@ -172,8 +172,8 @@ public class LastcallRepository {
                 """;
         return jdbc.sql(sql)
                 .param("kstOffset", kstOffsetSeconds)
-                .param("fromInclusive", fromInclusive)
-                .param("toExclusive", toExclusive)
+                .param("fromInclusive", Utc.toDb(fromInclusive))
+                .param("toExclusive", Utc.toDb(toExclusive))
                 .query((rs, rowNum) -> new LastcallResponse.Day(
                         rs.getDate("kst_date").toLocalDate().toString(),
                         rs.getLong("session_count")))
