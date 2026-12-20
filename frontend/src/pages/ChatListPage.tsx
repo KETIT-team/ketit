@@ -32,6 +32,8 @@ function Rooms({ token }: { token: string | null }) {
   const [pendingRoom, setPendingRoom] = useState<ChatRoomItem | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [mutationError, setMutationError] = useState('')
+  /** 시트 안에 보이는 오류. 다시 눌러 볼 수 있는 실패만 여기 둔다. */
+  const [sheetError, setSheetError] = useState('')
   const [notice, setNotice] = useState('')
   const [filter, setFilter] = useState<RoomFilter>('all')
   const { cursor, seen } = pages
@@ -52,19 +54,28 @@ function Rooms({ token }: { token: string | null }) {
   // `GET /api/chat-rooms`에는 안읽음 필터가 없다. 걸러서 빈 페이지 뒤에 다음 페이지가 있으면 이어서 본다.
   const skipping = useSkipEmptyPage(data, filteredRooms.length, pages.skip)
 
+  function closeSheet() {
+    if (busyId !== null) return
+    setPendingRoom(null)
+    setSheetError('')
+  }
+
   async function hideRoom() {
     if (!token || !pendingRoom) return
     const roomId = pendingRoom.roomId
-    setBusyId(roomId); setMutationError('')
+    setBusyId(roomId); setMutationError(''); setSheetError('')
     try {
       await chatWorkspace.hideRoom(token, roomId)
       setPendingRoom(null)
       setNotice('채팅방을 목록에서 숨겼습니다.')
       await reload()
     } catch (cause) {
-      setMutationError(cause instanceof ApiError && cause.code === 'ORDER_IN_PROGRESS'
-        ? '현재 진행 중인 거래의 채팅방은 숨길 수 없습니다.'
-        : '채팅방을 숨기지 못했습니다. 잠시 후 다시 시도해주세요.')
+      // 진행 중 거래는 다시 눌러도 같은 답이다 — 시트를 닫고 화면에 이유를 둔다. 그 밖은 시트 안에
+      // 남겨 그 자리에서 다시 누르게 한다. 전에는 시트가 열린 채 이유가 시트 뒤에 그려졌다.
+      if (cause instanceof ApiError && cause.code === 'ORDER_IN_PROGRESS') {
+        setPendingRoom(null)
+        setMutationError('현재 진행 중인 거래의 채팅방은 숨길 수 없습니다.')
+      } else setSheetError('채팅방을 숨기지 못했습니다. 잠시 후 다시 시도해주세요.')
     } finally { setBusyId(null) }
   }
 
@@ -92,10 +103,11 @@ function Rooms({ token }: { token: string | null }) {
       return <li key={room.roomId}>{room.canHide ? <SwipeActionRow rounded="rounded-none" actionLabel="삭제" accessibleLabel={`${room.listingTitleSummary} 채팅방 삭제`} disabled={busyId === room.roomId} onAction={() => { setMutationError(''); setPendingRoom(room) }}>{card}</SwipeActionRow> : card}</li>
     })}</ul>}
     {data && !skipping && (pages.canGoBack || data.hasNext) && <nav aria-label="채팅방 페이지" className="flex flex-wrap gap-3"><Button variant="secondary" disabled={loading || !pages.canGoBack} onClick={pages.previous}>이전 페이지</Button><Button variant="secondary" disabled={loading || !data.hasNext} onClick={() => { if (data.nextCursor) pages.next(data.nextCursor) }}>다음 페이지</Button></nav>}
-    <Modal open={pendingRoom !== null} onClose={() => { if (busyId === null) setPendingRoom(null) }} title="채팅방을 삭제할까요?" placement="bottom">
+    <Modal open={pendingRoom !== null} onClose={closeSheet} title="채팅방을 삭제할까요?" placement="bottom">
       <p className="text-sm leading-6 text-ink-secondary">내 채팅 목록에서 삭제됩니다. 거래 기록은 분쟁 대응을 위해 30일 동안 안전하게 보관됩니다.</p>
+      {sheetError && <p role="alert" className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">{sheetError}</p>}
       <div className="mt-5 grid grid-cols-2 gap-2">
-        <Button variant="secondary" disabled={busyId !== null} onClick={() => setPendingRoom(null)}>취소</Button>
+        <Button variant="secondary" disabled={busyId !== null} onClick={closeSheet}>취소</Button>
         <Button variant="danger" busy={busyId !== null} onClick={() => void hideRoom()}>삭제</Button>
       </div>
     </Modal>

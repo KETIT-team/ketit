@@ -11,7 +11,7 @@ import { ApiError } from '../../api/client'
 import { USE_MOCK_API } from '../../config/runtime'
 import { reviewWorkspace } from '../reviews/workspace'
 import { useProfileResource } from '../profile/useProfileResource'
-import { LoadingState } from '../common/AsyncState'
+import { ErrorState, LoadingState } from '../common/AsyncState'
 import { ChatError } from './ChatFeedback'
 import OrderChatLink from './OrderChatLink'
 import Button from '../common/Button'
@@ -84,13 +84,24 @@ export default function OrderChatSummary({ orderId }: { orderId: number }) {
   /** 방금 수령을 기록했는가. 기록 뒤에는 `구매확정` 버튼이 하나 더 생길 뿐이라 다음에 할 일이 이어진다는 것이 보이지 않았다(ESCROW-STATE-010). */
   const [justReceived, setJustReceived] = useState(false)
   const [reason, setReason] = useState('')
+  const closeSheets = () => { setConfirmOpen(false); setReceiptOpen(false); setCancelOpen(false); setCancelConfirmOpen(false); setSentOpen(false) }
+  /** 사람이 시트를 닫으면 그 시트에 보이던 오류도 거둔다. */
+  const dismiss = (close: () => void) => { if (busy) return; close(); setActionError(null) }
   const mutate = async (action: () => Promise<unknown>, onDone?: () => void) => {
     if (busy) return
     setBusy(true); setActionError(null); setJustReceived(false)
-    try { await action(); setConfirmOpen(false); setReceiptOpen(false); setCancelOpen(false); setCancelConfirmOpen(false); setSentOpen(false); setReason(''); onDone?.(); await reload() }
-    catch (cause) { setActionError(cause) }
+    try { await action(); closeSheets(); setReason(''); onDone?.(); await reload() }
+    catch (cause) {
+      setActionError(cause)
+      // 409는 그새 주문 상태가 바뀐 것이다 — 이 행동이 더는 없을 수 있으니 시트를 닫고 다시 불러온다.
+      // 그 밖(네트워크·5xx)은 시트에 남겨 그 자리에서 다시 누르게 한다. 전에는 어느 쪽이든 시트가
+      // 열린 채 오류가 시트 뒤 화면에 그려져, 누른 사람에게는 아무 반응이 없었다.
+      if (cause instanceof ApiError && cause.status === 409) { closeSheets(); void reload() }
+    }
     finally { setBusy(false) }
   }
+  const sheetOpen = confirmOpen || receiptOpen || sentOpen || cancelConfirmOpen
+  const sheetError = !!actionError && <div className="mt-4"><ErrorState error={actionError} title="처리하지 못했어요." /></div>
   const isBuyer = !!data && user?.id === data.buyerId
   // 백바 뒤로는 보는 사람의 거래 목록이다 — 구매자는 구매 관리, 판매자는 판매 관리.
   useBackBarParent(data ? (isBuyer ? '/my/purchases' : '/my/listings') : null)
@@ -147,34 +158,38 @@ export default function OrderChatSummary({ orderId }: { orderId: number }) {
         {data.status === 'CONFIRMED' && user?.id === data.buyerId && <Link className={buttonClass('secondary')} to={`/trade/${data.id}/review`}>리뷰 작성</Link>}
         {data.allowedActions?.includes('MARK_TICKET_SENT') && <p className="text-xs text-ink-secondary">티켓을 보냈다면 전달 완료를 눌러 구매자가 수령 확인과 구매확정을 진행할 수 있게 해주세요.</p>}
       </section>
-      {!!actionError && <ChatError error={actionError} retry={() => void reload()} />}
+      {!!actionError && !sheetOpen && <ErrorState error={actionError} title="처리하지 못했어요." action={<Button variant="secondary" onClick={() => void reload()}>다시 불러오기</Button>} />}
       <Link className="inline-flex min-h-11 items-center justify-center text-sm font-bold text-ink-secondary underline" to="/chat">전체 주문 채팅 보기</Link>
-      <Modal open={confirmOpen} onClose={() => { if (!busy) setConfirmOpen(false) }} title="구매를 확정할까요?" placement="bottom">
+      <Modal open={confirmOpen} onClose={() => dismiss(() => setConfirmOpen(false))} title="구매를 확정할까요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">티켓을 정상적으로 전달받고 사용할 수 있는지 확인해주세요. 구매확정 후에는 판매자에게 정산이 진행되며 되돌릴 수 없습니다.</p>
+        {sheetError}
         <div className="mt-4 flex gap-2">
-          <Button variant="secondary" disabled={busy} onClick={() => setConfirmOpen(false)}>취소</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => dismiss(() => setConfirmOpen(false))}>취소</Button>
           <Button busy={busy} onClick={() => token && void mutate(() => tradeApi.confirmOrder(token, data.id, data.version))}>구매확정</Button>
         </div>
       </Modal>
-      <Modal open={receiptOpen} onClose={() => { if (!busy) setReceiptOpen(false) }} title="티켓을 수령했나요?" placement="bottom">
+      <Modal open={receiptOpen} onClose={() => dismiss(() => setReceiptOpen(false))} title="티켓을 수령했나요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">실제로 티켓을 전달받은 경우에만 확인해주세요. 수령 확인 뒤에는 구매확정 버튼이 열리며, 문제가 있으면 문제 신고를 선택할 수 있어요.</p>
+        {sheetError}
         <div className="mt-4 flex gap-2">
-          <Button variant="secondary" disabled={busy} onClick={() => setReceiptOpen(false)}>아직 받지 못했어요</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => dismiss(() => setReceiptOpen(false))}>아직 받지 못했어요</Button>
           <Button busy={busy} onClick={() => token && void mutate(() => tradeApi.markTicketReceived(token, data.id, data.version), () => setJustReceived(true))}>수령 확인</Button>
         </div>
       </Modal>
-      <Modal open={sentOpen} onClose={() => { if (!busy) setSentOpen(false) }} title="티켓을 전달했나요?" placement="bottom">
+      <Modal open={sentOpen} onClose={() => dismiss(() => setSentOpen(false))} title="티켓을 전달했나요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">구매자에게 티켓을 실제로 보낸 뒤에만 눌러 주세요. 전달 완료를 누르면 구매자가 구매확정을 할 수 있게 되고, 판매 취소는 더 이상 할 수 없어요.</p>
+        {sheetError}
         <div className="mt-4 flex gap-2">
-          <Button variant="secondary" disabled={busy} onClick={() => setSentOpen(false)}>아직 보내지 않았어요</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => dismiss(() => setSentOpen(false))}>아직 보내지 않았어요</Button>
           <Button busy={busy} onClick={() => token && void mutate(() => tradeApi.markTicketSent(token, data.id, data.version))}>전달 완료</Button>
         </div>
       </Modal>
-      <Modal open={cancelConfirmOpen} onClose={() => { if (!busy) setCancelConfirmOpen(false) }} title="판매를 취소할까요?" placement="bottom">
+      <Modal open={cancelConfirmOpen} onClose={() => dismiss(() => setCancelConfirmOpen(false))} title="판매를 취소할까요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">판매를 취소하면 구매자에게 결제 금액 전액이 환불되고, 등록한 카드로 <b className="text-ink">취소 페널티 {won(penalty)}</b>(주문 금액의 10%)이 결제돼요. 페널티는 구매자에게 포인트로 보상돼요.</p>
         <p className="mt-2 text-sm font-semibold leading-6 text-ink">취소한 주문은 되돌릴 수 없어요.</p>
+        {sheetError}
         <div className="mt-4 flex gap-2">
-          <Button variant="secondary" disabled={busy} onClick={() => setCancelConfirmOpen(false)}>돌아가기</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => dismiss(() => setCancelConfirmOpen(false))}>돌아가기</Button>
           <Button variant="danger" busy={busy} onClick={() => token && reason.trim() && void mutate(() => tradeApi.cancelOrder(token, data.id, data.version, reason.trim()))}>판매 취소</Button>
         </div>
       </Modal>

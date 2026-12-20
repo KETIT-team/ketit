@@ -251,6 +251,22 @@ describe('NotificationsPage', () => {
     expect(screen.queryByRole('button', { name: '읽은 알림 삭제' })).not.toBeInTheDocument()
   })
 
+  it('알림 하나 삭제가 실패하면 확인 창 안에 이유를 보여 주고 목록을 그대로 둔다', async () => {
+    // 전에는 확인 창이 열린 채 오류가 창 뒤 목록 위에 그려졌다.
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return new Response(JSON.stringify({ code: 'INTERNAL_ERROR', message: '서버 오류' }), { status: 500 })
+      return new Response(JSON.stringify({ items: [unread, read], nextCursor: null, hasNext: false, unreadCount: 1 }))
+    }))
+    const user = userEvent.setup()
+    render(<MemoryRouter><NotificationsPage /></MemoryRouter>)
+
+    await user.click((await screen.findAllByRole('button', { name: '알림 삭제' }))[0])
+    const dialog = screen.getByRole('dialog', { name: '알림을 삭제할까요?' })
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    expect(await within(dialog).findByText('알림을 삭제하지 못했어요.')).toBeInTheDocument()
+    expect(screen.getByText('결제가 완료되었습니다')).toBeInTheDocument()
+  })
+
   it('읽은 알림 삭제가 실패하면 확인 창에 이유를 보여 주고 목록을 그대로 둔다', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith('/api/notifications/delete-read')) return new Response(JSON.stringify({ code: 'INTERNAL_ERROR', message: '서버 오류' }), { status: 500 })
