@@ -1,5 +1,6 @@
 package com.getit.listing;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -71,6 +72,9 @@ class ListingApiTest {
     @AfterEach
     void cleanUp() {
         jdbc.sql("DELETE FROM idempotency_record WHERE owner_user_id IN (52001,52002,52003,52004)").update();
+        jdbc.sql("DELETE FROM price_offer WHERE listing_id IN (SELECT id FROM listing WHERE seller_id IN (52001,52002,52003))").update();
+        jdbc.sql("DELETE FROM notification_delivery WHERE user_id IN (52001,52002,52003,52004)").update();
+        jdbc.sql("DELETE FROM notification WHERE user_id IN (52001,52002,52003,52004)").update();
         jdbc.sql("DELETE FROM listing_dutch WHERE listing_id IN (SELECT id FROM listing WHERE seller_id IN (52001,52002,52003))").update();
         jdbc.sql("DELETE FROM listing WHERE seller_id IN (52001,52002,52003)").update();
         jdbc.sql("DELETE FROM performance_session WHERE performance_id IN (52001,52002)").update();
@@ -430,6 +434,36 @@ class ListingApiTest {
                 .andExpect(jsonPath("$.code").value("PRICE_EXCEEDS_FACE_VALUE"));
     }
 
+    /**
+     * AC-OFFER-OFFER-015: 수정으로 받을 수 없게 된 PENDING 제안은 같은 트랜잭션에서 거절된다. 남겨 두면
+     * 판매자가 공개가보다 비싼 제안을 수락할 수 있고, 구매자는 한 매물에 PENDING 하나뿐이라 새 제안도 못 낸다.
+     */
+    @Test
+    void editRejectsOffersThatNoLongerFit() throws Exception {
+        long listingId = register(negotiableBody());
+        long above = pendingOffer(listingId, 90000);
+        long below = pendingOffer(listingId, 50000);
+
+        mvc.perform(patch("/api/listings/{id}", listingId)
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0,\"price\":80000}"))
+                .andExpect(status().isOk());
+
+        assertThat(offerStatus(above)).isEqualTo("REJECTED");
+        assertThat(offerStatus(below)).isEqualTo("PENDING");
+
+        mvc.perform(patch("/api/listings/{id}", listingId)
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":1,\"negotiable\":false}"))
+                .andExpect(status().isOk());
+
+        assertThat(offerStatus(below)).isEqualTo("REJECTED");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM notification WHERE user_id = :buyer AND type = 'OFFER_REJECTED'")
+                .param("buyer", BUYER).query(Integer.class).single()).isEqualTo(2);
+    }
+
     /** version 불일치는 409이고 타인 매물은 403이다(§1.3). */
     @Test
     void rejectsStaleVersionAndForeignListing() throws Exception {
@@ -713,6 +747,18 @@ class ListingApiTest {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return mapper.readTree(response).path("listingId").asLong();
+    }
+
+    private long pendingOffer(long listingId, int price) {
+        jdbc.sql("""
+                INSERT INTO price_offer (listing_id, buyer_id, offered_price, status, created_at, updated_at)
+                VALUES (:listing, :buyer, :price, 'PENDING', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """).param("listing", listingId).param("buyer", BUYER).param("price", price).update();
+        return jdbc.sql("SELECT MAX(id) FROM price_offer").query(Long.class).single();
+    }
+
+    private String offerStatus(long offerId) {
+        return jdbc.sql("SELECT status FROM price_offer WHERE id = :id").param("id", offerId).query(String.class).single();
     }
 
     private Integer countListings() {

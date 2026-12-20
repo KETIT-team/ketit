@@ -351,4 +351,20 @@ class OfferApiTest {
         assertThat(offerStatus(bOther)).isEqualTo("PENDING");
         mvc.perform(accept(SELLER, b, 0)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PRICE_OFFER_NOT_TRANSITIONABLE"));
     }
+
+    /** AC-OFFER-OFFER-015: 수락은 지금 매물 조건으로 제안을 다시 검사한다 — 수정 이벤트를 놓친 경로의 방어선이다. */
+    @Test
+    void acceptRechecksTheListingTerms() throws Exception {
+        long b = offer(B, NEGOTIABLE, 80000);
+        long c = offer(C, OTHER, 70000);
+
+        jdbc.sql("UPDATE listing SET negotiable = FALSE WHERE id = :id").param("id", NEGOTIABLE).update();
+        mvc.perform(accept(SELLER, b, 0)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("OFFER_NOT_ALLOWED"));
+        assertThat(listingStatus(NEGOTIABLE)).isEqualTo("AVAILABLE");
+
+        jdbc.sql("UPDATE listing SET price = 70000 WHERE id = :id").param("id", OTHER).update();
+        mvc.perform(accept(SELLER, c, 0)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("OFFER_NOT_ALLOWED"));
+        assertThat(offerStatus(c)).isEqualTo("PENDING");
+        assertThat(listingStatus(OTHER)).isEqualTo("AVAILABLE");
+    }
 }

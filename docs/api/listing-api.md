@@ -468,6 +468,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 2. 변경을 기록하고 `version`을 1 증가시킨다.
 3. **같은 트랜잭션에서 매칭을 다시 실행한다**(`LIST-STATE-002`). 공개가격 인하는 선등록 에이전트를 즉시 깨우므로, 특정 구매자와 합의한 값으로 내리는 협상은 수정이 아니라 `price_offer`로 처리한다(`offer-chat-api.md`가 정본).
 4. 매칭이 체결되면 응답의 `status`가 `PAYMENT_PENDING` 또는 `SOLD`일 수 있다.
+   - 매칭 전에, 수정된 매물로 받을 수 없게 된 `PENDING` 가격제안(공개 단가 이상·제안 허용 끔·`DUTCH` 전환·최소 제안 단가 미달)을 같은 트랜잭션에서 거절한다(`OFFER-OFFER-015`, `offer-chat-api.md` §6.2가 정본). `description` 단독 수정(5단계)은 조건을 바꾸지 않으므로 하지 않는다.
 5. `description` 단독 수정은 상태 검사도 매칭 재실행도 없이 `listing.description`을 갱신하고 `version`을 1 증가시킨다. 다른 필드 수정과 같은 낙관적 잠금 규칙이며, 건너뛰는 것은 상태 검사와 매칭 재실행뿐이다.
 6. **`type`을 `NORMAL → DUTCH`로 바꾸는 요청**은 등록과 같은 검증(§2.2, `LIST-REG-006`)을 거쳐 새 `listing_dutch` 행을 커밋하고, 같은 트랜잭션에서 `listing.price = NULL`·`listing.negotiable = false`로 함께 갱신한다. `DUTCH → NORMAL` 요청은 검증 이전에 422 `FIELD_NOT_EDITABLE`로 거절한다.
 7. **`seatType`을 바꾸는 요청**은 새 좌석유형이 요구하는 필드(§1의 좌석유형별 필드 표와 동일 규칙)를 검증한 뒤, 옛 유형 전용 필드(예: `STANDING`으로 갈 때의 `floor`·`rowNo`·`seatNumbers`)를 `NULL`로 비우고 새 필드를 기록한다.

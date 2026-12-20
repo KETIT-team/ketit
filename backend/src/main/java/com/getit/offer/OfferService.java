@@ -160,6 +160,11 @@ public class OfferService {
         if (listing.version() != version) {
             throw ApiException.of(ErrorCode.VERSION_CONFLICT);
         }
+        if (!stillFits(row.price(), listing)) {
+            // 매물 수정이 제안을 거절했어야 한다(OFFER-OFFER-015). 그 경로를 놓친 수정이 있어도
+            // 공개가 이상의 제안가나 제안을 끈 매물의 예약은 만들지 않는다.
+            throw OfferErrors.conflict("OFFER_NOT_ALLOWED");
+        }
         Instant expires = now.plus(RESERVATION);
         if (offers.transition(priceOfferId, OfferStatus.PENDING, OfferStatus.ACCEPTED, expires, now) == 0) {
             throw OfferErrors.notTransitionable();
@@ -213,6 +218,38 @@ public class OfferService {
         int remaining = ListingContextReader.remainingOffers(offers.count(listing.id(), buyerId));
         return new OfferResponses.Withdrawn(priceOfferId, listing.id(), row.price(), OfferStatus.WITHDRAWN, null,
                 remaining, OfferResponses.seoul(now));
+    }
+
+    /**
+     * OFFER-OFFER-015 — 판매 조건이 바뀐 매물에서 지금 조건으로 받을 수 없게 된 {@code PENDING}을 거절한다.
+     *
+     * <p>남겨 두면 판매자가 공개가 이상의 제안을 수락해 구매자가 공개가보다 비싸게 사거나, 제안을 끈 매물이
+     * 제안으로 예약된다. 구매자도 한 매물에 {@code PENDING} 하나뿐이라(OFFER-OFFER-007) 직접 철회하기
+     * 전까지 새 제안을 못 낸다. 아직 맞는 제안은 그대로 둔다 — 설명만 고친 것으로 제안을 잃지 않게 한다.
+     */
+    @Transactional
+    public void rejectPendingThatNoLongerFit(long listingId, Instant now) {
+        OfferRepository.Listing listing = offers.listing(listingId).orElse(null);
+        if (listing == null) {
+            return;
+        }
+        for (OfferRepository.Row row : offers.byStatus(listingId, OfferStatus.PENDING)) {
+            if (stillFits(row.price(), listing)) {
+                continue;
+            }
+            if (offers.transition(row.id(), OfferStatus.PENDING, OfferStatus.REJECTED, null, now) == 1) {
+                events.afterCommit(listingId, row.id(), "REJECTED", row.price(), OfferStatus.REJECTED, null, now);
+                notifyRejected(row.buyerId(), row.id());
+            }
+        }
+    }
+
+    /** 생성 때와 같은 조건(OFFER-OFFER-003·004)을 지금 매물로 다시 본다. 1,000원 단위는 제안가 자체의 성질이라 빼도 된다. */
+    private static boolean stillFits(int offeredPrice, OfferRepository.Listing listing) {
+        return "NORMAL".equals(listing.type())
+                && listing.negotiable()
+                && offeredPrice < listing.price()
+                && offeredPrice >= ListingContextReader.minOfferedPrice(listing.faceValue());
     }
 
     /** OFFER-OFFER-013 — 발행자의 트랜잭션에 합류해 같은 트랜잭션에서 거절한다. */
