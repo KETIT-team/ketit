@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { tradeApi, type Order } from '../../api/commerce'
+import { ApiError } from '../../api/client'
 import { catalogApi } from '../../api/catalog'
 import OrderChatSummary from './OrderChatSummary'
 import { BackBarParentContext } from '../../AppShell/backBarParent'
@@ -99,6 +100,34 @@ it('구매확정 전에 되돌릴 수 없는 정산 동작을 확인한다', asy
   await user.click(within(dialog).getByRole('button', { name: '구매확정' }))
 
   expect(tradeApi.confirmOrder).toHaveBeenCalledWith('access-token', 9107, 3)
+})
+
+it('처리에 실패하면 오류를 열린 시트 안에 보이고 그 자리에서 다시 누르게 한다', async () => {
+  // 전에는 시트가 열린 채 오류가 시트 뒤 화면에 그려져, 누른 사람에게는 아무 반응이 없었다.
+  vi.mocked(tradeApi.confirmOrder).mockRejectedValueOnce(new ApiError(503, 'SERVICE_UNAVAILABLE', '잠시 후 다시 시도해주세요.'))
+  const user = userEvent.setup()
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('button', { name: '구매확정' }))
+  const dialog = screen.getByRole('dialog', { name: '구매를 확정할까요?' })
+  await user.click(within(dialog).getByRole('button', { name: '구매확정' }))
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('잠시 후 다시 시도해주세요.')
+  await user.click(within(dialog).getByRole('button', { name: '구매확정' }))
+  expect(tradeApi.confirmOrder).toHaveBeenCalledTimes(2)
+})
+
+it('주문 상태가 그새 바뀌어 409면 시트를 닫고 다시 불러온 화면에 오류를 보인다', async () => {
+  vi.mocked(tradeApi.confirmOrder).mockRejectedValueOnce(new ApiError(409, 'VERSION_CONFLICT', '다른 곳에서 주문이 바뀌었어요.'))
+  const user = userEvent.setup()
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('button', { name: '구매확정' }))
+  await user.click(within(screen.getByRole('dialog', { name: '구매를 확정할까요?' })).getByRole('button', { name: '구매확정' }))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('다른 곳에서 정보가 변경되었습니다')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(tradeApi.order).toHaveBeenCalledTimes(2)
 })
 
 const sellerPaid = { ...order, status: 'PAID', buyerId: 7, sellerId: 8, totalAmount: 213000, allowedActions: ['MARK_TICKET_SENT', 'CANCEL'], autoConfirmAt: '2026-11-27T20:30:00+09:00' } as unknown as Order

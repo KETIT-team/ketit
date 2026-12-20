@@ -67,6 +67,7 @@ export default function NotificationsPage() {
   const [confirmingDeleteRead, setConfirmingDeleteRead] = useState(false)
   const [deletingRead, setDeletingRead] = useState(false)
   const [deleteReadError, setDeleteReadError] = useState<unknown>(null)
+  const [deleteError, setDeleteError] = useState<unknown>(null)
   // 서버 전체가 아니라 불러온 목록 기준이다. 안 읽음만 보기에서는 읽은 알림이 없으니 숨는다.
   const hasRead = items.some((item) => item.readAt)
 
@@ -139,7 +140,7 @@ export default function NotificationsPage() {
     if (!token || !pendingDelete) return
     const id = pendingDelete.id
     setDeletingId(id)
-    setError(null)
+    setDeleteError(null)
     try {
       const result = await inbox.deleteNotification(token, id)
       setUnreadCount(result.unreadCount)
@@ -151,7 +152,8 @@ export default function NotificationsPage() {
       setItems((current) => current.filter((item) => item.id !== id))
       setPendingDelete(null)
     } catch (cause) {
-      setError(cause)
+      // 확인 창 안에 보인다. 창 뒤 목록 위에 그리면 창이 가려 아무 반응이 없는 것처럼 보였다.
+      setDeleteError(cause)
     } finally {
       setDeletingId(null)
     }
@@ -171,6 +173,12 @@ export default function NotificationsPage() {
     } finally {
       setDeletingRead(false)
     }
+  }
+
+  function closeDelete() {
+    if (deletingId !== null) return
+    setPendingDelete(null)
+    setDeleteError(null)
   }
 
   function closeDeleteRead() {
@@ -215,9 +223,10 @@ export default function NotificationsPage() {
       )}
       {hasNext && <Button variant="secondary" disabled={loadingMore} onClick={() => nextCursor && void load(nextCursor)}>{loadingMore ? '불러오는 중…' : '알림 더 보기'}</Button>}
       <p className="text-center text-xs text-ink-secondary">삭제한 알림은 내 알림함에서 숨겨지며 되돌릴 수 없습니다.</p>
-      <Modal open={pendingDelete !== null} onClose={() => { if (deletingId === null) setPendingDelete(null) }} title="알림을 삭제할까요?" placement="bottom">
+      <Modal open={pendingDelete !== null} onClose={closeDelete} title="알림을 삭제할까요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">삭제한 알림은 내 알림함에서 숨겨지며 다시 확인할 수 없습니다.</p>
-        <div className="mt-5 grid grid-cols-2 gap-2"><Button variant="secondary" disabled={deletingId !== null} onClick={() => setPendingDelete(null)}>취소</Button><Button variant="danger" busy={deletingId !== null} onClick={() => void deleteNotification()}>삭제</Button></div>
+        {deleteError !== null && <div className="mt-4"><ErrorState error={deleteError} title="알림을 삭제하지 못했어요." /></div>}
+        <div className="mt-5 grid grid-cols-2 gap-2"><Button variant="secondary" disabled={deletingId !== null} onClick={closeDelete}>취소</Button><Button variant="danger" busy={deletingId !== null} onClick={() => void deleteNotification()}>삭제</Button></div>
       </Modal>
       <Modal open={confirmingDeleteRead} onClose={closeDeleteRead} title="읽은 알림을 모두 삭제할까요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">거래·채팅의 읽은 알림이 모두 내 알림함에서 숨겨지며 다시 확인할 수 없습니다. 안 읽은 알림은 남아요.</p>
