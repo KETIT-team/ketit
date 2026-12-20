@@ -1061,7 +1061,7 @@ sequenceDiagram
         alt 명확한 성공
             FIN-->>ST: REC 출금·입금 두 레그의 transactionUniqueNo
         else 명확한 실패
-            FIN-->>ST: A1014 잔액 부족 또는 A1016 한도 초과
+            FIN-->>ST: 실행 전 거절 코드. A1014 잔액 부족, A1016 한도 초과, A1003 계좌번호 등. H1007·Q1000·명세 밖 코드는 응답 유실과 같이 UNKNOWN
         else 응답 유실
             FIN--xST: 타임아웃
         end
@@ -1071,7 +1071,7 @@ sequenceDiagram
         alt 명확한 성공
             ST->>DB: settlement REQUESTED → SUCCEEDED, provider_transaction_id 저장, 작업 STARTED → SUCCEEDED
         else 명확한 실패
-            ST->>DB: settlement REQUESTED → FAILED, 작업 STARTED → FAILED. order CONFIRMED 는 되돌리지 않는다
+            ST->>DB: settlement REQUESTED → FAILED, failure_code 기록, 작업 STARTED → FAILED. order CONFIRMED 는 되돌리지 않는다. A1003 이면 판매자에게 SETTLEMENT_FAILED 알림, 5회째 플랫폼측 실패면 REVIEW_REQUIRED
             Note over ST,DB: 계좌 수정 후 재시도는 원 작업을 부모로 하는 새 PREPARED ACCOUNT_TRANSFER 와 새 기관거래고유번호로만 한다. 원 실패 작업은 재전송하지 않는다
             Note over ST,DB: 플랫폼측 실패인 A1014 잔액 부족과 A1016·A1017 한도 초과는 판매자가 할 일이 없다. 정산·환불 복구 서비스가 ix_settlement_recovery 로 FAILED 를 스캔해 백오프 후 같은 규칙의 새 PREPARED ACCOUNT_TRANSFER 로 재시도한다. API 6.2
         else 응답 유실

@@ -98,8 +98,8 @@ class SettlementExecutionTest {
 
     @BeforeEach
     void setUp() {
-        // 자기 참조 FK가 있어 자식(조회 작업)을 먼저 지워야 한다.
-        jdbcClient.sql("DELETE FROM financial_operation WHERE parent_operation_id IS NOT NULL").update();
+        // 자기 참조 FK가 있고 재시도는 작업을 여러 단으로 잇는다(조회 작업, 실패 뒤 새 작업). 고리를 먼저 끊는다.
+        jdbcClient.sql("UPDATE financial_operation SET parent_operation_id = NULL").update();
         jdbcClient.sql("DELETE FROM financial_operation").update();
         jdbcClient.sql("DELETE FROM dispute").update();
         jdbcClient.sql("DELETE FROM settlement").update();
@@ -205,8 +205,7 @@ class SettlementExecutionTest {
         long orderId = confirmedOrderPastWindow();
         Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
         given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-1", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-1"));
 
         executor.execute(settlement.getId());
 
@@ -232,8 +231,7 @@ class SettlementExecutionTest {
         long orderId = confirmedOrderPastWindow();
         Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
         given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-1", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-1"));
 
         executor.execute(settlement.getId());
 
@@ -272,8 +270,7 @@ class SettlementExecutionTest {
         long orderId = confirmedOrderPastWindow();
         long settlementId = settlementRepository.findByOrderId(orderId).orElseThrow().getId();
         given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-1", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-1"));
 
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
             // 두 실행을 같은 출발선에 세운다. 선점은 주문 행을 먼저 잠그므로(분쟁 접수와 직렬화) 그 행을 쥐고
@@ -311,8 +308,7 @@ class SettlementExecutionTest {
         executor.execute(settlement.getId());
 
         given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-found", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-found"));
 
         executor.reconcile(settlement.getId());
 
@@ -338,7 +334,7 @@ class SettlementExecutionTest {
         executor.execute(settlement.getId());
 
         given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(ProviderOutcome.UNKNOWN, null, false));
+                .willReturn(BankTransferGateway.TransferResult.unknown());
 
         executor.reconcile(settlement.getId());
 
@@ -347,43 +343,90 @@ class SettlementExecutionTest {
     }
 
     @Test
-    @DisplayName("재시도 가능한 실패는 새 작업으로 다시 보내고 5회에서 멈춘다")
-    void retriesUpToLimit() {
+    @DisplayName("플랫폼측 실패(잔액 부족)는 백오프가 지난 뒤 새 작업으로 다시 보내고 5회에서 사람에게 넘긴다")
+    void retriesPlatformFailuresWithBackoffUpToLimit() {
         long orderId = confirmedOrderPastWindow();
         Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
         given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(ProviderOutcome.FAILED, null, true));
+                .willReturn(BankTransferGateway.TransferResult.failed("A1014"));
 
-        for (int i = 0; i < SettlementPolicy.MAX_RETRIES + 2; i++) {
+        executor.execute(settlement.getId());
+        // 같은 주기에 다시 불려도 FAILED는 이체 대상이 아니다 — 바로 다시 보내면 5회가 5분 만에 끝난다.
+        executor.execute(settlement.getId());
+        verify(bankTransferGateway, times(1))
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+        Settlement failed = settlementRepository.findById(settlement.getId()).orElseThrow();
+        assertThat(failed.getStatus()).isEqualTo(SettlementStatus.FAILED);
+        assertThat(failed.getFailureCode()).isEqualTo("A1014");
+        assertThat(executor.retryIfDue(settlement.getId(), Instant.now())).isFalse();
+
+        for (int attempt = 2; attempt <= SettlementPolicy.MAX_RETRIES; attempt++) {
+            assertThat(executor.retryIfDue(settlement.getId(), Instant.now().plus(Duration.ofHours(3)))).isTrue();
             executor.execute(settlement.getId());
         }
 
-        // 원 요청을 재전송한 것이 아니라 매번 새 작업을 만들었다.
+        // 원 요청을 재전송한 것이 아니라 매번 새 작업(새 기관거래고유번호)이고, 앞 작업을 부모로 잇는다.
         List<FinancialOperation> transfers = operationRepository
                 .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.SETTLEMENT, settlement.getId());
         assertThat(transfers).hasSize(SettlementPolicy.MAX_RETRIES);
         assertThat(transfers.stream().map(FinancialOperation::getInstitutionTxId).distinct())
                 .hasSize(SettlementPolicy.MAX_RETRIES);
-
+        assertThat(transfers.get(0).getParentOperationId()).isNull();
+        for (int i = 1; i < transfers.size(); i++) {
+            assertThat(transfers.get(i).getParentOperationId()).isEqualTo(transfers.get(i - 1).getId());
+        }
         assertThat(settlementRepository.findById(settlement.getId()).orElseThrow().getStatus())
                 .isEqualTo(SettlementStatus.REVIEW_REQUIRED);
+        assertThat(executor.retryIfDue(settlement.getId(), Instant.now().plus(Duration.ofDays(1)))).isFalse();
     }
 
     @Test
-    @DisplayName("상대방 개입이 필요한 실패는 자동 재시도하지 않는다")
-    void doesNotRetryNonRetryableFailures() {
+    @DisplayName("상대 계좌측 실패는 판매자에게 알리고, 판매자가 계좌를 다시 인증하면 새 계좌로 다시 보낸다")
+    void retriesSellerFixableFailureAfterRelink() {
         long orderId = confirmedOrderPastWindow();
         Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
         given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(ProviderOutcome.FAILED, null, false));
+                .willReturn(BankTransferGateway.TransferResult.failed("A1003"));
 
         executor.execute(settlement.getId());
-        executor.execute(settlement.getId());
 
-        verify(bankTransferGateway, times(1))
-                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
         assertThat(settlementRepository.findById(settlement.getId()).orElseThrow().getStatus())
                 .isEqualTo(SettlementStatus.FAILED);
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM notification WHERE user_id = :seller AND type = 'SETTLEMENT_FAILED'")
+                .param("seller", SELLER).query(Long.class).single()).isEqualTo(1);
+        // 판매자가 고치기 전에는 시간이 아무리 지나도 다시 보내지 않고, 스캔도 이 건을 집지 않는다.
+        Instant later = Instant.now().plus(Duration.ofDays(2));
+        assertThat(settlementRepository.findRetryable(later, SettlementPolicy.SELLER_FIXABLE_CODES, 50))
+                .extracting(Settlement::getId).doesNotContain(settlement.getId());
+        assertThat(executor.retryIfDue(settlement.getId(), later)).isFalse();
+
+        replaceAccount("9999000011112222");
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-relinked"));
+
+        assertThat(settlementRepository.findRetryable(Instant.now(), SettlementPolicy.SELLER_FIXABLE_CODES, 50))
+                .extracting(Settlement::getId).contains(settlement.getId());
+        assertThat(executor.retryIfDue(settlement.getId(), Instant.now())).isTrue();
+        executor.execute(settlement.getId());
+
+        verify(bankTransferGateway).transfer(
+                anyString(), eq("088"), eq("9999000011112222"), eq(TOTAL), anyString());
+        assertThat(settlementRepository.findById(settlement.getId()).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+    }
+
+    @Test
+    @DisplayName("환불로 끝난 주문의 정산(FAILED)은 다시 열지 않는다")
+    void doesNotReopenTerminatedSettlement() {
+        long orderId = confirmedOrderPastWindow();
+        Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
+        jdbcClient.sql("UPDATE settlement SET status = 'FAILED', updated_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 DAY) WHERE id = :id")
+                .param("id", settlement.getId()).update();
+        jdbcClient.sql("UPDATE `order` SET status = 'REFUND_PENDING' WHERE id = :id").param("id", orderId).update();
+
+        assertThat(settlementRepository.findRetryable(Instant.now(), SettlementPolicy.SELLER_FIXABLE_CODES, 50))
+                .extracting(Settlement::getId).doesNotContain(settlement.getId());
+        assertThat(executor.retryIfDue(settlement.getId(), Instant.now())).isFalse();
     }
 
     // ---- 이체 뒤에 끊긴 정산 ------------------------------------------------
@@ -403,8 +446,7 @@ class SettlementExecutionTest {
                         """)
                 .param("id", settlementId).update();
         given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-found", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-found"));
         SettlementScheduler scheduler = new SettlementScheduler(settlementRepository, executor);
 
         scheduler.transferDue();
@@ -442,8 +484,7 @@ class SettlementExecutionTest {
                 .willThrow(new IllegalStateException("timeout"));
         executor.execute(settlementId);
         given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-found", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-found"));
 
         executor.reconcile(settlementId);
 
@@ -463,8 +504,7 @@ class SettlementExecutionTest {
                 .orElseThrow().getId();
         long replacement = replaceAccount("9999000011112222");
         given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-1", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-1"));
 
         executor.execute(settlementId);
 
@@ -501,8 +541,7 @@ class SettlementExecutionTest {
         executor.execute(settlementId);
         replaceAccount("9999000011112222");
         given(bankTransferGateway.lookupHistory(anyString(), eq("1234567890123456"), anyString()))
-                .willReturn(new BankTransferGateway.TransferResult(
-                        ProviderOutcome.SUCCEEDED, "tx-found", false));
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-found"));
 
         executor.reconcile(settlementId);
 

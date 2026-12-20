@@ -79,6 +79,23 @@ public class SettlementScheduler {
         }
     }
 
+    /**
+     * 실패한 정산을 다시 보낼 때가 됐는지 본다({@code AP-ORDER-008}). 다시 연 건은 같은 주기의 다음
+     * {@link #transferDue}가 새 작업으로 보낸다.
+     */
+    @Scheduled(fixedDelayString = "${getit.scheduling.settlement-retry-interval:PT1M}")
+    public void retryFailed() {
+        Instant now = Instant.now();
+        for (Settlement settlement : settlementRepository.findRetryable(
+                now.minus(SettlementPolicy.RETRY_BACKOFF_BASE), SettlementPolicy.SELLER_FIXABLE_CODES, BATCH)) {
+            try {
+                executor.retryIfDue(settlement.getId(), now);
+            } catch (RuntimeException e) {
+                log.warn("실패한 정산을 다시 열지 못했다. settlement={}", settlement.getId(), e);
+            }
+        }
+    }
+
     @Scheduled(fixedDelayString = "${getit.scheduling.settlement-reconcile-interval:PT1M}")
     public void reconcileUnknown() {
         List<Settlement> targets = settlementRepository.findUnknownBefore(

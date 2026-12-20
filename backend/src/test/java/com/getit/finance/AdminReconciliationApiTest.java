@@ -80,10 +80,9 @@ class AdminReconciliationApiTest {
     void clean() {
         jdbcClient.sql("DELETE FROM notification").update();
         jdbcClient.sql("DELETE FROM idempotency_record").update();
-        for (boolean children : new boolean[] {true, false}) {
-            jdbcClient.sql("DELETE FROM financial_operation WHERE (parent_operation_id IS NOT NULL) = :c")
-                    .param("c", children).update();
-        }
+        // 자기 참조 FK. 정산 재시도는 작업을 여러 단으로 이으므로 고리를 먼저 끊고 지운다.
+        jdbcClient.sql("UPDATE financial_operation SET parent_operation_id = NULL").update();
+        jdbcClient.sql("DELETE FROM financial_operation").update();
         // order를 참조하는 것들이 먼저 나가야 한다. 이 테스트는 테이블을 통째로 비운다.
         jdbcClient.sql("DELETE FROM chat_message_image").update();
         jdbcClient.sql("DELETE FROM chat_message").update();
