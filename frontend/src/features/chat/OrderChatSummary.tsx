@@ -4,7 +4,8 @@ import { useAuth } from '../../auth/AuthProvider'
 import { useBackBarParent } from '../../AppShell/backBarParent'
 import { catalogApi } from '../../api/catalog'
 import { tradeApi, type Order } from '../../api/commerce'
-import { won } from '../../data/mockData'
+import type { OrderStatus } from '../../api/types'
+import { orderStatusLabel, won } from '../../data/mockData'
 import { recordAt, sessionAt } from '../common/datetime'
 import { seatLabel } from '../ticket/seatLabel'
 import { ApiError } from '../../api/client'
@@ -44,10 +45,8 @@ function deadlineLine(order: Order, isBuyer: boolean): string | null {
   return null
 }
 
-const statusLabels = {
-  PAID: '티켓 전달을 기다리고 있어요', TICKET_SENT: '티켓 전달 완료', CONFIRMED: '구매확정 완료',
-  REFUND_PENDING: '환불 처리 중', CANCELLED: '판매자 취소', DISPUTED: '문제 확인 중', REFUNDED: '환불 완료',
-}
+// 상태 문구는 구매 내역과 같은 표다. 결제 직후(`PAID`)만 이 화면에서 기다리는 사람의 처지를 한 문장으로 말한다.
+const statusLabels: Record<OrderStatus, string> = { ...orderStatusLabel, PAID: '티켓 전달을 기다리고 있어요' }
 
 // Existing prototype order ids are not server ids. Numeric orders use the existing REST client.
 export default function OrderChatSummary({ orderId }: { orderId: number }) {
