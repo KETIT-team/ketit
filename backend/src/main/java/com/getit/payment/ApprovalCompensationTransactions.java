@@ -74,11 +74,21 @@ public class ApprovalCompensationTransactions {
 
         // AC-AP-PAY-008이 요구하는 보상 환불 알림. 문구가 카드 거절과 달라야 한다 —
         // 카드는 정상 승인됐고 사용자가 카드에 대해 할 일이 없다(AP-NOTIFY-003).
+        if (payment.getAgentId() == null) {
+            // 사람이 산 결제다. 자동구매 종류로 보내면 refId(에이전트)가 없어 알림이 갈 곳을 잃는다 —
+            // 청구 없이 끝난 수동 결제(PURCHASE_ABANDONED)처럼 그 매물을 가리킨다.
+            notificationService.notify(
+                    payment.getBuyerId(), "PURCHASE_COMPENSATED", payment.getListingId(),
+                    "결제가 취소되어 환불 처리 중입니다",
+                    "승인은 됐지만 주문을 만들지 못해 결제를 취소했습니다. 결제하신 카드로 환불됩니다.",
+                    "/tickets/" + payment.getListingId());
+            return;
+        }
         notificationService.notify(
                 payment.getBuyerId(), "AUTO_PURCHASE_COMPENSATED", payment.getAgentId(),
                 "결제가 취소되어 환불 처리 중입니다",
                 "승인은 됐지만 주문을 만들지 못해 결제를 취소했습니다. 결제하신 카드로 환불됩니다.",
                 // finishAgent가 위에서 이미 에이전트를 종결시켰다 — 지난 자동구매 탭이다.
-                payment.getAgentId() == null ? null : "/my/purchases?tab=agents&sub=ended");
+                "/my/purchases?tab=agents&sub=ended");
     }
 }
