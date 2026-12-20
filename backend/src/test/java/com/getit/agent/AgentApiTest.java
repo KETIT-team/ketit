@@ -287,6 +287,27 @@ class AgentApiTest {
     }
 
     @Test
+    @DisplayName("이미 시작한 회차를 지목하면 422다 — 잡을 수 없는 자동구매가 공연당 한 자리를 차지하지 않는다")
+    void startedSessionRejected() throws Exception {
+        long started = SESSION + 1;
+        jdbcClient.sql("""
+                INSERT INTO performance_session (id, performance_id, starts_at, created_at)
+                VALUES (:id, :performanceId, DATE_SUB(NOW(6), INTERVAL 1 HOUR), NOW(6))
+                """).param("id", started).param("performanceId", PERFORMANCE).update();
+        String body = """
+                {"performanceId":%d,"sessionId":%d,"maxUnitPrice":120000,"quantity":1,
+                 "paymentMethodId":%d,"seatType":null,"seatGrades":[],"minFloor":null,"maxFloor":null,
+                 "zones":[],"adjacentOnly":false,"deliveryMethods":["PIN"],"expiresAt":"%s"}
+                """;
+
+        mockMvc.perform(createRequest(body.formatted(PERFORMANCE, started, CARD, plusHoursKst(3))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field=='sessionId' && @.code=='SESSION_ALREADY_STARTED')]").exists());
+        mockMvc.perform(createRequest(body.formatted(PERFORMANCE, SESSION, CARD, plusHoursKst(3))))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
     @DisplayName("구역은 열한 개째부터 422다 — 후보 없는 공연의 직접 입력 상한이 서버에도 있다")
     void zoneCountCapped() throws Exception {
         String many = """
