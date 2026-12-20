@@ -13,7 +13,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
+import com.getit.common.time.Utc;
 import com.jayway.jsonpath.JsonPath;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,6 +29,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 최근 본 공연과 찜의 계약. 정본은 `PERF-VIEW-004`·`PERF-VIEW-007`·`PERF-VIEW-008`·`PERF-WISH-001~004`와
@@ -48,6 +56,7 @@ class PerformanceShelfApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired JwtTokenService tokens;
+    @Autowired PlatformTransactionManager transactionManager;
 
     String authorization;
 
@@ -285,6 +294,36 @@ class PerformanceShelfApiTest {
                 .andExpect(status().isBadRequest());
     }
 
+    /**
+     * 먼저 온 찜을 커밋하지 않은 채 두고, 두 번째 요청이 유일 키 잠금을 기다릴 때 커밋한다.
+     */
+    @Test
+    @DisplayName("PERF-WISH-001: 동시에 들어온 두 번째 찜도 성공이고 행은 하나다")
+    void concurrentSecondWishSucceeds() throws Exception {
+        var second = new TransactionTemplate(transactionManager).execute(tx -> {
+            jdbc.sql("INSERT INTO performance_wish (user_id, performance_id, created_at) VALUES (:u, :p, UTC_TIMESTAMP(6))")
+                    .param("u", USER).param("p", WITH_LISTING).update();
+            var request = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return mvc.perform(put("/api/performances/{id}/wish", WITH_LISTING).header("Authorization", authorization))
+                            .andReturn().getResponse().getStatus();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> jdbc.sql("""
+                    SELECT COUNT(*) FROM performance_schema.data_lock_waits w
+                    JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                    WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'performance_wish'
+                    """).query(Integer.class).single() > 0);
+            return request;
+        });
+
+        assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(204);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM performance_wish WHERE user_id = :u AND performance_id = :p")
+                .param("u", USER).param("p", WITH_LISTING).query(Integer.class).single()).isEqualTo(1);
+    }
+
     @Test
     @DisplayName("PERF-WISH-004: 찜 목록은 커서로 이어지고 끝난 공연을 자르기 전에 빼서 페이지가 꽉 찬다")
     void wishListPagesWithCursor() throws Exception {
@@ -320,17 +359,27 @@ class PerformanceShelfApiTest {
     @Test
     @DisplayName("PERF-WISH-001: 찜과 해제는 멱등하다 — 두 번 눌러도 행은 하나이고 없는 것을 지워도 성공이다")
     void wishIsIdempotent() throws Exception {
-        for (int i = 0; i < 2; i++) {
-            mvc.perform(put("/api/performances/{id}/wish", WITH_LISTING).header("Authorization", authorization))
-                    .andExpect(status().isNoContent());
-        }
+        Instant before = Instant.now().minusSeconds(1);
+        mvc.perform(put("/api/performances/{id}/wish", WITH_LISTING).header("Authorization", authorization))
+                .andExpect(status().isNoContent());
+        Instant firstWishTime = wishTime();
+        assertThat(firstWishTime).isBetween(before, Instant.now().plusSeconds(1));
+        mvc.perform(put("/api/performances/{id}/wish", WITH_LISTING).header("Authorization", authorization))
+                .andExpect(status().isNoContent());
         assertThat(wishCount()).isEqualTo(1);
+        assertThat(wishTime()).isEqualTo(firstWishTime);
 
         for (int i = 0; i < 2; i++) {
             mvc.perform(delete("/api/performances/{id}/wish", WITH_LISTING).header("Authorization", authorization))
                     .andExpect(status().isNoContent());
         }
         assertThat(wishCount()).isZero();
+    }
+
+    private Instant wishTime() {
+        return jdbc.sql("SELECT created_at FROM performance_wish WHERE user_id = :u AND performance_id = :p")
+                .param("u", USER).param("p", WITH_LISTING)
+                .query((rs, row) -> Utc.fromDb(rs, "created_at")).single();
     }
 
     @Test

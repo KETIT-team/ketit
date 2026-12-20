@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +15,16 @@ import org.springframework.transaction.annotation.Transactional;
 public interface PerformanceWishJpaRepository extends JpaRepository<PerformanceWish, Long> {
 
     boolean existsByUserIdAndPerformanceId(Long userId, Long performanceId);
+
+    /** 중복 찜이면 최초 시각을 유지하고, 외래 키 위반은 그대로 보고한다. */
+    @Modifying
+    @Query(value = """
+            INSERT INTO performance_wish (user_id, performance_id, created_at)
+            VALUES (:userId, :performanceId, :createdAt)
+            ON DUPLICATE KEY UPDATE user_id = user_id
+            """, nativeQuery = true)
+    void insertIfAbsent(@Param("userId") long userId, @Param("performanceId") long performanceId,
+            @Param("createdAt") Instant createdAt);
 
     @Transactional
     long deleteByUserIdAndPerformanceId(Long userId, Long performanceId);
