@@ -68,6 +68,7 @@ class SellerSanctionFlowTest {
     @Autowired private PaymentFinalizer finalizer;
     @Autowired private MatchingRepository matching;
     @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private com.getit.contract.ListingStateService listingStates;
 
     @BeforeEach
     void setUp() {
@@ -208,6 +209,33 @@ class SellerSanctionFlowTest {
 
             assertThat(purchase).succeedsWithin(Duration.ofSeconds(5)).isEqualTo(true);
         });
+    }
+
+    /**
+     * 판매 정지는 판매자 행 → 그 판매자의 매물 순서로 잠근다. 예약 해제·재활성화가 매물 → 판매자 순서로
+     * 잠그면, 판정 중에 제안 예약이 만료될 때 둘이 서로를 기다려 InnoDB가 한쪽을 교착으로 되돌린다.
+     */
+    @Test
+    @DisplayName("예약 해제는 판매자 행을 매물보다 먼저 잠근다 — 판매 정지와 교착하지 않는다")
+    void reservationReleaseLocksSellerBeforeListing() {
+        long listing = insertListing(SELLER, "RESERVED");
+
+        CompletableFuture<Void> release = new TransactionTemplate(transactionManager).execute(tx -> {
+            jdbc.sql("SELECT id FROM `user` WHERE id = :id FOR UPDATE").param("id", SELLER).query(Long.class).single();
+            CompletableFuture<Void> started = CompletableFuture.runAsync(() ->
+                    new TransactionTemplate(transactionManager).executeWithoutResult(inner ->
+                            listingStates.releaseReservation(listing)));
+            await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnUserRow() == 1);
+
+            // 판매 정지가 같은 트랜잭션에서 이어서 매물을 잠그는 자리. 해제가 매물을 쥐고 있으면 여기서
+            // 교착한다. NOWAIT라 기다리지 않고 바로 실패해 교착 탐지에 기대지 않는다.
+            assertThat(jdbc.sql("SELECT id FROM listing WHERE id = :id FOR UPDATE NOWAIT")
+                    .param("id", listing).query(Long.class).single()).isEqualTo(listing);
+            return started;
+        });
+
+        assertThat(release).succeedsWithin(Duration.ofSeconds(10));
+        assertThat(listingStatus(listing)).isEqualTo("AVAILABLE");
     }
 
     // ---- 정지 중에 판매로 돌아오는 경로(LIST-STATE-007) -------------------------

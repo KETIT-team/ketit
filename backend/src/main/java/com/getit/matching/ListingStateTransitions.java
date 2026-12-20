@@ -66,8 +66,19 @@ public class ListingStateTransitions implements ListingStateService {
         }
     }
 
-    /** @param tables 잠글 테이블 별칭. 회차 행은 잠그지 않는다 — 같은 회차의 다른 매물까지 기다리게 된다 */
+    /**
+     * @param tables 잠글 테이블 별칭. 회차 행은 잠그지 않는다 — 같은 회차의 다른 매물까지 기다리게 된다
+     *
+     * <p>판매자 행도 잠글 때는 <b>판매자 → 매물</b> 순서로 두 번 잠근다. 한 문장의 {@code FOR UPDATE OF l, u}는
+     * 조인 순서대로 매물을 먼저 잠그는데, 판매 정지({@code SellerSuspensionService})는 판매자 행을 잡은 뒤
+     * {@link #suspendOnSale}로 그 판매자의 매물을 잠근다. 판정 중에 제안 예약이 만료되면 둘이 서로를 기다려
+     * InnoDB가 한쪽을 교착으로 되돌렸다. 판매자 id는 바뀌지 않으므로 잠그지 않고 읽어도 된다.
+     */
     private State lock(Long id, String tables) {
+        if (tables.contains("u")) {
+            jdbc.sql("SELECT u.id FROM listing l JOIN `user` u ON u.id=l.seller_id WHERE l.id=:id FOR UPDATE OF u")
+                    .param("id", id).query(Long.class).optional();
+        }
         return jdbc.sql("SELECT l.status,l.version,l.deleted_at,l.permanently_deleted_at,u.seller_status,u.sell_suspended_until,s.starts_at FROM listing l JOIN `user` u ON u.id=l.seller_id JOIN performance_session s ON s.id=l.session_id WHERE l.id=:id FOR UPDATE OF " + tables)
                 .param("id", id).query((rs,n) -> new State(rs.getString("status"),rs.getInt("version"),Utc.fromDb(rs,"deleted_at")!=null,
                         Utc.fromDb(rs,"permanently_deleted_at")!=null,rs.getString("seller_status"),Utc.fromDb(rs,"sell_suspended_until"),Utc.fromDb(rs,"starts_at")))
