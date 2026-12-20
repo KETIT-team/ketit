@@ -1,5 +1,7 @@
 package com.getit.settlement;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -12,6 +14,13 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
 
     /** 주문당 정산 하나({@code ux_settlement_order}). 확정 재시도가 두 번째를 만들지 않게 한다. */
     Optional<Settlement> findByOrderId(Long orderId);
+
+    /**
+     * 분쟁 접수가 "이체가 이미 나갔는가"를 볼 때 쓴다. 잠그며 읽어야 진행 중인 이체 선점이 커밋되기를 기다려
+     * 그 결과를 본다 — 스냅숏으로 읽으면 선점 직전의 값을 보고 접수를 받아 버린다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Settlement> findWithLockByOrderId(Long orderId);
 
     /**
      * 이체를 집어 갈 정산. 조건 셋을 <b>전부</b> 만족해야 한다({@code ESCROW-STATE-009}).
@@ -59,20 +68,28 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
      * <p>받는 계좌도 <b>같은 문장에서</b> 적는다. 엔티티를 고쳐 두고 선점하면 그 저장이 먼저 나가면서
      * 낡은 사본의 컬럼 전부를 덮어쓴다 — 다른 실행이 방금 적은 발행 표시까지 지워져 이체가 두 번 나간다.
      *
-     * <p>벌크 갱신은 {@code @LastModifiedDate}를 거치지 않으므로 {@code updatedAt}을 직접 적는다.
+     * <p>주문이 아직 {@code CONFIRMED}인지도 <b>같은 문장에서</b> 본다. 이체 스캔({@link #findTransferable})이
+     * 집은 뒤 선점하기 전에 분쟁이 접수되면 주문은 {@code DISPUTED}가 되는데, 정산 컬럼만 보면 그대로
+     * 선점해 판매자에게 돈이 나가고 뒤이은 {@code BUYER_WON}이 구매자에게도 환불한다({@code ESCROW-STATE-006}).
+     * 판단의 직렬화는 호출자({@code SettlementTransactions.prepareAndStart})가 주문 행을 먼저 잠가 맞추고,
+     * 이 조건은 그 잠금 없이 불려도 분쟁 중인 주문을 선점하지 않게 하는 마지막 방어다.
      *
-     * @return 영향 행 수. 0이면 다른 실행이 이미 가져갔으므로 <b>이체를 발행하면 안 된다</b>
+     * <p>벌크 갱신은 {@code @LastModifiedDate}를 거치지 않으므로 {@code updatedAt}을 직접 적는다. 네이티브인
+     * 이유는 {@code order} 테이블을 함께 봐야 해서다.
+     *
+     * @return 영향 행 수. 0이면 다른 실행이 이미 가져갔거나 주문이 확정 상태가 아니므로 <b>이체를 발행하면 안 된다</b>
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("""
-            update Settlement s
-               set s.providerRequestStartedAt = :now,
-                   s.linkedAccountId = :linkedAccountId,
-                   s.updatedAt = :now
-             where s.id = :id
-               and s.status = com.getit.settlement.SettlementStatus.REQUESTED
-               and s.providerRequestStartedAt is null
-            """)
+    @Query(value = """
+            UPDATE settlement s
+               SET s.provider_request_started_at = :now,
+                   s.linked_account_id = :linkedAccountId,
+                   s.updated_at = :now
+             WHERE s.id = :id
+               AND s.status = 'REQUESTED'
+               AND s.provider_request_started_at IS NULL
+               AND EXISTS (SELECT 1 FROM `order` o WHERE o.id = s.order_id AND o.status = 'CONFIRMED')
+            """, nativeQuery = true)
     int claimForTransfer(
             @Param("id") Long id, @Param("linkedAccountId") Long linkedAccountId, @Param("now") Instant now);
 

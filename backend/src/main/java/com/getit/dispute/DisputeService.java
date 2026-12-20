@@ -146,13 +146,18 @@ public class DisputeService {
      *
      * <p>순서에 뜻이 있다 — <b>검증을 전부 끝낸 뒤에야 파일을 저장한다.</b> 통과한 것부터
      * 저장하면 뒤에서 걸렸을 때 앞의 파일들이 어느 분쟁에도 매달리지 않은 채 디스크에 남는다.
+     *
+     * <p><b>주문 행을 잠그고 시작한다.</b> 조기 확정한 주문은 시한 직전에 정산 이체 선점과 겹칠 수 있다. 잠그지
+     * 않으면 둘 다 상대가 아직 커밋하지 않은 상태를 보고 통과해, 판매자에게 이체가 나간 주문에 분쟁이 열리고
+     * {@code BUYER_WON}이 구매자에게도 환불한다({@code ESCROW-STATE-006}). 선점도 같은 행을 먼저 잠근다.
+     * 잠금은 커밋까지 쥐므로 증빙 저장 시간만큼 선점이 기다린다 — 이체가 몇 초 늦는 편이 낫다.
      */
     @Transactional
     public DisputeResponse open(Long orderId, OpenDisputePayload payload, List<MultipartFile> files) {
         Long userId = currentUserProvider.requireUserId();
         Instant now = Instant.now();
 
-        Order order = orderRepository.findById(orderId).orElseThrow(OrderErrors::orderNotFound);
+        Order order = orderRepository.findWithLockById(orderId).orElseThrow(OrderErrors::orderNotFound);
         if (!order.getBuyerId().equals(userId)) {
             throw ApiException.of(ErrorCode.FORBIDDEN);
         }
@@ -217,8 +222,8 @@ public class DisputeService {
         if (status != OrderStatus.CONFIRMED) {
             throw OrderErrors.orderNotMutable();
         }
-        // 여덟 번째 화살표. 이체가 아직 안 나갔을 때만 열린다.
-        boolean transferred = settlementRepository.findByOrderId(order.getId())
+        // 여덟 번째 화살표. 이체가 아직 안 나갔을 때만 열린다. 잠그며 읽어 진행 중인 선점의 결과를 본다.
+        boolean transferred = settlementRepository.findWithLockByOrderId(order.getId())
                 .map(s -> s.getProviderRequestStartedAt() != null)
                 .orElse(false);
         if (transferred) {
@@ -380,9 +385,20 @@ public class DisputeService {
         Refund refund = null;
         Settlement settlement = null;
         CancellationPenalty penalty = null;
+        boolean transferIssued = false;
         if (request.resolution() == DisputeResolution.BUYER_WON) {
             Payment payment = paymentRepository.findById(order.getPaymentId()).orElseThrow();
             refund = createRefund(order, payment);
+            transferIssued = settlementRepository.findByOrderId(order.getId())
+                    .map(s -> s.getProviderRequestStartedAt() != null)
+                    .orElse(false);
+            if (transferIssued) {
+                // 판매자에게 이미 이체를 발행했다(예전 접수·이체 경합이 남긴 조합). 환불까지 자동으로 보내면
+                // 같은 거래에 돈이 두 번 나간다. 판정은 기록하되 환불은 사람이 판매자 회수와 함께 정한다.
+                log.error("이체를 발행한 주문에 BUYER_WON이 내려졌다. 환불을 관리자 확인으로 넘긴다. order={}, refund={}",
+                        order.getId(), refund.getId());
+                refund.requireReview();
+            }
             if (dispute.getReason().isPenalized()) {
                 penalty = createPenalty(order, payment, context.sellerId());
             }
@@ -400,7 +416,7 @@ public class DisputeService {
         orderRepository.flush();
         disputeRepository.flush();
 
-        notifyResolution(order, context.sellerId(), dispute, penalty);
+        notifyResolution(order, context.sellerId(), dispute, penalty, transferIssued);
         return ResolveDisputeResponse.of(dispute, order, refund, settlement, penalty);
     }
 
@@ -480,14 +496,20 @@ public class DisputeService {
     }
 
     /** 알림 본문에 승소·패소 표현을 쓰지 않는다({@code ESCROW-STATE-007}). */
-    private void notifyResolution(Order order, Long sellerId, Dispute dispute, CancellationPenalty penalty) {
+    private void notifyResolution(
+            Order order, Long sellerId, Dispute dispute, CancellationPenalty penalty, boolean transferIssued) {
         boolean refunded = dispute.getResolution() == DisputeResolution.BUYER_WON;
         String title = "분쟁 확인이 끝났습니다";
-        String buyerBody = refunded
-                ? "환불이 승인되어 결제하신 금액이 전액 환불됩니다."
-                : "환불 요청이 받아들여지지 않아 거래가 확정되었습니다.";
+        String buyerBody = !refunded
+                ? "환불 요청이 받아들여지지 않아 거래가 확정되었습니다."
+                : transferIssued
+                // 환불이 자동으로 나가지 않는다. "전액 환불됩니다"라고 하면 며칠을 기다리게 된다.
+                ? "환불이 승인되었습니다. 정산이 이미 진행된 거래라 운영팀이 확인한 뒤 환불해 드립니다."
+                : "환불이 승인되어 결제하신 금액이 전액 환불됩니다.";
         String sellerBody = !refunded
                 ? "거래가 확정되어 정산이 진행됩니다."
+                : transferIssued
+                ? "환불이 승인되었습니다. 이미 지급된 정산금은 운영팀이 확인한 뒤 따로 연락드립니다."
                 : penalty == null
                 ? "환불이 승인되어 정산이 진행되지 않습니다."
                 // 판매자 취소와 같은 페널티다. 왜 카드에 청구가 들어오는지 여기서 말하지 않으면 알 길이 없다.

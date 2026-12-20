@@ -598,7 +598,7 @@ HTTP로 촉발할 수 있는 경로가 없다. 관리자용 강제 실행 엔드
 | `DISPUTED`, `REFUND_PENDING`, `CANCELLED`, `REFUNDED` | 불가 | — |
 
 - 주문당 분쟁은 이력을 통틀어 하나다. `OPEN` 분쟁이 있으면 409 `DISPUTE_ALREADY_OPEN`, `RESOLVED` 분쟁이 있으면 409 `DISPUTE_ALREADY_RESOLVED`다. 심사 결과를 뒤집는 경로를 만들지 않는다(`ESCROW-DISPUTE-004`).
-- 정산 이체가 이미 실행된 `CONFIRMED` 주문의 접수는 409 `SETTLEMENT_ALREADY_TRANSFERRED`다. 판매자에게 나간 돈을 되찾을 수단이 없으므로 화살표 자체가 성립하지 않는다.
+- 정산 이체가 이미 실행된 `CONFIRMED` 주문의 접수는 409 `SETTLEMENT_ALREADY_TRANSFERRED`다. 판매자에게 나간 돈을 되찾을 수단이 없으므로 화살표 자체가 성립하지 않는다. 접수는 주문 행을 잠그고 판단하며 이체 선점도 같은 행을 먼저 잠근다 — 시한 직전에 둘이 겹쳐도 "이체가 나간 주문에 분쟁이 열리는" 조합이 생기지 않는다(ERD §5.5 "이체 발행 선점").
 - 공연 시작 +24시간이 지난 뒤의 접수는 상태와 무관하게 409 `AUTO_CONFIRM_PASSED`다. 없는 기능(404)이 아니라 시한이 지난 상태 충돌이다(`ESCROW-DISPUTE-005`).
 - `CONFIRMED`에서 접수된 분쟁은 이미 만들어진 `settlement` 행을 삭제하지 않는다. 이체를 실행하지 않고 보류하며, `SELLER_WON`으로 판정되면 그 행이 그대로 이체 시점 규칙을 따른다(`ESCROW-STATE-006`).
 - 판매자·제3자의 접수 요청은 403 `FORBIDDEN`이다. 요구사항 §1.2 (c)와 `ESCROW-DISPUTE-001`이 존재를 숨기는 404를 금지한다.

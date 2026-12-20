@@ -1422,7 +1422,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `PAID`, `TICKET_SENT` | `CONFIRMED` | 자동확정 스케줄러 | 회차 `starts_at + 24h` 경과, `DISPUTED` 아님. 같은 트랜잭션에서 `settlement REQUESTED` 생성 |
 | `PAID` | `REFUND_PENDING` | 판매자(취소) | `status = 'PAID'`(티켓 전송 전), `version` 일치. `refund REQUESTED`(`cause = SELLER_CANCEL`)를 같은 트랜잭션에서 생성 |
 | `PAID`, `TICKET_SENT` | `DISPUTED` | 구매자(분쟁 제기) | 자동확정 이전, 고정 사유 1개·필수 설명·증빙 제출. 자동확정과 정산을 중단한다 |
-| `DISPUTED` | `REFUND_PENDING` | 관리자(`BUYER_WON`) | 판정 트랜잭션에서 `refund REQUESTED`(`cause = DISPUTE_BUYER_WON`)와 `seller_violation`·제재를 함께 기록 |
+| `DISPUTED` | `REFUND_PENDING` | 관리자(`BUYER_WON`) | 판정 트랜잭션에서 `refund REQUESTED`(`cause = DISPUTE_BUYER_WON`)와 `seller_violation`·제재를 함께 기록. 조기 확정으로 만든 `settlement REQUESTED`는 이체 전이면 `FAILED`로 닫는다. 이체를 이미 발행했으면(`provider_request_started_at` non-null) 정산은 `REVIEW_REQUIRED`로, 환불도 `REVIEW_REQUIRED`로 만들어 자동으로 보내지 않는다 — 같은 거래에 돈이 두 번 나가지 않게 사람이 판매자 회수와 함께 정한다 |
 | `DISPUTED` | `CONFIRMED` | 관리자(`SELLER_WON`) | 판정 트랜잭션에서 `settlement REQUESTED` 생성 |
 | `REFUND_PENDING` | `CANCELLED` | 환불 서비스 | `refund SUCCEEDED` **그리고** `refund.cause = 'SELLER_CANCEL'`. 같은 트랜잭션에서 `payment CANCELLED` |
 | `REFUND_PENDING` | `REFUNDED` | 환불 서비스 | `refund SUCCEEDED` **그리고** `refund.cause = 'DISPUTE_BUYER_WON'`. 같은 트랜잭션에서 `payment CANCELLED` |
@@ -1443,7 +1443,11 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `REVIEW_REQUIRED` | `SUCCEEDED`, `FAILED` | 관리자 | 거래 내역 근거로 확정 |
 | `FAILED` | `REQUESTED` | 판매자(계좌 수정 후 재시도) | **상대 계좌측 원인**에만 해당. 새 `PREPARED` `financial_operation`(부모 = 실패한 원 작업)과 새 기관거래고유번호로 마커를 커밋하고 행의 마커 3개 컬럼을 갱신. **원래의 실패 작업은 재전송하지 않는다** |
 | `FAILED` | `REQUESTED` | 정산·환불 복구 서비스 | **플랫폼측 원인**(`A1014`·`A1016`·`A1017`)의 자동 재시도. `ix_settlement_recovery`로 `FAILED`를 스캔하고 지수 백오프를 둔 뒤, 위와 같은 규칙(새 `PREPARED` `ACCOUNT_TRANSFER`, 부모 = 실패한 원 작업, 새 기관거래고유번호)으로만 재시도한다. 상대방 개입이 필요 없는 실패에 재시도 주체가 없으면 정산이 영구히 멈추기 때문이다. **자동 재시도는 최대 5회다** |
+| `REQUESTED` | `FAILED` | 관리자(`BUYER_WON`) | 조기 확정 뒤 분쟁이 환불로 끝났고 이체를 아직 발행하지 않았다. 새 상태를 만들지 않고 "이체 없이 끝남"을 `FAILED`로 적는다 |
+| `REQUESTED` | `REVIEW_REQUIRED` | 관리자(`BUYER_WON`) | 이체를 이미 발행한 정산에 환불 판정이 내려졌다. 접수와 이체 사이의 경합으로만 생긴다(아래 "이체 발행 선점") |
 | `FAILED` | `REVIEW_REQUIRED` | 정산·환불 복구 서비스 | 플랫폼측 원인의 자동 재시도가 **연속 5회 실패해 한도에 도달**했을 때. 무한 재시도 대신 관리자 대사 경로로 에스컬레이션하며, 이후 해소는 `REVIEW_REQUIRED → SUCCEEDED\|FAILED`(엔드포인트 25)뿐이다. 상대 계좌측 원인의 `FAILED`는 이 전이를 쓰지 않고 판매자의 계좌 수정을 기다린다 |
+
+**이체 발행 선점**은 상태를 바꾸지 않고 `provider_request_started_at`을 적는 조건부 갱신이다(`AP-ORDER-008`). 조건은 `status = REQUESTED`·발행 표시 없음·주문 `CONFIRMED` 셋이고, 하나라도 어긋나면 0행이라 이체를 발행하지 않는다. 선점은 주문 행을 먼저 잠그고(`FOR UPDATE`) 분쟁 접수도 같은 행을 먼저 잠근다. 그래서 둘이 겹치면 먼저 잠근 쪽이 커밋한 결과를 다른 쪽이 본다 — 선점이 이기면 접수는 409 `SETTLEMENT_ALREADY_TRANSFERRED`, 접수가 이기면 주문이 `DISPUTED`라 선점이 0행이다(`ESCROW-STATE-006`).
 
 ### 5.6 `refund.status`
 
@@ -1453,6 +1457,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 |---|---|---|---|
 | (신규) | `REQUESTED` | 판매자 취소·`BUYER_WON` 판정·승인 보상 복구 | `order REFUND_PENDING`과 원자적(보상 환불은 주문 없음), `amount = payment.total_amount`, `cause` 확정, `provider_idempotency_key` 커밋 |
 | `REQUESTED` | `SUCCEEDED` | 환불 서비스 | `POST /v1/payments/{paymentKey}/cancel`이 명확히 성공, `provider_cancel_key` 기록. 같은 트랜잭션에서 `payment CANCELLED`와 `order CANCELLED`/`REFUNDED`(보상 환불은 `listing AVAILABLE`) |
+| (신규) | `REVIEW_REQUIRED` | `BUYER_WON` 판정 | 그 주문의 정산 이체를 이미 발행했다(§5.5 "이체 발행 선점" 이전의 경합이 남긴 조합). 자동으로 취소하지 않고 관리자가 판매자 회수와 함께 정한다. 주문은 `REFUND_PENDING` |
 | `REQUESTED`, `UNKNOWN` | `REVIEW_REQUIRED` | 환불 서비스 | 제공자가 취소를 거절(매입 마감 등). 주문은 `REFUND_PENDING`에 머문다. `FAILED`로 닫으면 관리자 확정 대상에서 빠져 구매자 돈이 묶인다 |
 | `REQUESTED` | `UNKNOWN` | 환불 서비스 | 응답 유실·타임아웃 |
 | `UNKNOWN` | `SUCCEEDED` | 환불 서비스 | `provider_idempotency_key`로 같은 취소 요청을 재시도해 토스페이먼츠가 재생한 원 응답으로 확정. 두 번째 취소는 발생하지 않는다 |

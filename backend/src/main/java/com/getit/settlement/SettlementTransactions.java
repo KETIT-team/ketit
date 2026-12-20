@@ -74,6 +74,10 @@ public class SettlementTransactions {
                 || settlement.getProviderRequestStartedAt() != null) {
             return null;
         }
+        if (!"CONFIRMED".equals(lockOrderStatus(settlement.getOrderId()))) {
+            // 스캔이 집은 뒤 분쟁이 접수됐다. 분쟁 접수도 이 주문 행을 먼저 잠그므로 둘 중 하나만 이긴다.
+            return null;
+        }
         Account account = findVerifiedAccount(settlement.getSellerId()).orElse(null);
         if (account == null) {
             // 매물 등록이 인증 계좌를 전제하므로(LIST-REG-007) 정상 경로에서는 없다.
@@ -236,6 +240,19 @@ public class SettlementTransactions {
     // linked_account는 BE-1 소유라 읽기만 한다. 엔티티를 만들면 그쪽과 충돌한다.
 
     /** 판매자가 지금 인증해 둔 계좌. 한 사람에 하나뿐이다({@code ACC-BANK-004}). */
+    /**
+     * 주문 행을 잠그고 지금 상태를 읽는다. 분쟁 접수({@code DisputeService.open})와 같은 행을 같은 순서(주문 →
+     * 정산)로 잠가, 이체 선점과 분쟁 접수가 겹치면 먼저 잠근 쪽의 결과를 다른 쪽이 보고 판단한다.
+     * 잠그는 읽기는 스냅숏이 아니라 커밋된 최신 값을 본다.
+     */
+    private String lockOrderStatus(Long orderId) {
+        return jdbcClient.sql("SELECT status FROM `order` WHERE id = :id FOR UPDATE")
+                .param("id", orderId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
     private Optional<Account> findVerifiedAccount(Long sellerId) {
         return jdbcClient.sql("""
                         SELECT id, bank_code, account_no FROM linked_account
