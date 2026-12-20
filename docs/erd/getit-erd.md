@@ -25,7 +25,7 @@
 - 시각은 모두 `DATETIME(6)`이며 정규화된 UTC를 저장한다. API는 ISO-8601 `+09:00`으로 변환해 노출하고 변환 기준은 `Asia/Seoul`이다.
 - 금액은 음이 아닌 정수 KRW이며 `INT`다. 신뢰점수는 `DECIMAL(3,2)`(0.00–5.00)다.
 - `order`와 `idempotency_record.key`는 MySQL 예약어이므로 **모든 SQL에서 백틱으로 감싼다**(`` `order` ``, `` `key` ``).
-- API로 변경되는 리소스에는 정수 `version`을 둔다. 대상은 `listing`, `agent`, `payment_method`, `order`, `dispute`, 그리고 `user`(닉네임 변경, §3.1)다. 새 행은 `version = 0`으로 시작하고 성공한 변경마다 1 증가한다. `payment`·`settlement`·`refund`·`financial_operation`은 사용자가 직접 상태를 바꾸는 리소스가 아니라 서버·스케줄러가 결과를 기록하는 리소스이므로 `version`을 두지 않고, 이들을 만드는 명령은 `Idempotency-Key`로 보호한다.
+- API로 변경되는 리소스에는 정수 `version`을 둔다. 대상은 `listing`, `agent`, `payment_method`, `order`, `dispute`, 그리고 `user`(닉네임 변경, §3.1)다. 새 행은 `version = 0`으로 시작하고 성공한 변경마다 1 증가한다. `payment`·`settlement`·`refund`·`financial_operation`은 사용자가 직접 상태를 바꾸는 리소스가 아니라 서버·스케줄러가 결과를 기록하는 리소스이므로 `version`을 두지 않고, 이들을 만드는 명령은 `Idempotency-Key`로 보호한다. 대신 결과를 적는 서버 경로끼리(승인 확정·미확정 전환·대사·보상·환불 확정)는 `payment` 행을 `SELECT … FOR UPDATE`로 읽어 직렬화한다 — 버전도 잠금도 없으면 늦게 쓴 쪽이 커밋된 결과를 낡은 사본으로 덮는다.
 - API 노출 열의 값은 `공개`(목록·상세 응답), `본인`(소유자 또는 거래 상대만), `ADMIN`(대사·분쟁 판정 엔드포인트만), `비노출`(어떤 사용자 응답에도 나가지 않음)이다.
 - 다중 선택 조건은 JSON 배열이며 **SQL NULL을 쓰지 않는다**. `[]`는 제한 없음, 비어 있지 않은 배열은 그중 하나 일치다.
 

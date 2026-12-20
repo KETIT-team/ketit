@@ -77,7 +77,9 @@ public class PaymentFinalizer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public String commitIdempotencyMarker(Long paymentId) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        // 잠그고 읽는다. 두 실행(매칭 직후 승인과 재개 스캔)이 동시에 null을 보면 각자 새 키를 채번하고, 늦게 쓴 쪽이
+        // 먼저 쓴 키를 덮는다 — 그러면 승인이 서로 다른 키로 두 번 나가 제공자의 멱등 보장이 듣지 않는다.
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
         payment.markProviderIdempotencyKey(ProviderOrderIds.nextIdempotencyKey());
         paymentRepository.flush();
         return payment.getProviderIdempotencyKey();
@@ -103,9 +105,15 @@ public class PaymentFinalizer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Long finalizeSuccess(Long paymentId, String providerPaymentKey, Instant now, Long priceOfferId) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
-        if (payment.getStatus() == PaymentStatus.SUCCEEDED) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
+        if (payment.getStatus() == PaymentStatus.SUCCEEDED || payment.getStatus() == PaymentStatus.CANCELLED) {
+            // 이미 확정했다. CANCELLED는 성공한 뒤 환불로 상쇄된 결제라 같은 승인의 재생이 와도 할 일이 없다.
             return orderRepository.findByPaymentId(paymentId).map(Order::getId).orElse(null);
+        }
+        if (payment.getStatus() == PaymentStatus.FAILED) {
+            // 실패 확정이 매물을 이미 다시 팔았다. 여기서 주문을 만들면 남의 손에 갈 수 있는 매물에 주문이 붙는다.
+            // 던지면 호출자가 보상 환불로 상쇄한다(AP-PAY-008) — 돈은 나갔으므로 조용히 넘어가지 않는다.
+            throw new IllegalStateException("실패로 끝난 결제에 승인이 도착했다. payment=" + paymentId);
         }
         payment.succeed(providerPaymentKey);
         if (payment.getPointsUsed() > 0) {
@@ -120,8 +128,12 @@ public class PaymentFinalizer {
         Order order = orderRepository.findByPaymentId(paymentId)
                 .orElseGet(() -> createOrderWithChatRoom(payment, listing));
 
-        // 조건부 전이다. 잠금 밖에서 부르므로 이것이 유일한 방어선이다.
-        matchingRepository.transitionListing(payment.getListingId(), "PAYMENT_PENDING", "SOLD");
+        // 조건부 전이다. 잠금 밖에서 부르므로 이것이 유일한 방어선이다 — 옮기지 못했으면 매물이 이 결제를 기다리고
+        // 있지 않다는 뜻이라 주문을 되돌리고 보상으로 넘긴다(AP-PAY-003: 매물 하나에 주문 하나).
+        if (matchingRepository.transitionListing(payment.getListingId(), "PAYMENT_PENDING", "SOLD") != 1) {
+            throw new IllegalStateException("매물이 결제 대기 상태가 아니다. payment=" + paymentId
+                    + ", listing=" + payment.getListingId());
+        }
         if (payment.getAgentId() != null) {
             matchingRepository.finishAgent(payment.getAgentId(), "DONE");
         }
@@ -220,7 +232,7 @@ public class PaymentFinalizer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Long finalizeFailure(Long paymentId) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
         if (payment.getStatus().isTerminal()) {
             return payment.getListingId();
         }
@@ -259,7 +271,9 @@ public class PaymentFinalizer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Long releaseStalledHumanPayment(Long paymentId) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        // 잠그고 읽어야 세 조건 재확인이 의미가 있다. 평범한 조회는 같은 순간 커밋된 마커를 못 보고, 그 판단으로
+        // FAILED와 키 NULL을 덮어써 승인이 나간 결제를 청구 없는 실패로 만든다.
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
         if (payment.getStatus() != PaymentStatus.REQUESTED
                 || payment.getProviderIdempotencyKey() != null
                 || payment.getAgentId() != null) {
@@ -339,7 +353,7 @@ public class PaymentFinalizer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markReviewRequired(Long paymentId) {
-        Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
         if (payment.getStatus().isTerminal()) {
             return;
         }

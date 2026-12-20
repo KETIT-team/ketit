@@ -114,7 +114,8 @@ public class RefundTransactions {
             return;
         }
         refund.succeed(providerCancelKey);
-        Payment payment = paymentRepository.findById(refund.getPaymentId()).orElseThrow();
+        // 결제 행은 확정·대사도 쓴다. 잠그고 읽어 그쪽이 막 커밋한 값을 낡은 사본으로 덮지 않는다.
+        Payment payment = paymentRepository.findByIdForUpdate(refund.getPaymentId()).orElseThrow();
         payment.cancelByRefund();
 
         Optional<Order> order = refund.getOrderId() == null
