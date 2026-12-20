@@ -1445,6 +1445,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 근거: 토스 위젯은 `requestPayment()`를 부를 때 `orderId`를 미리 받고, 서버의 `POST /v1/payments/confirm`은 그 값이 일치할 때만 승인한다. 따라서 `orderId`는 **위젯 호출 전에** 정해져 있어야 하며 서버가 나중에 채번할 수 없다. 새 준비 엔드포인트를 만들어 미리 받아 오는 방법도 있으나, 그러면 매물을 잡아 둔 채 사용자가 위젯을 닫는 경우의 만료 처리와 그 선점을 악용한 잠금이 새 문제로 따라온다. 클라이언트 멱등키를 그대로 쓰면 왕복도 새 상태도 없다. `docs/integrations/toss-payments-contract.md`가 **내부 `Idempotency-Key`를 토스 호출에 그대로 전달**하기로 이미 정한 것과 같은 방향이다.
 
 - 값은 토스 `orderId` 제약을 만족해야 한다 — **6–64자, 영문·숫자·`-`·`_`**. 위반은 422 `VALIDATION_FAILED`(`field = "Idempotency-Key"`, `code = "ORDER_ID_FORMAT_INVALID"`)다. UUID v4가 이 제약을 만족한다.
+- **회차 경과**: 선점은 매물 행을 잠근 채 `performance_session.starts_at`이 아직 미래인지 본다. 지났으면 409 `LISTING_NOT_AVAILABLE`이고 승인을 부르지 않는다. 비활성 스케줄러(`LIST-STATE-008`)가 주기적으로 도는 사이에도 시작한 공연의 표가 팔리지 않게 하려는 것이다 — 자동구매 선점과 같은 조건이다.
 - 매물을 미리 잡지 않으므로 카드 인증 중에 다른 구매자가 먼저 체결할 수 있다. 그 경우 이 요청은 409 `LISTING_NOT_AVAILABLE`(더치 하락이면 409 `PRICE_CHANGED`)로 끝나며 **`POST /v1/payments/confirm`은 호출되지 않는다.** 세 검증(상태·가격·금액)이 모두 승인 호출보다 앞에 있으므로 청구가 일어나지 않는다.
 - 등록 카드 경로에도 위젯이 없지만 `orderId` 규칙은 같다 — `Idempotency-Key`를 그대로 `provider_order_id`로 쓰고 그 값을 빌링 승인의 `orderId`로 보낸다. 두 경로가 같은 규칙을 쓰므로 여기에 분기가 없다.
 - 자동구매는 이 규칙과 무관하다 — HTTP 요청이 없고 매칭 서비스가 `POST /v1/billing/{billingKey}`를 직접 부르므로 `provider_order_id`를 서버가 채번한다.
@@ -1541,7 +1542,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 404 | `PAYMENT_METHOD_NOT_FOUND` | 지목한 `paymentMethodId`가 없음. 매물 검증보다 먼저 판정한다 |
 | 404 | `LISTING_NOT_FOUND` | 매물 부재 |
 | 409 | `PAYMENT_METHOD_INVALID` | 지목한 결제수단이 `ACTIVE`가 아니거나 빌링키가 없거나 해지 대기 중 |
-| 409 | `LISTING_NOT_AVAILABLE` | `AVAILABLE`이 아님 또는 행 잠금 경쟁 패배(자동 매칭·다른 구매자·예약) |
+| 409 | `LISTING_NOT_AVAILABLE` | `AVAILABLE`이 아님, 행 잠금 경쟁 패배(자동 매칭·다른 구매자·예약), 또는 회차가 이미 시작함(비활성 스케줄러가 아직 숨기지 않았어도 — 아래 "회차 경과") |
 | 409 | `SELF_PURCHASE_FORBIDDEN` | 판매자 자신의 구매 |
 | 409 | `PRICE_CHANGED` | `expectedUnitPrice` 불일치 |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키·다른 지문 |
@@ -1605,6 +1606,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 - `price_offer.status = 'ACCEPTED'`여야 한다. 그 외(`PENDING`·`PAID`·`REJECTED`·`WITHDRAWN`·`EXPIRED`)는 409 `PRICE_OFFER_NOT_PAYABLE`이다.
 - `price_offer.expires_at`(10분 예약)이 지나지 않아야 한다. 지났으면 409 `RESERVATION_EXPIRED`이며, 예약 만료 스케줄러가 매물을 `AVAILABLE`로 복귀시키고 매칭을 재실행한다(AP-MATCH-001).
 - 매물이 `RESERVED`가 아니거나 예약 구매자가 다르면 409 `LISTING_NOT_AVAILABLE`이다.
+- 예약 창이 남아 있어도 회차가 이미 시작했으면 409 `LISTING_NOT_AVAILABLE`이다. 비활성 스케줄러(`LIST-STATE-008`)는 `RESERVED` 매물을 숨기지 않으므로, 회차 직전에 수락된 제안은 이 검사가 없으면 시작 뒤에도 결제된다.
 
 `orderId` 규칙도 수동구매와 같다 — 프론트가 만든 UUID 하나를 위젯의 `orderId`와 이 요청의 `Idempotency-Key`에 똑같이 쓴다. 등록 카드 경로는 위젯이 없지만 같은 값을 빌링 승인의 `orderId`로 보낸다.
 

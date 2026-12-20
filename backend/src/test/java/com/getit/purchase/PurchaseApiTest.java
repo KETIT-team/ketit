@@ -282,6 +282,20 @@ class PurchaseApiTest {
     }
 
     @Test
+    @DisplayName("회차가 이미 시작한 매물은 비활성 스케줄러가 돌기 전이어도 409이고 제공자를 부르지 않는다 (ESCROW-BUY-001)")
+    void startedSessionIsNotPurchasable() throws Exception {
+        startSession();
+
+        mockMvc.perform(purchase(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LISTING_NOT_AVAILABLE"));
+
+        assertThat(listingStatus(listingId)).isEqualTo("AVAILABLE");
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM payment").query(Long.class).single()).isZero();
+        verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
     @DisplayName("없는 매물은 404다")
     void missingListingIsNotFound() throws Exception {
         mockMvc.perform(post("/api/listings/999999/purchase")
@@ -505,6 +519,29 @@ class PurchaseApiTest {
         assertThat(listingStatus(reserved)).isEqualTo("SOLD");
         assertThat(orderRepository.findAll().getFirst().getDeliveryMethod()).isEqualTo("PIN");
         verify(priceOfferService).markPaid(2044L);
+    }
+
+    @Test
+    @DisplayName("예약 창이 남아 있어도 회차가 시작했으면 제안가 결제는 409이고 제공자를 부르지 않는다 (ESCROW-BUY-002)")
+    void startedSessionBlocksPriceOfferPurchase() throws Exception {
+        long reserved = insertListing("RESERVED", BUYER);
+        startSession();
+        given(priceOfferService.requirePayable(2047L, BUYER))
+                .willReturn(new PriceOfferService.PayableOffer(2047L, reserved, BUYER, 88_000));
+
+        mockMvc.perform(post("/api/price-offers/2047/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", "offer-started")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"paymentKey":"pk-widget","amount":176000,"deliveryMethod":"PIN"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LISTING_NOT_AVAILABLE"));
+
+        assertThat(listingStatus(reserved)).isEqualTo("RESERVED");
+        verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+        verify(priceOfferService, never()).markPaid(anyLong());
     }
 
     @Test
@@ -777,6 +814,12 @@ class PurchaseApiTest {
                 {"paymentKey":"pk-widget","amount":%d,"deliveryMethod":"%s",
                  "expectedUnitPrice":%d,"pointsUsed":%d}
                 """.formatted(amount, delivery, expectedUnitPrice, points == null ? 0 : points);
+    }
+
+    /** 회차를 1분 전에 시작한 것으로 옮긴다. 비활성 스케줄러는 테스트에서 돌지 않으므로 매물 상태는 그대로다. */
+    private void startSession() {
+        jdbcClient.sql("UPDATE performance_session SET starts_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE) WHERE id = :id")
+                .param("id", SESSION).update();
     }
 
     private String listingStatus(long id) {
