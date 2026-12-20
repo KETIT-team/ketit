@@ -286,8 +286,8 @@ export const tradeApi = {
   verifyLinkedAccount: (token: string, id: number, authCode: string, idempotencyKey: string) =>
     apiRequest<LinkedAccount>(`/api/linked-accounts/${id}/verify`, { method: 'POST', token, body: { authCode }, idempotencyKey }),
   /** `status`는 반복 가능하고(쉼표로 이어 보낸다) `performanceId`와 함께 서버가 거른다(trade-api.md `GET /api/automatic-purchases`). */
-  automaticPurchases: (token: string, cursor?: string, filter: { performanceId?: number; status?: AutomaticPurchase['status'][] } = {}) =>
-    apiRequest<Page<AutomaticPurchase>>(`/api/automatic-purchases${toQuery({ cursor, performanceId: filter.performanceId, status: filter.status })}`, { token }),
+  automaticPurchases: (token: string, cursor?: string, filter: { performanceId?: number; status?: AutomaticPurchase['status'][]; limit?: number } = {}) =>
+    apiRequest<Page<AutomaticPurchase>>(`/api/automatic-purchases${toQuery({ cursor, performanceId: filter.performanceId, status: filter.status, limit: filter.limit })}`, { token }),
   automaticPurchase: (token: string, id: number) => apiRequest<AutomaticPurchase>(`/api/automatic-purchases/${id}`, { token }),
   createAutomaticPurchase: (token: string, body: AutomaticPurchaseCreateRequest, idempotencyKey = createIdempotencyKey()) => apiRequest<AutomaticPurchase>('/api/automatic-purchases', { method: 'POST', token, body, idempotencyKey }),
   updateAutomaticPurchase: (token: string, id: number, body: Record<string, unknown>) => apiRequest<AutomaticPurchase>(`/api/automatic-purchases/${id}`, { method: 'PATCH', token, body }),

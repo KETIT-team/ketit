@@ -157,6 +157,21 @@ describe('ApiAgentListPage 재등록 성공', () => {
   })
 })
 
+// 목록은 최신 등록순 20건씩이다(trade-api.md). 첫 페이지만 받으면 오래전에 걸어 둔 진행 중 자동구매가 탭에서
+// 사라져 취소·연장할 길이 없다.
+describe('ApiAgentListPage 여러 페이지', () => {
+  it('다음 페이지에 있는 진행 중 자동구매도 진행 중 탭에 보인다', async () => {
+    const list = vi.spyOn(tradeApi, 'automaticPurchases')
+      .mockResolvedValueOnce({ items: [{ ...agent, id: 50, status: 'EXPIRED' }], nextCursor: 'c1', hasNext: true })
+      .mockResolvedValueOnce({ items: [{ ...agent, id: 41, status: 'ACTIVE' }], nextCursor: null, hasNext: false })
+    vi.spyOn(catalogApi, 'performance').mockResolvedValue({ id: 214, title: '레미제라블 내한공연' } as never)
+    render(<MemoryRouter><ApiAgentListPage /></MemoryRouter>)
+
+    expect(await screen.findByRole('button', { name: '레미제라블 내한공연 1시간 연장' })).toBeInTheDocument()
+    expect(list).toHaveBeenNthCalledWith(2, 'access-token', 'c1', { limit: 100 })
+  })
+})
+
 describe('ApiAgentListPage 탭·등록·취소', () => {
   it('진행 중과 지난 것을 탭으로 가른다', async () => {
     // 목업 에이전트의 만료가 2026-09-30이라, 실제 오늘이 그 뒤면 ACTIVE도 지난 것으로 간다.

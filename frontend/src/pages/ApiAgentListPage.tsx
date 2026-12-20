@@ -27,6 +27,27 @@ const MAX_SESSION_PAGES = 10
  * **지난 회차까지, 커서 끝까지** 받는다 — 앞으로의 첫 페이지만 보면 끝난 자동구매와 회차가
  * 100개를 넘는 공연에서 일시를 못 찾아 카드가 비었다. 회차를 건 자동구매가 있는 공연만 부른다.
  */
+/** 목록 한 페이지 크기(서버 상한)와 받을 페이지 수 상한. 진행 중은 공연당 하나라(`AP-REG-010`) 대개 한 번에 끝난다. */
+const AGENT_PAGE_LIMIT = 100
+const MAX_AGENT_PAGES = 10
+
+/**
+ * 내 자동구매를 커서가 마를 때까지 받는다. 서버는 최신 등록순 페이지로 주므로(trade-api.md) 첫 페이지만 보면
+ * 오래전에 걸어 둔 진행 중 자동구매가 탭에서 빠져 취소·연장할 길이 없고, 탭 개수와 재등록 1회 판정도 틀린다.
+ * 상한에 닿으면 `hasNext`를 참으로 돌려 `기록 비우기`가 `모두`라고 묻게 한다.
+ */
+async function allAgents(token: string): Promise<{ items: AutomaticPurchase[]; hasNext: boolean }> {
+  const items: AutomaticPurchase[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < MAX_AGENT_PAGES; page += 1) {
+    const result = await tradeApi.automaticPurchases(token, cursor, { limit: AGENT_PAGE_LIMIT })
+    items.push(...result.items)
+    if (!result.hasNext || !result.nextCursor) return { items, hasNext: false }
+    cursor = result.nextCursor
+  }
+  return { items, hasNext: true }
+}
+
 async function sessionStarts(performanceId: number): Promise<Record<number, string>> {
   const starts: Record<number, string> = {}
   let cursor: string | undefined
@@ -104,7 +125,7 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
     if (!token) return
     setLoading(true); setError(null)
     try {
-      const page = await tradeApi.automaticPurchases(token)
+      const page = await allAgents(token)
       const ids = [...new Set(page.items.map((item) => item.performanceId))]
       const performances = await Promise.all(ids.map((id) => catalogApi.performance(id)))
       const withSession = [...new Set(page.items.filter((item) => item.sessionId !== null).map((item) => item.performanceId))]
