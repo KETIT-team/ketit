@@ -98,6 +98,23 @@ class PaymentRecoveryTest {
     // ---- 같은 키로 다시 보낼 수 없는 결제 -------------------------------------
 
     @Test
+    @DisplayName("ESCROW-BUY-005: 수동 결제는 등록 카드가 남아 있어도 대사에서 승인을 재전송하지 않는다")
+    void humanPaymentWithBillingKeyIsOnlyLookedUp() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = payments.saveAndFlush(Payment.forHuman(
+                listing, BUYER, CARD, PRICE, 1, 0, "PIN", 0, "order-manual-card", null, null)).getId();
+        interruptAfterApproval(payment);
+        lookupAnswers(ProviderOutcome.UNKNOWN, null);
+
+        reconcile();
+
+        verify(gateway, never()).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+        assertThat(payments.findById(payment).orElseThrow().getStatus()).isEqualTo(PaymentStatus.REVIEW_REQUIRED);
+        assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
+        assertThat(orders.findByPaymentId(payment)).isEmpty();
+    }
+
+    @Test
     @DisplayName("위젯 결제가 승인 직후 끊겨도 실패로 적지 않고 주문 조회로 완성한다")
     void widgetPaymentLostAfterApprovalIsCompletedByLookup() {
         long listing = listing("PAYMENT_PENDING");
