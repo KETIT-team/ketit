@@ -1,5 +1,7 @@
 package com.getit.account;
 
+import java.time.Instant;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -30,9 +32,18 @@ public class SmsSenderFallbackConfig {
     @Bean
     @ConditionalOnMissingBean(SmsSender.class)
     public SmsSender loggingSmsSender() {
-        return (phoneNumber, text) -> {
-            String masked = phoneNumber.substring(Math.max(0, phoneNumber.length() - 4));
-            log.warn("SmsSender가 없어 발송을 버린다. to=****{}, {}자", masked, text.length());
+        return new SmsSender() {
+            @Override
+            public SmsSendResult send(String phoneNumber, String text, String deliveryKey) {
+                String masked = phoneNumber.substring(Math.max(0, phoneNumber.length() - 4));
+                log.warn("SmsSender가 없어 발송을 버린다. to=****{}, {}자", masked, text.length());
+                return new SmsSendResult.Accepted("logged-" + deliveryKey);
+            }
+
+            @Override
+            public Optional<String> findAccepted(String phoneNumber, Instant since, String deliveryKey) {
+                return Optional.empty();
+            }
         };
     }
 }

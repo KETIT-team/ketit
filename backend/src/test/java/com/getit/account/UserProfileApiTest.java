@@ -133,14 +133,6 @@ class UserProfileApiTest {
                 .andExpect(jsonPath("$.sellerCancelledOrderCount").value(0));
     }
 
-    @Test
-    @DisplayName("토큰이 없으면 401이다 (ACC-AUTH-004)")
-    void myProfileRequiresToken() throws Exception {
-        mockMvc.perform(get("/api/users/me"))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    }
-
     // ---- 공개 조회 -------------------------------------------------------
 
     @Test

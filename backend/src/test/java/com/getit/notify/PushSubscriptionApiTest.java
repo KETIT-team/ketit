@@ -79,6 +79,29 @@ class PushSubscriptionApiTest {
         otherToken = tokenService.issueAccessToken(OTHER, Role.USER);
     }
 
+    @Test
+    @DisplayName("이미 지워진 구독을 또 지워도 예외가 나지 않는다(푸시 소비자 둘이 같은 죽은 구독을 만난 경우)")
+    void deletingAlreadyDeletedSubscriptionIsHarmless() {
+        Long id = subscriptions.save(PushSubscription.create(OWNER, ENDPOINT, "p256dh", "auth")).getId();
+
+        assertThat(subscriptions.deleteIfPresent(id, ENDPOINT)).isEqualTo(1);
+        assertThat(subscriptions.deleteIfPresent(id, ENDPOINT)).isZero();
+        assertThat(subscriptions.existsByUserId(OWNER)).isFalse();
+    }
+
+    @Test
+    @DisplayName("보내는 사이 같은 기기가 새 주소로 다시 구독했으면 옛 주소의 404·410으로 그 구독을 지우지 않는다 (ACC-PUSH-005)")
+    void deadOldEndpointDoesNotDeleteRenewedSubscription() {
+        PushSubscription subscription = PushSubscription.create(OWNER, ENDPOINT, "p256dh", "auth", INSTALLATION);
+        Long id = subscriptions.save(subscription).getId();
+        String renewed = "https://web.push.apple.com/renewed";
+        jdbcClient.sql("UPDATE push_subscription SET endpoint = :endpoint WHERE id = :id")
+                .param("endpoint", renewed).param("id", id).update();
+
+        assertThat(subscriptions.deleteIfPresent(id, ENDPOINT)).isZero();
+        assertThat(subscriptions.findByEndpoint(renewed)).isPresent();
+    }
+
     @AfterEach
     void tearDown() {
         jdbcClient.sql("DELETE FROM push_subscription WHERE user_id IN (:a, :b)")

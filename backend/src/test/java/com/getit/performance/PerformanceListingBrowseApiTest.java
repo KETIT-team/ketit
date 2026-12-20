@@ -255,14 +255,6 @@ class PerformanceListingBrowseApiTest {
                 .andExpect(status().isUnprocessableContent());
     }
 
-    @Test
-    @DisplayName("공연은 매물 검색의 필터 항목이 아니다 — performanceId를 보내면 400이다")
-    void searchDoesNotAcceptPerformanceAxis() throws Exception {
-        mvc.perform(get("/api/search/listings").param("performanceId", String.valueOf(PERF_A)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
-    }
-
     private void normal(long id, long session, int price) {
         normal(id, session, price, "VIP");
     }

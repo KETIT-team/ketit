@@ -116,7 +116,7 @@ class PublicReadAccessTest {
     }
 
     @Test
-    @DisplayName("거래·주문 경로는 토큰을 요구한다")
+    @DisplayName("거래·주문 경로는 토큰을 요구한다 (ACC-AUTH-004)")
     void tradePathsRequireAuthentication() throws Exception {
         mockMvc.perform(get("/api/orders"))
                 .andExpect(status().isUnauthorized())

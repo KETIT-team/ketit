@@ -51,10 +51,11 @@
 | `settlement` | 판매자 인증 계좌로의 정산 이체 | 구매확정·자동확정 트랜잭션, 정산 복구 서비스 | 주문과 1:1. 플랫폼 정산 계좌에서 나가는 계좌 이체다 |
 | `refund` | 토스페이먼츠 카드 결제 취소 | 판매자 취소·관리자 판정·승인 보상 복구 | `payment`와 1:1. 구매자 계좌 연결과 무관하게 `paymentKey`만으로 실행된다 |
 | `financial_operation` | SSAFY 금융망(계좌 인증·정산 이체) 변경 호출의 durable 마커와 이력 | 금융망 연동 서비스 | 원 mutation은 `PREPARED`에서만, 이후에는 `parent_operation_id` 자식 작업만 발행한다. 결제수단·결제·환불(토스페이먼츠)은 이 테이블을 쓰지 않는다 |
-| `notification` | 웹 알림 원본 | 알림 서비스 | 호출자 트랜잭션 안에서 저장하고, 발송은 `notification_delivery`를 거쳐 스케줄러가 트랜잭션 밖에서 한다 |
+| `notification` | 웹 알림 원본 | 알림 서비스 | 호출자 트랜잭션 안에서 저장하고, 발송은 `notification_delivery`(아웃박스)를 거쳐 커밋 뒤 릴레이가 브로커로 옮기고 소비자가 한다 |
 | `push_subscription` | 기기별 웹 푸시 구독 | 알림 서비스 | `endpoint` 유니크로 재등록이 멱등이다(`ACC-PUSH-001`) |
 | `notification_channel_setting` | 회원별 알림 수단 on/off | 알림 서비스 | 행이 없으면 꺼짐이다. `WEB_PUSH`는 넣지 않는다(`ACC-PUSH-003`) |
-| `notification_delivery` | 발송 대기줄 | 알림 서비스 | 트랜잭션 안에서 등록하고 스케줄러가 발송한다(`AP-NOTIFY-001`) |
+| `notification_delivery` | 발송 대기줄 | 알림 서비스 | 트랜잭션 안에서 등록하고 릴레이가 브로커로 옮겨 소비자가 발송한다(`AP-NOTIFY-001`) |
+| `sms_send_attempt` | 문자 한 건의 발송 기록 | 알림 문자 소비자 | 솔라피 호출 직전에 `started_at`을 커밋하고 접수 확인 뒤 `completed_at`을 채운다. `delivery_key`가 PK라 같은 지시의 중복 발송을 가린다(§3.36) |
 | `price_offer` | 가격제안과 10분 예약 | 구매자·판매자 | **공유 경계.** 자동구매는 `listing.status = RESERVED`와 예약 만료 트리거만 소비한다. 제안 횟수·상태 규칙 전체는 설계 §13이 원본이다 |
 | `dispute` | 분쟁 접수와 관리자 판정 | 구매자, 관리자 | **공유 경계.** 자동구매는 `DISPUTED` 진입과 `BUYER_WON`/`SELLER_WON` 결과만 소비한다. 절차 전체는 설계 §11.3이 원본이다 |
 | `dispute_evidence` | 분쟁 증빙 파일 메타데이터 | 구매자 | **공유 경계.** 파일은 앱 서버 로컬 디스크, DB에는 경로·원본명·MIME·크기만 남는다 |
@@ -840,7 +841,7 @@ erDiagram
 | `path` | `VARCHAR(255)` | NULL | — | — | 본인 | 눌렀을 때 열 화면 경로(2026-09-26 신설). 발행 시점에 만든 값을 저장하며 `notification_delivery.path`(§3.31)와 같은 값이다 — `ref_id`만으로 화면을 정할 수 없는 종류(가격제안 도착은 `ref_id`가 제안이라 매물을 모른다)가 있어서다. 이 컬럼 이전 알림과 경로 없이 발행한 알림은 NULL |
 | `read_at` | `DATETIME(6)` | NULL | — | — | 본인 | 읽은 시각 |
 | `dismissed_at` | `DATETIME(6)` | NULL | — | `ix_notification_user_dismissed (user_id, dismissed_at, created_at)` | 미노출 | 사용자가 알림함에서 숨긴 시각. 원본과 발송 기록은 보존한다 |
-| `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_user` | 본인 | 저장 시각. 결과 트랜잭션 안에서 커밋하고 발송은 `notification_delivery`를 거쳐 스케줄러가 한다 |
+| `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_user` | 본인 | 저장 시각. 결과 트랜잭션 안에서 커밋하고 발송은 `notification_delivery`를 거쳐 릴레이·소비자가 한다 |
 
 발송 결과는 저장하지 않는다. 웹 푸시와 SMS는 보조 채널이고 거래 상태의 원본이 아니며, 실패해도 이 행이 같은 내용을 웹 알림함에 남긴다(`AP-NOTIFY-002`).
 
@@ -1117,7 +1118,9 @@ erDiagram
 | `path` | `VARCHAR(255)` | NULL | — | — | 비노출 | 클릭 시 열릴 화면 경로 |
 | `dedup_key` | `VARCHAR(100)` | NULL | — | `ux_notification_delivery_dedup (user_id, channel, dedup_key)` | 비노출 | 몰림 합치기 키(`CHAT_ROOM:{roomId}` 등). 거래 알림은 비워 둔다 |
 | `attempt_count` | `INT` | NOT NULL, DEFAULT 0 | — | — | 비노출 | 발송 재시도 횟수 |
-| `next_attempt_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_delivery_due (abandoned_at, next_attempt_at)` | 비노출 | 다음 시도 예정 시각. 스케줄러가 오래된 것부터 집는다. 같은 `dedup_key`의 새 내용으로 바뀔 때도 움직이며, 발송 결과는 이 값이 읽었을 때 그대로인 행에만 적는다(`AP-NOTIFY-001`) |
+| `priority` | `INT` | NOT NULL, DEFAULT 0 | — | `ix_notification_delivery_due` | 비노출 | 클수록 먼저 꺼낸다. `OFFER_ACCEPTED`만 1(2026-12-05 신설) |
+| `delivery_key` | `CHAR(36)` | NOT NULL | — | `ux_notification_delivery_key (delivery_key)` | 비노출 | 발송 지시의 영구 식별자(UUID). 재시도로 줄이 다시 만들어져도 유지되며 메시지 `messageId`·솔라피 `customFields`·`sms_send_attempt`(§3.36)의 키가 된다(2026-12-05 신설) |
+| `next_attempt_at` | `DATETIME(6)` | NOT NULL | — | `ix_notification_delivery_due (abandoned_at, priority, next_attempt_at)` | 비노출 | 다음 시도 예정 시각. 우선순위 높은 것, 같으면 오래된 것부터 집는다 |
 | `abandoned_at` | `DATETIME(6)` | NULL | — | `ix_notification_delivery_due` | 비노출 | 포기 시각. 5회 실패 후 이 값을 찍고 더 시도하지 않는다 |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | — | 비노출 | 등록 시각 |
 
@@ -1185,6 +1188,21 @@ erDiagram
 
 **대리 키가 없다.** 회원·공연당 한 행이고 외부에 식별자를 노출하지 않으므로 복합 기본키가 곧 유일성이며, 최근 본 목록의 `NOT EXISTS` 판정도 이 키를 탄다.
 
+### 3.36 `sms_send_attempt` (2026-12-05 신설)
+
+| 컬럼 | MySQL 타입 | NULL/기본값 | PK/FK | 유니크/인덱스 | API 노출 | 설명 |
+|---|---|---|---|---|---|---|
+| `delivery_key` | `CHAR(36)` | NOT NULL | PK | PK `(delivery_key)` | 비노출 | 아웃박스 줄의 `delivery_key`(§3.31). 같은 발송 지시는 한 행이다 |
+| `user_id` | `BIGINT` | NOT NULL | FK → `user.id` (`fk_sms_send_attempt_user`) | — | 비노출 | 수신자 |
+| `started_at` | `DATETIME(6)` | NOT NULL | — | — | 비노출 | 솔라피 호출 직전에 커밋한다 |
+| `completed_at` | `DATETIME(6)` | NULL | — | — | 비노출 | 솔라피가 접수(`2000`)했거나 조회로 접수를 확인한 시각 |
+| `provider_message_id` | `VARCHAR(40)` | NULL | — | — | 비노출 | 솔라피 `messageId` |
+| `created_at` | `DATETIME(6)` | NOT NULL | — | — | 비노출 | 등록 시각 |
+
+**상태 컬럼 대신 시각 두 개다.** 상태 어휘를 늘리지 않으려고 `started_at`·`completed_at`으로 표현한다(`deleted_at` 선례, 루트 `CLAUDE.md`). `completed_at`이 비어 있으면 "시작했지만 결과를 모름"이며, 재시도는 이 행을 보고 솔라피를 조회해 중복 발송을 피한다.
+
+**`delivery_key`가 키다.** 대리 키를 따로 두지 않는다 — 발송 지시당 한 행이고 외부에 식별자를 노출하지 않는다.
+
 ## 4. 제약과 인덱스
 
 ### 4.1 동결된 유니크·인덱스 정의
@@ -1222,6 +1240,7 @@ CREATE UNIQUE INDEX ux_user_session_token ON user_session (refresh_token_hash);
 CREATE UNIQUE INDEX ux_push_subscription_endpoint ON push_subscription (endpoint);
 CREATE UNIQUE INDEX ux_push_subscription_installation ON push_subscription (user_id, installation_id);
 CREATE UNIQUE INDEX ux_notification_delivery_dedup ON notification_delivery (user_id, channel, dedup_key);
+CREATE UNIQUE INDEX ux_notification_delivery_key ON notification_delivery (delivery_key);
 ```
 
 위 목록 중 `ux_user_email`·`ux_chat_room_listing_buyer`·`ux_review_order`·`ux_user_session_token`·`ux_push_subscription_endpoint`·`ux_push_subscription_installation`·`ux_notification_delivery_dedup`은 §3.20–§3.26, §3.31의 새 테이블·컬럼과 함께 들어온 것이며 근거는 각 절이 인용한다. `ix_listing_recovery`에 `deleted_at`이 들어간 이유는 회차 경과 비활성 스케줄러가 `status = 'AVAILABLE' AND deleted_at IS NULL`을 함께 읽기 때문이다(§3.6). `AVAILABLE` 매물 복구 스캔은 공연별로 읽으므로 이 인덱스가 아니라 `ix_listing_match`를 탄다(AP-MATCH-001).
