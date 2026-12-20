@@ -1,4 +1,4 @@
-import { apiBlobRequest, apiRequest, createIdempotencyKey, toQuery, type Page } from './client'
+import { apiBlobRequest, apiRequest, commandKey, createIdempotencyKey, toQuery, type Page } from './client'
 import type { AgentStatus, Listing, ListingDetail, OrderStatus, OwnedListingFilters, OwnedListingPage } from './types'
 
 export type AutomaticPurchase = {
@@ -304,8 +304,9 @@ export const tradeApi = {
   sellerOrders: (token: string, filters: { status?: string; cursor?: string; limit?: number } = {}) => apiRequest<Page<SellerOrderItem>>(`/api/seller/orders${toQuery(filters)}`, { token }),
   markTicketSent: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/ticket-sent`, { method: 'POST', token, body: { version } }),
   markTicketReceived: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/ticket-received`, { method: 'POST', token, body: { version } }),
-  confirmOrder: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/confirm`, { method: 'POST', token, body: { version }, idempotencyKey: createIdempotencyKey() }),
-  cancelOrder: (token: string, id: number, version: number, reason: string) => apiRequest<Order>(`/api/orders/${id}/cancel`, { method: 'POST', token, body: { version, reason }, idempotencyKey: createIdempotencyKey() }),
+  // 키는 본문(버전 포함)에서 만든다 — 응답을 잃고 다시 누르면 원 응답을 재생받는다(client.ts commandKey).
+  confirmOrder: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/confirm`, { method: 'POST', token, body: { version }, idempotencyKey: commandKey('confirm', { version }) }),
+  cancelOrder: (token: string, id: number, version: number, reason: string) => apiRequest<Order>(`/api/orders/${id}/cancel`, { method: 'POST', token, body: { version, reason }, idempotencyKey: commandKey('cancel', { version, reason }) }),
   createDispute: (token: string, id: number, body: FormData) => apiRequest<Dispute>(`/api/orders/${id}/disputes`, { method: 'POST', token, body }),
   /** 최신 접수순 커서 페이지(ESCROW-DISPUTE-008, trade-api.md §1.3). */
   disputes: (token: string, cursor?: string) => apiRequest<Page<MyDisputeItem>>(`/api/disputes${toQuery({ cursor })}`, { token }),

@@ -35,3 +35,25 @@ it('판매 내역은 판매자 주문 전용 API에서 조회한다', async () =
   expect(url).toBe('/api/seller/orders?limit=100')
   expect(new Headers(init.headers).get('Authorization')).toBe('Bearer seller-token')
 })
+
+it('응답을 잃은 구매확정·판매자 취소를 다시 누르면 같은 멱등키를 보내 원 응답을 재생받는다', async () => {
+  // 새 키로 보내면 서버에는 별개 요청이라, 첫 요청이 이미 버전을 올렸을 때 409 VERSION_CONFLICT를 받는다.
+  const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ id: 9107 }))))
+  vi.stubGlobal('fetch', fetchMock)
+  const keyOf = (call: number) => new Headers((fetchMock.mock.calls[call] as [string, RequestInit])[1].headers).get('Idempotency-Key')
+
+  await tradeApi.confirmOrder('t', 9107, 3)
+  await tradeApi.confirmOrder('t', 9107, 3)
+  await tradeApi.confirmOrder('t', 9107, 4)
+  await tradeApi.cancelOrder('t', 9107, 3, '좌석 착오')
+  await tradeApi.cancelOrder('t', 9107, 3, '좌석 착오')
+  await tradeApi.cancelOrder('t', 9107, 3, '다른 사유')
+
+  expect(keyOf(0)).toBe(keyOf(1))
+  // 버전이 바뀌면 다른 명령이다 — 같은 키면 앞 버전의 응답을 재생받는다.
+  expect(keyOf(2)).not.toBe(keyOf(0))
+  expect(keyOf(3)).toBe(keyOf(4))
+  expect(keyOf(3)).not.toBe(keyOf(0))
+  // 사유를 고치면 본문이 달라진다. 같은 키로 보내면 409 IDEMPOTENCY_KEY_REUSED다.
+  expect(keyOf(5)).not.toBe(keyOf(3))
+})

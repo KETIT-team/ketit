@@ -104,6 +104,25 @@ export function mutationKey(ref: { current: MutationKey }, value: object): strin
   return ref.current.key
 }
 
+/**
+ * 기존 리소스에 보내는 명령의 멱등키를 내용에서 만든다.
+ *
+ * 같은 리소스에 같은 명령을 같은 본문(버전 포함)으로 다시 보내면 같은 키다. 응답을 잃고 다시 누른 요청이
+ * 원 응답을 재생받는다 — 새 키면 서버에는 별개 요청이라, 첫 요청이 이미 버전을 올렸을 때 409
+ * VERSION_CONFLICT를 받는다. 성공한 변경은 버전을 올리므로 다음 명령은 저절로 새 키가 되고, 본문이 바뀌면
+ * (다른 사유) 키도 바뀌어 409 IDEMPOTENCY_KEY_REUSED가 나지 않는다. 컴포넌트가 키를 들고 있지 않아도 되고
+ * 새로고침해도 같은 키다. 서버 범위에 회원·경로·리소스가 들어가므로(trade-api §1.5) 그 셋은 키에 넣지 않아도 된다.
+ */
+export function commandKey(command: string, body: object): string {
+  const text = JSON.stringify(body)
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `${command}-${hash.toString(16).padStart(8, '0')}-${text.length}`
+}
+
 type RequestOptions = Omit<RequestInit, 'body'> & {
   body?: unknown
   token?: string | null
