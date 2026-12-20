@@ -79,8 +79,8 @@ public class PushSubscriptionService implements PushDeviceRegistry {
     @Transactional
     public void unregister(String endpoint) {
         subscriptions.findByEndpoint(endpoint).ifPresent(subscription -> {
-            // 소유 검사와 403 던지기를 여기서 다시 쓰지 않는다. requireOwner가 관리자 예외까지
-            // 포함해 이미 그 규칙을 갖고 있다.
+            // 소유 검사와 403 던지기를 여기서 다시 쓰지 않는다. requireOwner가 그 규칙을 갖고 있다
+            // (관리자도 본인 구독만, account-api.md의 액터 "USER·ADMIN(본인 자신)").
             currentUserProvider.requireOwner(subscription.getUserId());
             subscriptions.delete(subscription);
         });
