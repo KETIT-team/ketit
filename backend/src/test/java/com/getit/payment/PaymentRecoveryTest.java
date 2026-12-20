@@ -237,7 +237,7 @@ class PaymentRecoveryTest {
         interruptAfterApproval(payment);
         orderCreationFails();
         willThrow(new IllegalStateException("알림 저장 실패")).given(notifications).notify(
-                anyLong(), eq("AUTO_PURCHASE_COMPENSATED"), any(), anyString(), anyString(), any());
+                anyLong(), eq("PURCHASE_COMPENSATED"), any(), anyString(), anyString(), any());
 
         assertThatThrownBy(() -> compensation.recover(payment, "pk-charged", Instant.now(), null))
                 .isInstanceOf(IllegalStateException.class);

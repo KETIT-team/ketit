@@ -120,12 +120,14 @@ describe('NotificationsPage', () => {
       { id: 6, type: 'LINKED_ACCOUNT_VERIFIED', refId: 12, title: '계좌 인증', body: 'b', readAt: null, createdAt: at },
       // refId는 주문이지만 할 일은 주문이 아니라 정산 계좌를 다시 연결하는 것이다.
       { id: 7, type: 'SETTLEMENT_FAILED', refId: 9107, title: '정산금을 보내지 못했습니다', body: 'b', readAt: null, createdAt: at },
+      // 수동 결제의 보상 취소. 에이전트가 없어 refId는 매물이다.
+      { id: 8, type: 'PURCHASE_COMPENSATED', refId: 303, title: '결제가 취소되어 환불 처리 중입니다', body: 'b', readAt: null, createdAt: at },
     ]
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items, nextCursor: null, hasNext: false, unreadCount: 7 }))))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items, nextCursor: null, hasNext: false, unreadCount: 8 }))))
     render(<MemoryRouter><NotificationsPage /></MemoryRouter>)
 
     const hrefs = (await screen.findAllByRole('listitem')).map((item) => within(item).getByRole('link').getAttribute('href'))
-    expect(hrefs).toEqual(['/trade/9107', '/tickets/301', '/tickets/302', '/my/purchases?tab=offers', '/my/purchases?tab=offers', '/my', '/my/accounts'])
+    expect(hrefs).toEqual(['/trade/9107', '/tickets/301', '/tickets/302', '/my/purchases?tab=offers', '/my/purchases?tab=offers', '/my', '/my/accounts', '/tickets/303'])
   })
 
   it('판매 알림도 그 주문 상세로 이어진다', async () => {

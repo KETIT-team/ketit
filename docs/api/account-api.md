@@ -1192,7 +1192,8 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `SALE_DONE` | 판매자 | 켠 채널 | 매물이 팔림(수동·제안가·자동구매 승인 성공) | AP-NOTIFY-004 |
 | `AUTO_PURCHASE_PAYMENT_FAILED` | 구매자 | 켠 채널 | 자동구매 카드 승인 거절 | AP-NOTIFY-003 |
 | `AUTO_PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 자동구매 결제 결과 판별 불가 | AP-PAY-007, AP-NOTIFY-003 |
-| `AUTO_PURCHASE_COMPENSATED` | 구매자 | 켠 채널 | 승인 뒤 주문을 만들지 못해 승인을 취소함 | AP-PAY-008, AP-NOTIFY-003 |
+| `AUTO_PURCHASE_COMPENSATED` | 구매자 | 켠 채널 | 자동구매 승인 뒤 주문을 만들지 못해 승인을 취소함 | AP-PAY-008, AP-NOTIFY-003 |
+| `PURCHASE_COMPENSATED` | 구매자 | 켠 채널 | 수동·제안가 결제가 승인된 뒤 주문을 만들지 못해 승인을 취소함. `refId`는 매물, 경로는 `/tickets/{매물}` — 에이전트가 없어 자동구매 종류로는 갈 곳이 없다 | AP-PAY-008, AP-NOTIFY-003 |
 | `AUTO_PURCHASE_EXPIRED` | 구매자 | 켠 채널 | 조건에 맞는 매물 없이 만료 | AP-REG-003 |
 | `ORDER_TICKET_SENT` | 구매자 | 켠 채널 | 판매자가 티켓 전달을 표시 | ESCROW-STATE-001 |
 | `ORDER_TICKET_RECEIVED` | 판매자 | 켠 채널 | 구매자가 수령을 기록 | ESCROW-STATE-010 |

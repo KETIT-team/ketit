@@ -34,7 +34,7 @@ function guessedDestination(item: NotificationItem): string | null {
   // 아래는 백엔드가 알림을 만들 때 함께 넣는 푸시 경로와 같다. refId가 무엇인지는 docs/api/account-api.md §7.
   if (item.type === 'ORDER_TICKET_RECEIVED') return `/trade/${item.refId}`
   // refId는 매물이다. 결제가 끝나지 않았으니 갈 주문이 없다.
-  if (item.type === 'PURCHASE_ABANDONED' || item.type === 'PURCHASE_REVIEW_REQUIRED') return `/tickets/${item.refId}`
+  if (['PURCHASE_ABANDONED', 'PURCHASE_REVIEW_REQUIRED', 'PURCHASE_COMPENSATED'].includes(item.type)) return `/tickets/${item.refId}`
   // refId는 제안 번호라 경로에 쓰지 않는다. 구매자의 제안은 구매 관리의 가격제안 탭이 모아 보여 준다.
   if (item.type === 'OFFER_ACCEPTED' || item.type === 'OFFER_REJECTED') return '/my/purchases?tab=offers'
   // 연결 계좌 전용 화면이 없어 서버도 마이로 보낸다.

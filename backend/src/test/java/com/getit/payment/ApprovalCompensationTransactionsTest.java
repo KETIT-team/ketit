@@ -40,4 +40,25 @@ class ApprovalCompensationTransactionsTest {
                 eq(9L), eq("AUTO_PURCHASE_COMPENSATED"), eq(7L), anyString(), anyString(), eq("/my/purchases?tab=agents&sub=ended"));
         assertThat(payment.getProviderPaymentKey()).isEqualTo("pk-approved");
     }
+    @Test
+    void 사람이_산_결제의_보상은_자동구매가_아니라_그_매물을_가리킨다() {
+        PaymentRepository paymentRepository = mock(PaymentRepository.class);
+        RefundRepository refundRepository = mock(RefundRepository.class);
+        MatchingRepository matchingRepository = mock(MatchingRepository.class);
+        NotificationService notificationService = mock(NotificationService.class);
+
+        // 수동·제안가 결제에는 에이전트가 없다. 자동구매 종류로 보내면 refId가 null이라 문자 이름표가
+        // "[자동구매 #null]"이 되고 알림함에는 갈 곳이 없다.
+        Payment payment = Payment.forHuman(101L, 9L, null, 100_000, 1, 0, "PIN", 0, "order-human", null, null);
+        when(paymentRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(payment));
+        when(refundRepository.findByPaymentId(2L)).thenReturn(Optional.empty());
+        when(refundRepository.save(any(Refund.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        new ApprovalCompensationTransactions(
+                paymentRepository, refundRepository, matchingRepository, notificationService)
+                .compensate(2L, "pk-approved");
+
+        verify(notificationService).notify(
+                eq(9L), eq("PURCHASE_COMPENSATED"), eq(101L), anyString(), anyString(), eq("/tickets/101"));
+    }
 }
