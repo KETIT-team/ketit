@@ -6,7 +6,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,7 +44,7 @@ public class IdempotencyService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public IdempotencyOutcome begin(IdempotencyScope scope, String fingerprint) {
-        Optional<IdempotencyRecord> existing = find(scope);
+        Optional<IdempotencyRecord> existing = repository.findByScope(scope);
         if (existing.isPresent() && !takeOverIfAbandoned(existing.get(), fingerprint)) {
             return judge(existing.get(), fingerprint);
         }
@@ -60,15 +59,12 @@ public class IdempotencyService {
                 scope.routeTemplate(),
                 scope.key(),
                 fingerprint);
-        try {
-            repository.saveAndFlush(record);
-        } catch (DataIntegrityViolationException e) {
-            // 같은 키의 동시 요청이 먼저 들어왔다. 유니크 제약이 승자를 정한다.
-            IdempotencyRecord winner = find(scope)
-                    .orElseThrow(() -> ApiException.of(ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS));
-            return judge(winner, fingerprint);
-        }
-        return new IdempotencyOutcome.Proceed(record.getId());
+        repository.insertIfAbsent(record, Instant.now());
+        // 중복이면 먼저 저장된 행의 응답을 판정한다. 반환된 변경 건수는 JDBC 설정에 따라 달라질 수 있다.
+        IdempotencyRecord winner = repository.findByScopeForUpdate(scope).orElseThrow();
+        return winner.getId().equals(record.getId())
+                ? new IdempotencyOutcome.Proceed(record.getId())
+                : judge(winner, fingerprint);
     }
 
     /**
@@ -119,15 +115,6 @@ public class IdempotencyService {
             return false;
         }
         return repository.deleteAbandoned(record.getId(), abandonedBefore) == 1;
-    }
-
-    private Optional<IdempotencyRecord> find(IdempotencyScope scope) {
-        return repository.findByScope(
-                scope.ownerUserId(),
-                scope.method(),
-                scope.routeTemplate(),
-                scope.resourceScopeKey(),
-                scope.key());
     }
 
     private static IdempotencyOutcome judge(IdempotencyRecord record, String fingerprint) {
