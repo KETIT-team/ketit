@@ -118,3 +118,34 @@ export async function disablePush(token: string): Promise<void> {
   await subscription.unsubscribe()
   await accountApi.unregisterPushSubscription(token, subscription.endpoint)
 }
+
+/**
+ * 로그아웃 때 이 브라우저를 그 회원에게서 뗀다. 서버 행만 지우고 브라우저 구독은 남긴다.
+ *
+ * <p>남기는 이유: 구독은 기기의 것이고, 지우면 다시 켤 때 권한 대화와 사용자 클릭이 필요하다
+ * (사파리는 클릭 없이 구독을 만들지 못한다). 떼지 않으면 같은 브라우저로 다음에 로그인한 사람이
+ * 앞 사람의 채팅·주문 알림을 받는다 — 서버 행이 아직 앞 사람 것이기 때문이다.
+ */
+export async function detachPushDevice(token: string): Promise<void> {
+  const subscription = await currentSubscription()
+  if (!subscription) return
+  await accountApi.unregisterPushSubscription(token, subscription.endpoint)
+}
+
+/**
+ * 로그인 때 남아 있는 브라우저 구독을 그 회원에게 다시 붙인다. 구독이 없으면 아무것도 하지 않는다 —
+ * 새 구독은 사용자가 켤 때만 만든다(`PushToggle`·`PushPrompt`). 같은 endpoint 재등록은 소유자를
+ * 바꾸는 멱등 호출이다(`ACC-PUSH-001`). 비밀번호 재설정으로 지워진 자기 기기도 여기서 돌아온다.
+ */
+export async function reattachPushDevice(token: string): Promise<void> {
+  const subscription = await currentSubscription()
+  if (!subscription) return
+  const { endpoint, keys } = subscription.toJSON()
+  if (!keys?.p256dh || !keys.auth) return
+  await accountApi.registerPushSubscription(token, {
+    endpoint: endpoint ?? subscription.endpoint,
+    p256dh: keys.p256dh,
+    auth: keys.auth,
+    installationId: installationId(),
+  })
+}

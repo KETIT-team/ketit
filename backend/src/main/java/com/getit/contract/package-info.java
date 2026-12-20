@@ -26,6 +26,7 @@
  *   <tr><td>{@link com.getit.contract.CancellationPenaltyService}</td><td>BE-1</td><td>BE-2</td></tr>
  *   <tr><td>{@link com.getit.contract.BankTransferGateway}</td><td>BE-1</td><td>BE-2</td></tr>
  *   <tr><td>{@link com.getit.contract.AccountAuthGateway}</td><td>BE-1</td><td>BE-1</td></tr>
+ *   <tr><td>{@link com.getit.contract.PushDeviceRegistry}</td><td>BE-1(알림)</td><td>BE-1(계정)</td></tr>
  * </table>
  *
  * <h2>구현이 없는 접점은 스텁이 채운다</h2>

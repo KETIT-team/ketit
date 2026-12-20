@@ -13,6 +13,12 @@ function LogoutButton() {
 
 vi.mock('../config/runtime', () => ({ USE_MOCK_API: false, USE_REAL_API: true }))
 
+const pushDevice = vi.hoisted(() => ({
+  detachPushDevice: vi.fn(async (_token: string) => undefined),
+  reattachPushDevice: vi.fn(async (_token: string) => undefined),
+}))
+vi.mock('../features/notifications/pushSubscription', () => pushDevice)
+
 const session: LoginResponse = {
   accessToken: 'old-access',
   refreshToken: 'old-refresh',
@@ -65,6 +71,31 @@ describe('AuthProvider refresh policy', () => {
 
     expect(localStorage.getItem('ketit.auth')).toBeNull()
     expect(logout).toHaveBeenCalledWith('old-refresh')
+  })
+
+  it('detaches this browser from the member on logout so the next person does not get their pushes', async () => {
+    vi.spyOn(accountApi, 'logout').mockResolvedValue({ loggedOut: true })
+    pushDevice.detachPushDevice.mockClear()
+    render(<AuthProvider><LogoutButton /></AuthProvider>)
+
+    await userEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+
+    expect(pushDevice.detachPushDevice).toHaveBeenCalledWith('old-access')
+  })
+
+  it('reattaches the browser push subscription to whoever logs in', async () => {
+    localStorage.clear()
+    vi.spyOn(accountApi, 'login').mockResolvedValue({ ...session, accessToken: 'fresh-access' })
+    pushDevice.reattachPushDevice.mockClear()
+    function LoginButton() {
+      const { login } = useAuth()
+      return <button type="button" onClick={() => void login('a@example.com', 'pw')}>로그인</button>
+    }
+    render(<AuthProvider><LoginButton /></AuthProvider>)
+
+    await userEvent.click(screen.getByRole('button', { name: '로그인' }))
+
+    expect(pushDevice.reattachPushDevice).toHaveBeenCalledWith('fresh-access')
   })
 
   it('discards a stored session whose refresh token has expired', async () => {

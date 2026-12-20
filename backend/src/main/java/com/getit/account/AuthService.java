@@ -13,6 +13,7 @@ import com.getit.common.security.JwtProperties;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.common.time.Kst;
+import com.getit.contract.PushDeviceRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -53,6 +54,7 @@ public class AuthService {
     private final TransactionTemplate transactionTemplate;
     private final AutoLinkedAccountProvisioner autoLinkedAccountProvisioner;
     private final LoginAttemptLimit loginAttempts;
+    private final PushDeviceRegistry pushDevices;
 
     /**
      * 존재하지 않는 이메일로 로그인했을 때 비교할 더미 해시.
@@ -76,7 +78,8 @@ public class AuthService {
             JwtProperties jwtProperties,
             PlatformTransactionManager transactionManager,
             AutoLinkedAccountProvisioner autoLinkedAccountProvisioner,
-            LoginAttemptLimit loginAttempts) {
+            LoginAttemptLimit loginAttempts,
+            PushDeviceRegistry pushDevices) {
         this.userRepository = userRepository;
         this.sessionRepository = sessionRepository;
         this.verificationRepository = verificationRepository;
@@ -86,6 +89,7 @@ public class AuthService {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.autoLinkedAccountProvisioner = autoLinkedAccountProvisioner;
         this.loginAttempts = loginAttempts;
+        this.pushDevices = pushDevices;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -272,6 +276,9 @@ public class AuthService {
 
         user.changePassword(passwordEncoder.encode(request.newPassword()));
         ticket.consume(now);
+        // 세션과 같은 이유로 기기 구독도 지운다. 구독은 세션 없이도 알림을 보내므로 남기면 계정을
+        // 빼앗았던 브라우저에 채팅·주문 알림이 계속 뜬다. 회원의 기기는 다음 로그인 때 화면이 다시 등록한다.
+        pushDevices.forgetAll(user.getId());
         // 폐기가 마지막이다. revokeAllLive가 영속성 컨텍스트를 비우므로(clearAutomatically)
         // 뒤에 오는 엔터티 변경은 detach된 인스턴스에 찍혀 조용히 사라진다. 앞의 두 변경은
         // 이 호출의 flushAutomatically가 먼저 내보낸다.

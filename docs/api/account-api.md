@@ -442,7 +442,8 @@
 1. 그 번호로 인증된 `user`의 `password_hash`를 새 비밀번호의 단방향 해시로 교체한다(`ACC-AUTH-002`). `email`·`nickname`·`phone_number`·`version`은 바뀌지 않는다.
 2. 같은 트랜잭션에서 그 `phone_verification` 행을 소진한다(`consumed_at = now`, `ACC-PHONE-005`).
 3. **같은 트랜잭션에서 그 회원의 살아 있는 `user_session`을 전부 폐기한다**(`revoked_at = now`, `ACC-AUTH-008`). 다른 회원의 세션은 한 건도 건드리지 않는다. 계정을 빼앗긴 회원이 되찾는 경로인데 공격자가 쥔 리프레시 토큰이 살아 있으면 되찾은 것이 아니다. **이미 발급된 액세스 토큰은 여기서도 무효화되지 않는다** — 그 토큰은 `ACC-AUTH-005`에 따라 자신의 24시간 만료까지 유효하고, 그 창을 닫는 경로는 설계상 존재하지 않는다.
-4. 토큰을 발급하지 않고 세션을 만들지 않는다. 알림·SMS·외부 호출도 없다 — 제공자 조회는 §3의 확인 요청에서 이미 끝났다.
+4. **같은 트랜잭션에서 그 회원의 `push_subscription`을 전부 지운다**(`ACC-AUTH-008`). 구독은 세션 없이도 그 기기로 알림을 보내므로 세션 폐기만으로는 공격자 브라우저의 알림이 멈추지 않는다. 회원 자신의 기기는 다음 로그인 뒤 다시 등록된다.
+5. 토큰을 발급하지 않고 세션을 만들지 않는다. 알림·SMS·외부 호출도 없다 — 제공자 조회는 §3의 확인 요청에서 이미 끝났다.
 
 오류
 
@@ -1768,7 +1769,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | ACC-AUTH-005 | §1.4, `POST /api/auth/login`·`POST /api/auth/refresh`의 `expiresAt` = 발급 + 24시간. 액세스 토큰 개별 폐기 경로 부재(404), `POST /api/auth/logout`이 액세스 토큰을 무효화하지 않음 |
 | ACC-AUTH-006 | `POST /api/auth/login`(세션 생성), `POST /api/auth/refresh`(회전, 404/409) |
 | ACC-AUTH-007 | `POST /api/auth/logout`(세션 폐기, 자연 멱등) |
-| ACC-AUTH-008 | `POST /api/auth/password-reset` — 코드 대조(403, 상한 1 소모)와 상한 초과(429), 번호로 회원 조회(404 `ACCOUNT_NOT_FOUND`), 부수효과 1~4(비밀번호 교체·인증 건 소진·세션 일괄 폐기·토큰 0개) |
+| ACC-AUTH-008 | `POST /api/auth/password-reset` — 코드 대조(403, 상한 1 소모)와 상한 초과(429), 번호로 회원 조회(404 `ACCOUNT_NOT_FOUND`), 부수효과 1~5(비밀번호 교체·인증 건 소진·세션 일괄 폐기·푸시 구독 삭제·토큰 0개) |
 | ACC-AUTH-009 | `POST /api/auth/login` — 429 `RATE_LIMITED`. `POST /api/auth/password-reset` 성공은 그 계정의 기록을 지운다 |
 | ACC-PHONE-001 | `POST /api/phone-verifications`(발송 0회, 코드를 응답으로 내려줌), `POST .../check`(트랜잭션 밖 제공자 조회 1회, 도착이 확인될 때만 `verified_at` 기록) |
 | ACC-PHONE-002 | `phone_verification`(§1.7) — 접두사 + 6자리 원문, `expires_at = now + 5분`. 발급 상한(번호당 3분에 3건)과 조회 상한(`check_count` 10회) 모두 429 `RATE_LIMITED`. 조회 상한은 확인(§3)과 가입(§2) 두 경로가 함께 쓰고, 두 경로 모두 코드 불일치가 그 칸을 1 태운다. 409 `PHONE_CODE_EXPIRED`·`PHONE_CODE_DISCARDED` |
