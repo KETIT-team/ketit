@@ -14,6 +14,8 @@ import java.util.Objects;
  * @param sellerReviewScore 판매자 평균 평점. 후기가 없으면 {@code null}이며 이는 "무제한"이
  *                          아니라 <b>불일치</b>다({@code AP-MATCH-006})
  * @param dutch             더치 매물의 하락 파라미터. 일반 매물은 {@code null}
+ * @param status            잠금 조회 시점의 매물 상태. 잠근 뒤 이것으로 아직 팔 수 있는지 본다 — 잠금 전에 읽은
+ *                          AVAILABLE은 그 사이 수동구매·제안 예약이 가져갔을 수 있다
  */
 public record ListingRow(
         Long id,
@@ -33,7 +35,8 @@ public record ListingRow(
         Integer price,
         Instant createdAt,
         java.math.BigDecimal sellerReviewScore,
-        DutchParams dutch) {
+        DutchParams dutch,
+        String status) {
 
     public ListingRow {
         entryNumbers = entryNumbers == null ? List.of() : List.copyOf(entryNumbers);

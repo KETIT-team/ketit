@@ -780,6 +780,27 @@ class AutomaticPurchaseMatchingTest {
         verify(cardPaymentGateway, times(1)).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
     }
 
+    /**
+     * 복구 스캔·자동인하 틱·실패 후 재매칭은 잠그지 않고 AVAILABLE을 읽은 뒤 매칭을 부른다. 그 사이 수동구매나
+     * 가격제안 예약이 매물을 가져가면, 잠근 뒤 상태를 보지 않던 매칭이 맞는 후보마다 선점→매물 전이 0행→해제를
+     * 되풀이해 에이전트 version을 둘씩 올렸다 — 그 version을 들고 있던 회원의 취소·수정이 409가 된다.
+     */
+    @Test
+    @DisplayName("잠근 매물이 더 이상 판매 중이 아니면 후보 에이전트를 선점하지 않는다")
+    void doesNotTouchAgentsWhenLockedListingIsNoLongerAvailable() {
+        long listingId = insertListing(l -> l.price(100_000));
+        long agentId = insertAgent(a -> a.maxUnitPrice(100_000));
+        jdbcClient.sql("UPDATE listing SET status = 'RESERVED' WHERE id = :id").param("id", listingId).update();
+        int before = jdbcClient.sql("SELECT version FROM agent WHERE id = :id").param("id", agentId).query(Integer.class).single();
+
+        assertThat(claimService.claimBestAgentInNewTransaction(listingId, Instant.now())).isEmpty();
+
+        assertThat(agentStatus(agentId)).isEqualTo("ACTIVE");
+        assertThat(jdbcClient.sql("SELECT version FROM agent WHERE id = :id").param("id", agentId).query(Integer.class).single())
+                .isEqualTo(before);
+        assertThat(listingStatus(listingId)).isEqualTo("RESERVED");
+    }
+
     @Test
     @DisplayName("같은 카드의 두 결제가 승인 전에 함께 멈춰도 서로를 기다리지 않고 먼저 만든 것부터 승인한다")
     void unissuedPaymentsOnOneCardDoNotWaitForEachOther() {

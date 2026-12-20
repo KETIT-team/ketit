@@ -284,7 +284,7 @@ public class MatchingRepository {
 
     private static String selectListing(String tail) {
         return """
-                SELECT l.id, l.seller_id, l.session_id, l.type, l.quantity, l.seat_type, l.seat_grade,
+                SELECT l.id, l.seller_id, l.session_id, l.status, l.type, l.quantity, l.seat_type, l.seat_grade,
                        l.floor, l.zone, l.row_no_num, l.entry_no, l.seat_numbers, l.seller_attested_adjacent, l.delivery,
                        l.price, l.created_at, u.review_score,
                        d.start_price, d.floor_price, d.step_amount, d.step_interval_sec, d.started_at
@@ -322,7 +322,8 @@ public class MatchingRepository {
                 nullableInt(rs, "price"),
                 Utc.fromDb(rs, "created_at"),
                 rs.getBigDecimal("review_score"),
-                dutch);
+                dutch,
+                rs.getString("status"));
     }
 
     private static Integer nullableInt(ResultSet rs, String column) throws SQLException {
