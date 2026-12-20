@@ -121,6 +121,34 @@ class IdempotencyServiceTest {
     }
 
     @Test
+    @DisplayName("처리 중 표시가 5분을 넘기면 버려진 것으로 보고 새 요청이 이어받는다")
+    void staleInProgressIsTakenOver() {
+        // 처리 도중 프로세스가 죽으면 afterCompletion이 돌지 않아 시작 표시가 남는다. 만료가 없으면 그 키는
+        // 영원히 409 IDEMPOTENCY_REQUEST_IN_PROGRESS다 — 클라이언트는 같은 키로 재시도하라고 배웠다.
+        String abandoned = proceed("key-stale");
+        jdbcClient.sql("UPDATE idempotency_record SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 6 MINUTE) WHERE id = :id")
+                .param("id", abandoned).update();
+
+        IdempotencyOutcome outcome = service.begin(scope("key-stale"), FINGERPRINT);
+
+        assertThat(outcome).isInstanceOf(IdempotencyOutcome.Proceed.class);
+        assertThat(((IdempotencyOutcome.Proceed) outcome).recordId()).isNotEqualTo(abandoned);
+        assertThat(repository.findById(abandoned)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("버려진 표시라도 다른 지문이면 이어받지 않고 키 오용이다")
+    void staleInProgressStillRejectsDifferentPayload() {
+        String abandoned = proceed("key-stale-2");
+        jdbcClient.sql("UPDATE idempotency_record SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 6 MINUTE) WHERE id = :id")
+                .param("id", abandoned).update();
+
+        assertThatThrownBy(() -> service.begin(scope("key-stale-2"), OTHER_FINGERPRINT))
+                .extracting(e -> ((ApiException) e).code())
+                .isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED.name());
+    }
+
+    @Test
     @DisplayName("4xx 응답도 저장해서 재생한다")
     void storesClientErrors() {
         String recordId = proceed("key-6");

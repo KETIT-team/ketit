@@ -933,7 +933,7 @@ erDiagram
 | `response_status` | `INT` | NULL | — | — | 비노출 | 저장된 원 응답 상태 코드 |
 | `response_headers` | `JSON` | NULL | — | — | 비노출 | 사용자에게 안전한 원 응답 헤더 |
 | `response_body` | `JSON` | NULL | — | — | 비노출 | 사용자에게 안전한 원 응답 본문. 제공자 원문 payload는 넣지 않는다 |
-| `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_idempotency_created (created_at)` | 비노출 | 생성 시각. 보관 기간 경과분 정리에 사용한다 |
+| `created_at` | `DATETIME(6)` | NOT NULL | — | `ix_idempotency_created (created_at)` | 비노출 | 생성 시각. 보관 기간 경과분 정리에 사용한다. 응답이 비어 있는(처리 중) 행은 이 값에서 5분이 지나면 버려진 것으로 보고 같은 지문의 새 요청이 지우고 이어받는다(trade-api §1.5) |
 
 재생은 `version`·상태 검사보다 앞선다. 따라서 같은 payload의 재요청은 새 결제·정산·환불을 만들지 않고 원 응답을 그대로 돌려준다.
 

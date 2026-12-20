@@ -499,6 +499,66 @@ class PurchaseApiTest {
         assertThat(orderRepository.findAll()).hasSize(1);
     }
 
+    /**
+     * 5xx는 저장하지 않으므로(trade-api §1.5) 같은 키의 재요청이 핸들러를 다시 탄다. 그때 다시 선점하면 이미
+     * 결제 대기인 매물이라 409 LISTING_NOT_AVAILABLE이 나간다 — 첫 요청이 만든 결제의 결과가 아니다.
+     */
+    @Test
+    @DisplayName("5xx 뒤 같은 키로 다시 보내면 다시 선점하지 않고 첫 요청이 만든 결제의 상태를 돌려준다")
+    void retryAfterServerErrorReturnsTheEarlierPayment() throws Exception {
+        given(cardPaymentGateway.confirm(anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new UnsupportedOperationException("접점 결함"));
+        String key = java.util.UUID.randomUUID().toString();
+        String payload = body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null);
+
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isInternalServerError());
+        long paymentId = paymentRepository.findAll().getFirst().getId();
+
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.paymentId").value(paymentId))
+                .andExpect(jsonPath("$.paymentState").value("AWAITING_RESULT"))
+                .andExpect(jsonPath("$.listingId").value(listingId));
+
+        assertThat(paymentRepository.findAll()).hasSize(1);
+        // 조회 전용이다. 승인을 다시 보내지 않는다 — 판별은 대사가 같은 주문번호 조회로 한다.
+        org.mockito.Mockito.verify(cardPaymentGateway, org.mockito.Mockito.times(1))
+                .confirm(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("같은 키를 다른 매물 구매에 쓰면 앞 결제를 보여 주지 않고 키 오용 409다")
+    void keyOfEarlierPaymentCannotBuyAnotherListing() throws Exception {
+        given(cardPaymentGateway.confirm(anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new UnsupportedOperationException("접점 결함"));
+        String key = java.util.UUID.randomUUID().toString();
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isInternalServerError());
+        long other = insertListing("AVAILABLE", null);
+
+        mockMvc.perform(post("/api/listings/" + other + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+        assertThat(listingStatus(other)).isEqualTo("AVAILABLE");
+    }
+
     // ---- 제안가 결제 -------------------------------------------------------
 
     @Test

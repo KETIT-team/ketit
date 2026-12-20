@@ -3,6 +3,8 @@ package com.getit.purchase;
 import com.getit.matching.ListingMatchingService;
 import org.springframework.beans.factory.ObjectProvider;
 import com.getit.agent.PaymentMethodReader;
+import com.getit.common.error.ApiException;
+import com.getit.common.error.ErrorCode;
 import com.getit.common.security.CurrentUserProvider;
 import com.getit.common.time.Kst;
 import com.getit.common.time.Utc;
@@ -91,6 +93,12 @@ public class PurchaseService {
         Long buyerId = currentUserProvider.requireUserId();
         Instant now = Instant.now();
 
+        Optional<PurchaseResponse> earlier =
+                earlierAttempt(idempotencyKey, buyerId, () -> listingId, null, request.deliveryMethod());
+        if (earlier.isPresent()) {
+            return earlier.get();
+        }
+
         String billingKey = resolveBillingKey(request.paymentMethodId());
         rejectIfAlreadyTaken(listingId, buyerId);
 
@@ -110,6 +118,12 @@ public class PurchaseService {
         Long buyerId = currentUserProvider.requireUserId();
         Instant now = Instant.now();
 
+        Optional<PurchaseResponse> earlier = earlierAttempt(
+                idempotencyKey, buyerId, () -> offerListingId(priceOfferId), priceOfferId, request.deliveryMethod());
+        if (earlier.isPresent()) {
+            return earlier.get();
+        }
+
         String billingKey = resolveBillingKey(request.paymentMethodId());
 
         PurchaseClaimService.Claim claim = claimService.claimPriceOffer(priceOfferId, buyerId,
@@ -120,6 +134,40 @@ public class PurchaseService {
 
         return confirmAndBuild(claim, buyerId, request.paymentKey(), billingKey,
                 request.deliveryMethod(), now);
+    }
+
+    /**
+     * 같은 {@code Idempotency-Key}로 이미 만든 결제가 있으면 그 결제의 지금 상태를 응답으로 만든다.
+     *
+     * <p>2xx·4xx 응답은 멱등 계층이 재생하므로 여기까지 오는 재요청은 첫 요청이 5xx였거나 처리 도중 죽은 경우다.
+     * 다시 선점하면 매물이 이미 결제 대기라 409 {@code LISTING_NOT_AVAILABLE}이 나가는데, 그건 첫 요청이 만든
+     * 결제의 결과가 아니다. 그래서 <b>선점도 승인도 다시 하지 않고</b> 읽기만 한다(trade-api §1.5의 조회 전용
+     * 복구 경로). 승인이 나갔는지 모르는 결제의 판별은 대사가 같은 주문번호 조회로 한다.
+     *
+     * <p>{@code provider_order_id}는 전역 유일이라 다른 매물이나 다른 회원의 결제가 걸릴 수 있다. 그건 앞 요청의
+     * 재시도가 아니므로 남의 결제를 보여 주지 않고 키 오용으로 끊는다.
+     */
+    private Optional<PurchaseResponse> earlierAttempt(
+            String idempotencyKey, Long buyerId, java.util.function.Supplier<Long> expectedListingId,
+            Long priceOfferId, String deliveryMethod) {
+
+        return paymentRepository.findByProviderOrderId(idempotencyKey).map(payment -> {
+            if (!payment.getBuyerId().equals(buyerId) || !payment.getListingId().equals(expectedListingId.get())) {
+                throw ApiException.of(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+            }
+            log.info("같은 멱등키의 재요청이다. 앞 결제의 상태를 돌려준다. payment={}", payment.getId());
+            PurchaseClaimService.Claim claim = new PurchaseClaimService.Claim(
+                    payment.getId(), payment.getProviderOrderId(),
+                    payment.getTotalAmount() - payment.getPointsUsed(), priceOfferId);
+            Long orderId = orderRepository.findByPaymentId(payment.getId()).map(Order::getId).orElse(null);
+            return snapshot(claim, orderId,
+                    payment.getDeliveryMethod() != null ? payment.getDeliveryMethod() : deliveryMethod);
+        });
+    }
+
+    private Long offerListingId(Long priceOfferId) {
+        return jdbcClient.sql("SELECT listing_id FROM price_offer WHERE id = :id")
+                .param("id", priceOfferId).query(Long.class).optional().orElse(null);
     }
 
     // ---- 확정 -----------------------------------------------------------
