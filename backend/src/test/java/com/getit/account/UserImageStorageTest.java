@@ -33,6 +33,11 @@ class UserImageStorageTest {
         return new UserImageStorage(root.toString(), 100L);
     }
 
+    /** 변환 자리를 미리 다 써 둔 저장소. 기다리지 않고 바로 포기하게 한다. */
+    private UserImageStorage storageWithNoDecodeSlot() {
+        return new UserImageStorage(root.toString(), UserImageStorage.MAX_PIXELS, 0, java.time.Duration.ZERO);
+    }
+
     private static MockMultipartFile part(byte[] bytes) {
         return new MockMultipartFile("image", "photo.jpg", "image/jpeg", bytes);
     }
@@ -163,5 +168,45 @@ class UserImageStorageTest {
         storage().store("key-9", part(TestImages.jpeg(300, 300)));
 
         assertThat(Files.exists(root.resolve("key-9.jpg"))).isTrue();
+    }
+
+    @Test
+    void 큰_사진은_해상도를_줄여_디코드한다() throws IOException {
+        // 저장물은 256px인데 5천만 화소 원본을 다 풀면 한 장에 힙 200MB다. 짧은 변이 512px 이상 남게만 솎는다.
+        byte[] png = png(new BufferedImage(3000, 2000, BufferedImage.TYPE_INT_RGB));
+
+        BufferedImage decoded = storage().decode(png);
+
+        assertThat(decoded.getHeight()).isBetween(2 * UserImageStorage.SIZE, 1999);
+        assertThat(decoded.getWidth()).isLessThan(3000);
+    }
+
+    @Test
+    void 작은_사진은_그대로_디코드한다() throws IOException {
+        byte[] png = png(new BufferedImage(600, 400, BufferedImage.TYPE_INT_RGB));
+
+        BufferedImage decoded = storage().decode(png);
+
+        assertThat(decoded.getWidth()).isEqualTo(600);
+        assertThat(decoded.getHeight()).isEqualTo(400);
+    }
+
+    @Test
+    void 변환_자리가_없으면_503으로_거절하고_파일을_쓰지_않는다() throws IOException {
+        byte[] png = png(new BufferedImage(300, 300, BufferedImage.TYPE_INT_RGB));
+
+        assertThatThrownBy(() -> storageWithNoDecodeSlot().store("busy-key", part(png)))
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> {
+                    assertThat(((ApiException) e).status().value()).isEqualTo(503);
+                    assertThat(((ApiException) e).code()).isEqualTo("IMAGE_PROCESSING_BUSY");
+                });
+        assertThat(Files.exists(root.resolve("busy-key.jpg"))).isFalse();
+    }
+
+    private static byte[] png(BufferedImage image) throws IOException {
+        var out = new java.io.ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
     }
 }

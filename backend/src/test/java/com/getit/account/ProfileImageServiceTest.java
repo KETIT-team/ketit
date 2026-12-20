@@ -1,6 +1,9 @@
 package com.getit.account;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -8,7 +11,9 @@ import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -28,8 +33,27 @@ class ProfileImageServiceTest {
     private final UserImageStorage storage = mock(UserImageStorage.class);
     private final com.getit.common.security.CurrentUserProvider currentUserProvider =
             mock(com.getit.common.security.CurrentUserProvider.class);
+    private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final ProfileImageService service =
-            new ProfileImageService(userRepository, storage, currentUserProvider);
+            new ProfileImageService(userRepository, storage, currentUserProvider, transactionManager);
+
+    @Test
+    void 사진_변환은_트랜잭션을_열기_전에_끝난다() {
+        // 변환은 수백 ms~수 초다. 트랜잭션 안에서 하면 그동안 DB 연결을 쥐어, 느린 업로드 몇 개로
+        // 연결 풀(기본 30)이 마른다(backend/CLAUDE.md 운영 제약).
+        User user = User.signUp("order@profile-image.test", "hash", "순서");
+        when(currentUserProvider.requireUserId()).thenReturn(USER_ID);
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        MockMultipartFile image = new MockMultipartFile("image", "photo.jpg", "image/jpeg", new byte[]{1});
+        when(storage.convert(image)).thenReturn(new byte[]{9});
+
+        service.upload(image);
+
+        InOrder order = inOrder(storage, transactionManager);
+        order.verify(storage).convert(image);
+        order.verify(transactionManager).getTransaction(any());
+        order.verify(storage).write(anyString(), eq(new byte[]{9}));
+    }
 
     @Test
     void 교체가_롤백되면_옛_파일이_지워지지_않는다() {
