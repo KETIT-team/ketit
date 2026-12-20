@@ -2,6 +2,8 @@ package com.getit.common.idempotency;
 
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -19,6 +21,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class IdempotencyService {
 
+    /**
+     * 처리 중 표시를 버려진 것으로 보는 나이.
+     *
+     * <p>처리 도중 프로세스가 죽으면 {@code afterCompletion}이 돌지 않아 표시가 남고, 만료가 없으면 그 키는 영원히
+     * 409 {@code IDEMPOTENCY_REQUEST_IN_PROGRESS}다. 가장 긴 요청(제공자 호출 연결 5초 + 응답 15초, 확정 재시도
+     * 세 번)보다 압도적으로 길게 잡는다 — 살아 있는 요청을 이어받으면 핸들러가 둘 돈다. 그래도 그 둘은 상태·버전
+     * 검사와 매물 선점에서 갈라지므로 이중 처리로 번지지 않는다.
+     */
+    static final Duration ABANDONED_AFTER = Duration.ofMinutes(5);
+
     private final IdempotencyRecordRepository repository;
 
     public IdempotencyService(IdempotencyRecordRepository repository) {
@@ -34,7 +46,7 @@ public class IdempotencyService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public IdempotencyOutcome begin(IdempotencyScope scope, String fingerprint) {
         Optional<IdempotencyRecord> existing = find(scope);
-        if (existing.isPresent()) {
+        if (existing.isPresent() && !takeOverIfAbandoned(existing.get(), fingerprint)) {
             return judge(existing.get(), fingerprint);
         }
 
@@ -93,6 +105,20 @@ public class IdempotencyService {
             record.assignResource(resourceId);
             repository.save(record);
         });
+    }
+
+    /**
+     * 같은 요청이 남긴 버려진 표시면 지우고 {@code true}. 지문이 다르면 이어받지 않는다 — 그건 버려진 요청의
+     * 재시도가 아니라 키 오용이고, {@link #judge}가 409 {@code IDEMPOTENCY_KEY_REUSED}로 답한다.
+     */
+    private boolean takeOverIfAbandoned(IdempotencyRecord record, String fingerprint) {
+        Instant abandonedBefore = Instant.now().minus(ABANDONED_AFTER);
+        if (!record.isInProgress()
+                || !record.getRequestFingerprint().equals(fingerprint)
+                || record.getCreatedAt().isAfter(abandonedBefore)) {
+            return false;
+        }
+        return repository.deleteAbandoned(record.getId(), abandonedBefore) == 1;
     }
 
     private Optional<IdempotencyRecord> find(IdempotencyScope scope) {

@@ -117,8 +117,8 @@
 - `resource_scope_key`는 항상 non-null이다. 기존 리소스는 `<RESOURCE_TYPE>:<id>`(예: `ORDER:9107`), 생성 명령은 `CREATE:<정규 라우트 템플릿>`(예: `CREATE:/api/automatic-purchases`)다.
 - 지문은 메서드·정규 경로·본문의 SHA-256이다. 같은 키·같은 지문은 저장된 원 응답(상태코드·사용자 안전 헤더·본문)을 그대로 재생하고, 같은 키·다른 지문은 `409 IDEMPOTENCY_KEY_REUSED`다.
 - **재생은 `version`·상태 검사보다 앞선다.** 따라서 이미 성공한 요청의 재전송은 `VERSION_CONFLICT`나 상태 충돌이 아니라 원 응답을 받는다.
-- 같은 키의 요청이 아직 처리 중이면 `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`다. 클라이언트는 잠시 후 같은 키로 재시도한다.
-- **2xx와 4xx 응답만 저장한다.** 5xx와 미확정(`PROVIDER_RESULT_UNKNOWN`) 응답은 저장하지 않는다. 같은 키로 다시 들어온 요청은 저장된 응답이 없으므로 핸들러를 다시 타지만, 그때 이미 존재하는 `financial_operation` 마커를 발견하고 **조회 전용 복구 경로로만** 진행한다(§1.7). 미확정 응답이 mutation 재전송을 유발하는 경로는 없다.
+- 같은 키의 요청이 아직 처리 중이면 `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`다. 클라이언트는 잠시 후 같은 키로 재시도한다. 처리 중 표시가 **5분**을 넘기면 처리 도중 죽은 요청이 남긴 것으로 보고 같은 지문의 새 요청이 이어받는다(다른 지문은 여전히 `IDEMPOTENCY_KEY_REUSED`). 5분은 가장 긴 요청(제공자 호출 연결 5초 + 응답 15초, 확정 재시도)보다 압도적으로 길게 잡은 값이다.
+- **2xx와 4xx 응답만 저장한다.** 5xx와 미확정(`PROVIDER_RESULT_UNKNOWN`) 응답은 저장하지 않는다. 같은 키로 다시 들어온 요청은 저장된 응답이 없으므로 핸들러를 다시 타지만, 그때 이미 존재하는 `financial_operation` 마커를 발견하고 **조회 전용 복구 경로로만** 진행한다(§1.7). 수동·제안가 결제는 `provider_order_id`(= `Idempotency-Key`)로 첫 요청이 만든 결제를 찾는다(`POST /api/listings/{listingId}/purchase`의 멱등 동작). 미확정 응답이 mutation 재전송을 유발하는 경로는 없다.
 - `Idempotency-Key`는 최대 200자 문자열이다. 필수인 엔드포인트에서 누락하면 `400 MALFORMED_REQUEST`(`code = IDEMPOTENCY_KEY_REQUIRED`)다.
 
 ### 1.6 `version` / `Idempotency-Key` 요구 매트릭스
@@ -1535,7 +1535,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 5. 유실 응답 복구는 §4.3과 동일하다 — 같은 `provider_idempotency_key` 재시도가 1차, `GET /v1/payments/orders/{provider_order_id}` 조회가 보조 수단이다. **원 승인은 어떤 경우에도 재전송하지 않는다.**
 6. 이 주문이 나중에 전액 환불되면(판매자 취소 등) 3번에서 차감했던 `pointsUsed`만큼 `point_transaction`(`+pointsUsed`, `REDEMPTION_REVERSED`)으로 그대로 복원한다(`ESCROW-PT-005`). 카드로 낸 부분은 그 금액만 토스 취소하면 되므로 서로 겹치지 않는다.
 
-멱등 동작: 같은 키·같은 지문의 재요청은 저장된 원 응답을 재생하고 새 결제를 만들지 않는다. 같은 키·다른 지문은 409 `IDEMPOTENCY_KEY_REUSED`다. 재생은 상태 검사보다 앞서므로 이미 `SOLD`가 된 매물에 대해서도 원 응답이 돌아온다.
+멱등 동작: 같은 키·같은 지문의 재요청은 저장된 원 응답을 재생하고 새 결제를 만들지 않는다. 같은 키·다른 지문은 409 `IDEMPOTENCY_KEY_REUSED`다. 재생은 상태 검사보다 앞서므로 이미 `SOLD`가 된 매물에 대해서도 원 응답이 돌아온다. **첫 요청이 5xx였거나 처리 도중 끊겼으면** 저장된 응답이 없으므로(§1.5), 서버는 이 키를 `provider_order_id`로 가진 결제를 찾아 **선점·승인 없이 그 결제의 지금 상태**를 응답한다 — 주문이 있으면 201, 없으면 202 스냅샷이고 `paymentState`는 그 결제의 지금 값(`AWAITING_RESULT`·`UNDER_REVIEW`·`FAILED`·`CANCELLED`)이다. 다시 선점하면 이미 `PAYMENT_PENDING`인 매물이라 409 `LISTING_NOT_AVAILABLE`이 나가는데, 그건 첫 요청이 만든 결제의 결과가 아니기 때문이다. 그 결제가 다른 매물이나 다른 회원의 것이면 남의 결제를 보여 주지 않고 409 `IDEMPOTENCY_KEY_REUSED`다.
 
 오류
 
@@ -1549,7 +1549,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 409 | `LISTING_NOT_AVAILABLE` | `AVAILABLE`이 아님, 행 잠금 경쟁 패배(자동 매칭·다른 구매자·예약), 또는 회차가 이미 시작함(비활성 스케줄러가 아직 숨기지 않았어도 — 아래 "회차 경과") |
 | 409 | `SELF_PURCHASE_FORBIDDEN` | 판매자 자신의 구매 |
 | 409 | `PRICE_CHANGED` | `expectedUnitPrice` 불일치 |
-| 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키·다른 지문 |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키·다른 지문, 또는 그 키로 만든 결제가 다른 매물·다른 회원의 것 |
 | 422 | `DELIVERY_METHOD_NOT_ALLOWED` | 매물이 허용하지 않는 거래방식 |
 | 422 | `AMOUNT_MISMATCH` | 요청의 `amount`가 서버 계산 `totalAmount - pointsUsed`와 다름 |
 | 422 | `VALIDATION_FAILED`(`PAYMENT_SOURCE_INVALID`) | 카드 청구액이 0보다 큰데 `paymentKey`·`paymentMethodId`가 둘 다 왔거나 둘 다 없음. `field = "paymentMethodId"`. **`AMOUNT_MISMATCH`가 먼저 판정된다** — 결제수단 없이 `amount`도 빠진 요청은 이 코드가 아니라 `AMOUNT_MISMATCH`다 |
@@ -1617,6 +1617,8 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 부수 효과: 수동구매와 동일한 단계(결제수단 검증 → 선점(`provider_order_id` = `Idempotency-Key`) → `pointsUsed` 검증 → 카드 청구액 `totalAmount - pointsUsed`로 `provider_idempotency_key` 커밋 후 승인 1회 호출(위젯 경로는 `POST /v1/payments/confirm`, 등록 카드 경로는 `POST /v1/billing/{billingKey}`. 청구액 0원이면 생략) → 결과 확정 → `pointsUsed > 0`이면 `point_transaction` 기록·환불 시 복원)를 수행하고, 추가로 성공 시 `price_offer.status = 'PAID'`를 같은 결과 트랜잭션에 기록한다. 단가는 `offered_price`이며 총액은 `offered_price × quantity + shippingFee`다(`ESCROW-PT-005`).
 
 오류: 수동구매의 오류 집합(`POINTS_INSUFFICIENT`·`PAYMENT_SOURCE_INVALID`와 결제수단 404·403·409 포함)에서 `PRICE_CHANGED`·`SELF_PURCHASE_FORBIDDEN`을 제외하고 `403 FORBIDDEN`(타인의 가격제안), `404 PRICE_OFFER_NOT_FOUND`(어느 사용자에게도 없음), `409 PRICE_OFFER_NOT_PAYABLE`, `409 RESERVATION_EXPIRED`를 더한다.
+
+멱등 동작도 수동구매와 같다 — 5xx 뒤 같은 키의 재요청은 앞 결제의 지금 상태를 돌려주고, 그 결제의 매물이 이 제안의 매물이 아니면 409 `IDEMPOTENCY_KEY_REUSED`다.
 
 - **요구사항**: AP-MATCH-001(예약 만료 트리거), AP-MATCH-008, AP-PAY-001, AP-PAY-005, AP-PAY-009, AP-PAY-010, AP-NOTIFY-004, AP-ORDER-001, ESCROW-PT-005
 

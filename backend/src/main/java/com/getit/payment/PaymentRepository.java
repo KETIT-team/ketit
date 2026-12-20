@@ -131,4 +131,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p where p.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * 토스 {@code orderId}로 결제를 찾는다. 수동·제안 결제는 이 값이 곧 클라이언트의 {@code Idempotency-Key}라,
+     * 5xx 뒤 같은 키로 다시 온 요청이 첫 요청이 만든 결제를 찾는 길이기도 하다(trade-api §1.5).
+     */
+    Optional<Payment> findByProviderOrderId(String providerOrderId);
 }
