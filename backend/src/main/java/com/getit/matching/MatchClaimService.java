@@ -89,6 +89,12 @@ public class MatchClaimService {
         if (listing == null) {
             return Optional.empty();
         }
+        // 부르는 쪽(복구 스캔·자동인하 틱·실패 후 재매칭)은 잠그지 않고 AVAILABLE을 읽었다. 그 사이 수동구매·제안
+        // 예약이 가져갔으면 여기서 끝낸다 — 그대로 가면 맞는 후보마다 선점했다가 매물 전이 0행으로 되돌려 version만
+        // 둘씩 올린다(그 version을 들고 있던 회원의 취소·수정이 409가 된다).
+        if (!"AVAILABLE".equals(listing.status())) {
+            return Optional.empty();
+        }
         int unitPrice = DutchPricer.unitPriceOf(listing, now);
         Long performanceId = matchingRepository.findPerformanceIdOfUpcomingSession(listing.sessionId()).orElse(null);
         if (performanceId == null) {
