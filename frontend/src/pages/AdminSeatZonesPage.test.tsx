@@ -37,6 +37,12 @@ async function open(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('AdminSeatZonesPage', () => {
+  it('앱 셸의 main을 쓰고 페이지 제목은 스크린 리더에 제공한다', () => {
+    render(<main><AdminSeatZonesPage /></main>)
+    expect(screen.getAllByRole('main')).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1, name: '공연 구역 관리' })).toHaveClass('sr-only')
+  })
+
   it('검색 결과와 고른 공연에 포스터·공연장·기간을 같이 보인다', async () => {
     stubApi()
     const user = userEvent.setup()
