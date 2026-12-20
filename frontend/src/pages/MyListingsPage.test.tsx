@@ -18,6 +18,19 @@ beforeEach(() => {
   for (const method of ['showModal', 'close']) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: function(this: HTMLDialogElement) { if (method === 'showModal') this.setAttribute('open', ''); else this.removeAttribute('open') } })
 })
 describe('my listing management', () => {
+  it('작업 후 최신 상태를 불러오는 동안 기존 카드가 남는다', async () => {
+    let finishReload!: (result: OwnedListingPage) => void
+    const pending = new Promise<OwnedListingPage>((resolve) => { finishReload = resolve })
+    vi.mocked(listingWorkspace.mine).mockResolvedValueOnce(page()).mockReturnValueOnce(pending)
+    open(); await screen.findByText('테스트 공연')
+    fireEvent.click(screen.getByRole('button', { name: '숨기기' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '숨기기' }))
+    await waitFor(() => expect(listingWorkspace.mine).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('테스트 공연')).toBeInTheDocument()
+    finishReload(page([]))
+    expect(await screen.findByText('판매 중인 매물이 없습니다.')).toBeInTheDocument()
+  })
+
   it('keeps listings, sold orders and hidden listings on one screen', async () => {
     // 예전에는 `/my/sales`가 이 세 탭을, `/my/listings`가 수정·삭제를 따로 갖고 있어
     // 매물을 고치려면 두 화면을 오가야 했다. 한 화면에 다 있어야 한다.

@@ -83,7 +83,7 @@ export default function MyListingsPage() {
   // 매물별 받은 제안 건수. 실패해도 목록은 그대로 그린다 — 건수는 부가 정보다.
   const [offerCounts, setOfferCounts] = useState<Record<number, number>>({})
   const [page, setPage] = useState<OwnedListingPage | null>(null)
-  const [error, setError] = useState<unknown>(null)
+  const [error, setError] = useState<{ cause: unknown; page: 'first' | 'next' } | null>(null)
   const [loading, setLoading] = useState(true)
   const [more, setMore] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -96,21 +96,21 @@ export default function MyListingsPage() {
   // 카운트다운 기준은 서버 시각이다(`pricedAt`). 기기 시계가 틀어져 있어도 남은 시간이 맞는다.
   const [serverNow, setServerNow] = useState(Number.NaN)
   const clockOffset = useRef(0)
-  // 자동 갱신은 목록을 지우지 않는다 — 1초마다 화면이 비었다 돌아오면 못 쓴다.
-  const silent = useRef(false)
+  const listingScope = useRef<{ token: string | null; deleted: boolean } | null>(null)
   const refreshedFor = useRef('')
   useEffect(() => {
     const generation = ++request.current
-    // Filter changes start a new server cursor sequence; discard the old page.
+    const changedScope = listingScope.current?.token !== token || listingScope.current?.deleted !== deleted
+    listingScope.current = { token, deleted }
+    // 계정·필터가 바뀔 때만 목록을 비운다. 같은 목록의 자동 갱신과 작업 후 재조회는 화면을 유지한다.
     // eslint-disable-next-line react/set-state-in-effect
-    if (!silent.current) { setLoading(true); setPage(null) }
+    if (changedScope) { setLoading(true); setPage(null) }
     // eslint-disable-next-line react/set-state-in-effect
     setError(null); setMore(false)
-    silent.current = false
-    if (!token) { setError(new Error('로그인이 필요합니다.')); setLoading(false); return }
+    if (!token) { setError({ cause: new Error('로그인이 필요합니다.'), page: 'first' }); setLoading(false); return }
     listingWorkspace.mine(token, { status, deleted, limit: 20 }).then((result) => {
       if (generation === request.current) setPage(result)
-    }).catch((cause) => { if (generation === request.current) setError(cause) }).finally(() => { if (generation === request.current) setLoading(false) })
+    }).catch((cause) => { if (generation === request.current) setError({ cause, page: 'first' }) }).finally(() => { if (generation === request.current) setLoading(false) })
     const invalidate = () => { request.current++ }; return invalidate
   }, [token, status, deleted, retry])
 
@@ -132,7 +132,7 @@ export default function MyListingsPage() {
       const due = dutchItems.filter((item) => presentation(item.dutch!, now).due)
       const key = due.map((item) => `${item.listingId}:${item.dutch!.nextDropAt}`).join(',')
       // 같은 하락에 대해 한 번만 재조회한다. 응답이 오기 전까지 계속 `due`이므로 키로 막는다.
-      if (key && key !== refreshedFor.current) { refreshedFor.current = key; silent.current = true; setRetry((value) => value + 1) }
+      if (key && key !== refreshedFor.current) { refreshedFor.current = key; setRetry((value) => value + 1) }
     }, 1000)
     return () => window.clearInterval(timer)
   }, [page])
@@ -176,7 +176,7 @@ export default function MyListingsPage() {
     try {
       const result = await listingWorkspace.mine(token, { status, deleted, limit: 20, cursor: page.nextCursor })
       if (generation === request.current) setPage((current) => current && ({ ...result, items: [...current.items, ...result.items.filter((item) => !current.items.some((old) => old.listingId === item.listingId))] }))
-    } catch (cause) { if (generation === request.current) setError(cause) }
+    } catch (cause) { if (generation === request.current) setError({ cause, page: 'next' }) }
     finally { if (generation === request.current) setMore(false) }
   }
   const changeView = (next: string) => setParams(next === 'selling' ? {} : { view: next })
@@ -213,7 +213,7 @@ export default function MyListingsPage() {
       {sold?.nextCursor && <Button variant="secondary" busy={soldMore} onClick={() => void loadMoreSold()}>판매 내역 더 보기</Button>}
     </>}
     {view !== 'sold' && loading && <LoadingState />}
-    {view !== 'sold' && !!error && <ErrorState error={error} action={<Button onClick={() => page ? void loadMore() : setRetry((value) => value + 1)}>다시 불러오기</Button>} />}
+    {view !== 'sold' && error && <ErrorState error={error.cause} action={<Button onClick={() => error.page === 'next' ? void loadMore() : setRetry((value) => value + 1)}>다시 불러오기</Button>} />}
     {view !== 'sold' && !loading && page?.items.length === 0 && <EmptyNote action={{ label: '판매 등록하기', to: '/sell' }}>{view === 'hidden' ? '숨긴 매물이 없습니다.' : '판매 중인 매물이 없습니다.'}</EmptyNote>}
     {view !== 'sold' && page && <ul className="grid gap-4">{page.items.map((item) => <li key={item.listingId} className="grid gap-4 rounded-lg border border-line bg-surface p-4 sm:p-6">
       {/* 포스터를 붙인다. 마켓·검색·홈 카드에는 다 있는데 여기만 글자뿐이라, 정작 자기
