@@ -104,6 +104,8 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
   // 목록 전체를 LoadingState로 바꾸면 스크롤이 맨 위로 튄다. 실패해도 목록은 두고 오류만 위에 뜬다.
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const errorBanner = useRef<HTMLDivElement>(null)
+  const revealActionError = useRef(false)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [notice, setNotice] = useState((location.state as { notice?: string } | null)?.notice ?? '')
   const [cancelTarget, setCancelTarget] = useState<AutomaticPurchase | null>(null)
@@ -152,6 +154,11 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
   }, [token])
   // eslint-disable-next-line react/set-state-in-effect
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (error === null || !revealActionError.current) return
+    revealActionError.current = false
+    errorBanner.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
 
   const startsOf = (item: AutomaticPurchase) => item.sessionId === null ? null : starts[`${item.performanceId}:${item.sessionId}`] ?? null
   /** 카드 머리의 `일시 · 공연장`. 회차를 걸지 않았으면 `전체 회차`, 일시를 못 찾으면 `지정 회차`다. */
@@ -208,9 +215,10 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
       // 409는 우리가 들고 있는 version이 낡았다는 뜻이다(다른 탭·자동 매칭이 먼저 올렸다).
       // 새로 받아 두지 않으면 사용자가 다시 눌러도 같은 409만 반복된다. 처리 중 충돌은
       // 버전 문제가 아니라 잠시 뒤 다시 하면 되는 것이라 제외한다.
-      // load()가 error를 비우므로 setError보다 먼저 부른다.
+      // load()가 error를 비우므로 작업 오류를 보여 주기 전에 부른다.
       if (cause instanceof ApiError && cause.status === 409
           && cause.code !== 'IDEMPOTENCY_REQUEST_IN_PROGRESS') await load()
+      revealActionError.current = true
       setError(cause)
     } finally { setBusyId(null) }
   }
@@ -234,6 +242,7 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
       await load()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) await load()
+      revealActionError.current = true
       setError(cause)
     } finally { setBusyId(null); setClearing(false) }
   }
@@ -251,14 +260,14 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
 
   return <div className="grid gap-5">
     {notice && <p role="status" className="rounded-md bg-green-soft p-3 text-sm font-semibold text-brand-green">{notice}</p>}
-    {error !== null && <ErrorState
+    {error !== null && <div ref={errorBanner}><ErrorState
       error={error instanceof ApiError && errorMessages[error.code] ? new Error(errorMessages[error.code]) : error}
       action={error instanceof ApiError && error.code === 'PAYMENT_METHOD_INVALID'
         ? <Link className={buttonClass()} to="/my/payments">결제수단 관리로 가기</Link>
         // 막고 있는 자동구매는 진행 중 탭에 있다. 재등록은 이전 기록 탭에서 누르므로 그리로 옮겨 준다.
         : error instanceof ApiError && error.code === ONE_PER_PERFORMANCE_CODE
           ? <Button onClick={() => { setError(null); setTab('running') }}>진행 중 자동구매 보기</Button>
-          : <Button onClick={() => void load()}>다시 불러오기</Button>} />}
+          : <Button onClick={() => void load()}>다시 불러오기</Button>} /></div>}
     {loading && !loaded ? <LoadingState message="자동구매 목록을 불러오는 중이에요." /> : <>
       <TabBar
         active={tab}

@@ -88,14 +88,23 @@ describe('ApiAgentListPage 1시간 연장', () => {
 
 describe('ApiAgentListPage 재등록 실패 안내', () => {
   it('재등록이 결제수단 때문에 거절되면 이유와 갈 곳을 보여준다', async () => {
-    vi.spyOn(tradeApi, 'recreateAutomaticPurchase')
-      .mockRejectedValue(new ApiError(409, 'PAYMENT_METHOD_INVALID', 'nope'))
-    await renderWith('PAYMENT_FAILED')
-    await userEvent.click(screen.getByRole('button', { name: /이전 기록/ }))
-    await userEvent.click(screen.getByRole('button', { name: '같은 조건으로 다시 등록' }))
+    const scrollIntoView = vi.fn()
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    try {
+      vi.spyOn(tradeApi, 'recreateAutomaticPurchase')
+        .mockRejectedValue(new ApiError(409, 'PAYMENT_METHOD_INVALID', 'nope'))
+      await renderWith('PAYMENT_FAILED')
+      await userEvent.click(screen.getByRole('button', { name: /이전 기록/ }))
+      await userEvent.click(screen.getByRole('button', { name: '같은 조건으로 다시 등록' }))
 
-    expect(await screen.findByText(/결제수단을 등록하거나 교체한 뒤/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '결제수단 관리로 가기' })).toHaveAttribute('href', '/my/payments')
+      expect(await screen.findByText(/결제수단을 등록하거나 교체한 뒤/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: '결제수단 관리로 가기' })).toHaveAttribute('href', '/my/payments')
+      expect(scrollIntoView.mock.contexts[0]).toContainElement(screen.getByRole('alert'))
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
   })
 
   // 원본이 끝났어도 같은 공연에 진행 중인 다른 자동구매가 있으면 409다(AP-REG-010).
