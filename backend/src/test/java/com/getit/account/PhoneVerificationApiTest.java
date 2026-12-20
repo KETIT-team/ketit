@@ -327,6 +327,43 @@ class PhoneVerificationApiTest {
                 .isEqualTo(JsonPath.<Object>read(free, "$.qrCode"));
     }
 
+    /**
+     * 상한은 티켓당 추측 10회다(ACC-PHONE-002). 읽고-더해-쓰기를 잠금 없이 하면 동시에 들어온 시도들이 같은
+     * check_count를 읽어 증가가 사라지고, 상한이 세는 수보다 더 많은 코드가 대조된다.
+     */
+    @Test
+    @DisplayName("동시에 들어온 틀린 코드도 티켓당 10번만 대조되고 check_count가 그 수와 같다")
+    void concurrentWrongCodesRespectCheckCap() throws Exception {
+        long id = idOf(issue(PHONE, VerificationPurpose.SIGNUP, null));
+        int attempts = 30;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(attempts);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < attempts; i++) {
+                String guess = "GETIT %06d".formatted(i);
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return mockMvc.perform(checkRequest(null, id, guess)).andReturn().getResponse().getStatus();
+                }));
+            }
+            start.countDown();
+            int forbidden = 0;
+            for (java.util.concurrent.Future<Integer> result : results) {
+                int status = result.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(status).isIn(403, 429);
+                if (status == 403) {
+                    forbidden++;
+                }
+            }
+            assertThat(forbidden).isEqualTo(PhoneVerificationService.MAX_CHECKS);
+            assertThat(verificationRepository.findById(id).orElseThrow().getCheckCount())
+                    .isEqualTo(PhoneVerificationService.MAX_CHECKS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     @Test
     @DisplayName("CHANGE 발급은 토큰이 없으면 401이다")
     void changeRequiresToken() throws Exception {

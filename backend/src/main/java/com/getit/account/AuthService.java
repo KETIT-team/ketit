@@ -249,7 +249,8 @@ public class AuthService {
      */
     private boolean burnCheckUnlessCodeMatches(
             Long verificationId, String code, VerificationPurpose purpose) {
-        PhoneVerification ticket = verificationRepository.findById(verificationId)
+        // 배타 잠금 — 확인 경로와 같은 카운터라 같은 이유로 잠근다(PhoneVerificationService.beginCheck).
+        PhoneVerification ticket = verificationRepository.findByIdForUpdate(verificationId)
                 .orElseThrow(PhoneErrors::verificationNotFound);
         if (ticket.getPurpose() != purpose) {
             throw PhoneErrors.verificationNotFound();

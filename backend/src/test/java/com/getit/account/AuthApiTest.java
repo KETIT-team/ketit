@@ -598,6 +598,38 @@ class AuthApiTest {
     }
 
     @Test
+    @DisplayName("동시에 들어온 틀린 코드의 재설정도 티켓당 10번만 대조된다 — 확인 경로와 같은 상한이다")
+    void concurrentWrongResetCodesRespectCheckCap() throws Exception {
+        String phone = "01020000016";
+        signUpWith(EMAIL, PASSWORD, NICKNAME, phone);
+        Ticket ticket = verifiedResetTicket(phone);
+        int attempts = 30;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(attempts);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < attempts; i++) {
+                Ticket guess = new Ticket(ticket.id(), "GETIT %06d".formatted(i));
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return mockMvc.perform(resetRequest(guess, "newpassword1")).andReturn().getResponse().getStatus();
+                }));
+            }
+            start.countDown();
+            int forbidden = 0;
+            for (java.util.concurrent.Future<Integer> result : results) {
+                if (result.get(30, java.util.concurrent.TimeUnit.SECONDS) == 403) {
+                    forbidden++;
+                }
+            }
+            // 소유 확인(verifiedResetTicket)이 이미 한 칸을 썼다. 남은 9칸만 틀린 코드에 돌아간다.
+            assertThat(forbidden).isEqualTo(PhoneVerificationService.MAX_CHECKS - 1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     @DisplayName("가입한 적 없는 번호는 404다 — 소유를 증명한 사람에게만 도달하므로 열거가 아니다")
     void unknownNumberIsNotFound() throws Exception {
         mockMvc.perform(resetRequest(verifiedResetTicket("01020000012"), "newpassword1"))
