@@ -45,6 +45,7 @@
   - [POST /api/admin/disputes/{disputeId}/resolve](#post-apiadmindisputesdisputeidresolve)
   - [POST /api/admin/settlements/{settlementId}/reconcile](#post-apiadminsettlementssettlementidreconcile)
   - [POST /api/admin/refunds/{refundId}/reconcile](#post-apiadminrefundsrefundidreconcile)
+  - [POST /api/admin/refunds/{refundId}/retry](#post-apiadminrefundsrefundidretry)
 - [6. 추적성](#6-추적성)
 
 ## 0. 표기 규약과 범위
@@ -321,7 +322,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | `refund` | `REQUESTED` | `REQUESTED` | `id`, `amount`, `state`, `cause` | 없음(카드 취소 진행 대기) | 내부 |
 | `refund` | `UNKNOWN` | `AWAITING_RESULT` | 위 | 없음(내부 대사) | 내부 |
 | `refund` | `SUCCEEDED` | `SUCCEEDED` | 위 + `completedAt` | 없음 | — |
-| `refund` | `FAILED` | `FAILED` | 위 | 관리자가 취소 거절 사유 확인 후 재시도(새 `provider_idempotency_key`) | 관리자 |
+| `refund` | `FAILED` | `FAILED` | 위 | 관리자가 취소 거절 사유 확인 후 재시도(새 `provider_idempotency_key`, `POST /api/admin/refunds/{refundId}/retry`) | 관리자 |
 | `refund` | `REVIEW_REQUIRED` | `UNDER_REVIEW` | 위 + `operationRef`(ADMIN) | 관리자 대사 | `ADMIN` |
 | `financial_operation` | `PREPARED`·`STARTED`·`UNKNOWN` | 노출하지 않음 | — | 내부 복구 | 내부 |
 | `financial_operation` | `REVIEW_REQUIRED` | `UNDER_REVIEW`(ADMIN) | `operationRef`, `ownerType`, `operationType`, `status`, `createdAt`, `updatedAt` | 관리자 대사 | `ADMIN` |
@@ -2332,13 +2333,62 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 `payment = CANCELLED`는 **환불 완료로 결제가 상쇄되었음**을 뜻하며 카드 거래 취소가 아니다.
 
-부수 효과 — `outcome = FAILED`: `refund FAILED`를 기록하고 주문은 `REFUND_PENDING`에 머문다. 제공자의 취소 거절은 자동으로 `FAILED`가 되지 않고 `REVIEW_REQUIRED`로 이 엔드포인트에 온다. 환불은 토스페이먼츠 카드 결제 취소이므로 정산과 달리 상대 계좌측/플랫폼측 원인 구분이나 자동 재시도 스캐줄이 없다(AP-ORDER-008) — 명확한 취소 거절 사유(매입 마감 등)가 해소된 뒤 **관리자**가 새 `provider_idempotency_key`로 재시도를 승인해야 하며, 원 실패 시도는 재전송하지 않는다.
+부수 효과 — `outcome = FAILED`: `refund FAILED`를 기록하고 주문은 `REFUND_PENDING`에 머문다. 제공자의 취소 거절은 자동으로 `FAILED`가 되지 않고 `REVIEW_REQUIRED`로 이 엔드포인트에 온다. 환불은 토스페이먼츠 카드 결제 취소이므로 정산과 달리 상대 계좌측/플랫폼측 원인 구분이나 자동 재시도 스캐줄이 없다(AP-ORDER-008) — 명확한 취소 거절 사유(매입 마감 등)가 해소된 뒤 **관리자**가 새 `provider_idempotency_key`로 재시도를 승인해야 하며(`POST /api/admin/refunds/{refundId}/retry`), 원 실패 시도는 재전송하지 않는다.
 
 **이 명령 자체는 새 카드 취소를 발행하지 않는다.** `refund`는 `financial_operation`을 쓰지 않으므로(§1.7) 확정 근거는 결제 조회나 제공자 콘솔의 out-of-band 증빙에서 확보한다. 구매자 알림을 저장한 뒤, 발송은 커밋 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 수행한다(AP-NOTIFY-001).
 
 오류: 403 `FORBIDDEN`, 404 `REFUND_NOT_FOUND`, 409 `REFUND_NOT_REVIEWABLE`, 409 `VERSION_CONFLICT`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_FAILED`, 400 `VERSION_REQUIRED`, 400 `IDEMPOTENCY_KEY_REQUIRED`.
 
 - **요구사항**: AP-REC-001, AP-ORDER-007, AP-ORDER-008, AP-PAY-008, AP-PAY-011
+
+### POST /api/admin/refunds/{refundId}/retry
+
+관리자가 실패로 확정한 환불(`refund FAILED`)을 새 `provider_idempotency_key`로 다시 연다(ERD §5.6 `FAILED → REQUESTED`, 관리자).
+
+- **액터**: `ADMIN`
+- **소유 조건**: 없음
+- **헤더**: `Authorization` 필수, `Idempotency-Key` 필수(스코프 `REFUND:512`)
+- **`version`**: 위 reconcile과 같다 — `order_id`가 non-null이면 `orderVersion`, 승인 보상 환불이면 `listingVersion`(§1.6).
+
+요청
+
+```json
+{
+  "orderVersion": 2,
+  "note": "카드사에 매입 취소 가능 여부를 확인했습니다."
+}
+```
+
+`note`는 1–500자이며 저장하지 않고 감사 로그에만 남긴다.
+
+응답 `200 OK`
+
+```json
+{
+  "refundId": 512,
+  "state": "REQUESTED",
+  "cause": "SELLER_CANCEL",
+  "amount": 213000,
+  "order": { "id": 9107, "status": "REFUND_PENDING", "version": 2 },
+  "listing": null,
+  "requestedAt": "2026-08-31T10:05:00+09:00"
+}
+```
+
+상태·version 선행조건
+
+- `refund.status = 'FAILED'`여야 한다. 주문이 있으면 그 주문이 `REFUND_PENDING`이어야 한다. 그 외는 409 `REFUND_NOT_RETRYABLE`이다.
+- 요구된 `version` 불일치는 409 `VERSION_CONFLICT`, 누락은 400 `VERSION_REQUIRED`다.
+
+부수 효과
+
+1. `refund`를 조건부 UPDATE(`WHERE status = 'FAILED'`)로 `REQUESTED`로 되돌리고 새 `provider_idempotency_key`를 같은 문장에서 커밋한다. 두 관리자가 동시에 눌러도 한 번만 열리고, 늦은 쪽은 409 `REFUND_NOT_RETRYABLE`이다. 원 실패 시도의 키를 다시 쓰지 않는다 — 토스가 같은 키에 실패 응답을 재생할 뿐이다.
+2. **이 명령은 카드 취소를 직접 부르지 않는다.** 환불 스케줄러(§6.2 환불 취소)가 `REQUESTED`를 집어 가 판매자 취소·`BUYER_WON` 환불과 같은 실행기로 보낸다. 결과는 그 실행기의 전이를 그대로 따른다 — 성공이면 주문 `CANCELLED`/`REFUNDED`, 다시 거절되면 `REVIEW_REQUIRED`.
+3. 주문 상태와 `version`은 바뀌지 않는다. 알림이 없다 — 구매자 알림은 환불이 성공할 때 나간다.
+
+오류: 403 `FORBIDDEN`, 404 `REFUND_NOT_FOUND`, 409 `REFUND_NOT_RETRYABLE`, 409 `VERSION_CONFLICT`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_FAILED`, 400 `VERSION_REQUIRED`, 400 `IDEMPOTENCY_KEY_REQUIRED`.
+
+- **요구사항**: AP-ORDER-007, AP-ORDER-008, AP-PAY-011
 
 ---
 
@@ -2377,6 +2427,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 27 | `POST /api/orders/{orderId}/ticket-received` | USER(구매자) | AP-NOTIFY-001, AP-ORDER-001, AP-ORDER-003, ESCROW-STATE-010 |
 | 28 | `POST /api/automatic-purchases/{agentId}/hide` | USER | AP-REG-011 |
 | 29 | `POST /api/automatic-purchases/hide-ended` | USER | AP-REG-011 |
+| 30 | `POST /api/admin/refunds/{refundId}/retry` | ADMIN | AP-ORDER-007, AP-ORDER-008, AP-PAY-011 |
 
 ### 6.2 내부 트리거(엔드포인트 없음)
 
@@ -2490,7 +2541,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 24 `BUYER_WON` 이후 취소(내부) | `refund` | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 동일 | AP-ORDER-006, AP-ORDER-007, AP-PAY-011 | SEQ-15 |
 | 승인 후 확정 실패 보상 취소(내부) | `refund`(`order_id` NULL) | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 동일 | AP-PAY-008 | SEQ-08 |
 | 환불 `UNKNOWN` 복구(내부) | `refund` | 결제 조회(`GET /v1/payments/orders/{orderId}` 또는 `GET /v1/payments/{paymentKey}`) | 판별되면 확정, 안 되면 `REVIEW_REQUIRED` | AP-ORDER-008 | SEQ-15, SEQ-08(보상 환불) |
-| 환불 `FAILED` 재시도(관리자 승인 후) | `refund` | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 새 `provider_idempotency_key`로 재시도. 원 실패 시도는 재전송하지 않는다 | AP-ORDER-008 | — |
+| `POST /api/admin/refunds/{refundId}/retry` 이후 환불 `FAILED` 재시도 | `refund` | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 새 `provider_idempotency_key`로 재시도. 원 실패 시도는 재전송하지 않는다 | AP-ORDER-008 | SEQ-15 |
 | 26 `POST /api/admin/refunds/{refundId}/reconcile` | `refund` | 결제 조회(근거 조회만, 새 취소 없음) | — | AP-REC-001, AP-PAY-008, AP-ORDER-008, AP-PAY-011 | SEQ-15 |
 
 **빌링키 발급의 SSAFY식 2단계(서비스 생성 → 구독 등록)나 `HISTORY_LOOKUP` 자식 작업은 존재하지 않는다.** 토스페이먼츠 빌링키 발급은 단일 호출이고, 유실 복구는 `Idempotency-Key` 재시도만으로 끝난다(`docs/integrations/toss-payments-contract.md`).

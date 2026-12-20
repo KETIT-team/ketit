@@ -329,6 +329,49 @@ class AdminReconciliationApiTest {
         org.mockito.Mockito.verify(cardPaymentGateway, never()).cancel(anyString(), anyString(), any());
     }
 
+    @Test
+    @DisplayName("관리자가 실패로 확정한 환불은 새 멱등키로 다시 연다 — 주문이 REFUND_PENDING에 갇히지 않는다 (ERD §5.6)")
+    void retryFailedRefund() throws Exception {
+        Fixture f = reviewRequiredRefund();
+        String oldKey = refundIdempotencyKey(f.refundId);
+        jdbcClient.sql("UPDATE refund SET status = 'FAILED' WHERE id = :id").param("id", f.refundId).update();
+
+        retryRefund(f.refundId, orderVersion(f.orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.refundId").value(f.refundId))
+                .andExpect(jsonPath("$.state").value("REQUESTED"))
+                .andExpect(jsonPath("$.order.status").value("REFUND_PENDING"));
+
+        assertThat(refundStatus(f.refundId)).isEqualTo("REQUESTED");
+        // 원 실패 시도를 재전송하지 않는다 — 같은 키면 토스가 실패 응답을 재생할 뿐이다.
+        assertThat(refundIdempotencyKey(f.refundId)).isNotBlank().isNotEqualTo(oldKey);
+        // 이 명령은 카드 취소를 직접 부르지 않는다. 환불 스케줄러가 REQUESTED를 집어 간다.
+        org.mockito.Mockito.verify(cardPaymentGateway, never()).cancel(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("실패로 확정되지 않은 환불은 다시 열 수 없다 (409 REFUND_NOT_RETRYABLE)")
+    void retryRequiresFailedRefund() throws Exception {
+        Fixture f = reviewRequiredRefund();
+
+        retryRefund(f.refundId, orderVersion(f.orderId))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REFUND_NOT_RETRYABLE"));
+        assertThat(refundStatus(f.refundId)).isEqualTo("REVIEW_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("낡은 화면의 orderVersion으로는 다시 열지 않는다 (409 VERSION_CONFLICT)")
+    void retryChecksOrderVersion() throws Exception {
+        Fixture f = reviewRequiredRefund();
+        jdbcClient.sql("UPDATE refund SET status = 'FAILED' WHERE id = :id").param("id", f.refundId).update();
+
+        retryRefund(f.refundId, orderVersion(f.orderId) + 1)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        assertThat(refundStatus(f.refundId)).isEqualTo("FAILED");
+    }
+
     // ---- 도우미 ---------------------------------------------------------
 
     private record Fixture(Long paymentId, Long listingId, Long agentId, Long orderId,
@@ -342,6 +385,21 @@ class AdminReconciliationApiTest {
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(reconcileBody("listingVersion", listingVersion, outcome)));
+    }
+
+    private ResultActions retryRefund(long refundId, int orderVersion) throws Exception {
+        return mockMvc.perform(post("/api/admin/refunds/" + refundId + "/retry")
+                .header("Authorization", "Bearer " + adminToken)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"orderVersion":%d,"note":"카드사에 매입 취소 가능 여부를 확인했습니다."}
+                        """.formatted(orderVersion)));
+    }
+
+    private String refundIdempotencyKey(long refundId) {
+        return jdbcClient.sql("SELECT provider_idempotency_key FROM refund WHERE id = :id")
+                .param("id", refundId).query(String.class).single();
     }
 
     private String reconcileBody(String versionField, int version, String outcome) {

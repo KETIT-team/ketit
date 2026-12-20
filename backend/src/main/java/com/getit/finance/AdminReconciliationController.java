@@ -5,6 +5,8 @@ import com.getit.common.page.CursorPage;
 import com.getit.common.page.CursorPageRequest;
 import com.getit.common.web.QueryParameters;
 import com.getit.finance.dto.PaymentReconcileResponse;
+import com.getit.finance.dto.RefundRetryRequest;
+import com.getit.finance.dto.RefundRetryResponse;
 import com.getit.finance.dto.ReconcileRequest;
 import com.getit.finance.dto.RefundReconcileResponse;
 import com.getit.finance.dto.ReviewRequiredPaymentItem;
@@ -69,6 +71,16 @@ public class AdminReconciliationController {
     public SettlementReconcileResponse reconcileSettlement(
             @PathVariable Long settlementId, @Valid @RequestBody ReconcileRequest request) {
         return reconciliationService.reconcileSettlement(settlementId, request);
+    }
+
+    @PostMapping("/api/admin/refunds/{refundId}/retry")
+    @Idempotent(operation = "RETRY_REFUND", resourceType = "REFUND",
+            idPathVariable = "refundId")
+    @Operation(summary = "실패 환불 재시도",
+            description = "실패로 확정된 환불을 새 멱등키로 다시 엽니다. 카드 취소는 환불 스케줄러가 보냅니다.")
+    public RefundRetryResponse retryRefund(
+            @PathVariable Long refundId, @Valid @RequestBody RefundRetryRequest request) {
+        return reconciliationService.retryRefund(refundId, request);
     }
 
     @PostMapping("/api/admin/refunds/{refundId}/reconcile")

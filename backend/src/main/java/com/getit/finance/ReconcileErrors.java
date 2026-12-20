@@ -37,6 +37,11 @@ public final class ReconcileErrors {
         return ApiException.of(HttpStatus.NOT_FOUND, "REFUND_NOT_FOUND", "환불을 찾을 수 없습니다.");
     }
 
+    public static ApiException refundNotRetryable() {
+        return ApiException.of(HttpStatus.CONFLICT, "REFUND_NOT_RETRYABLE",
+                "실패로 확정된 환불만 다시 시도할 수 있습니다.");
+    }
+
     public static ApiException refundNotReviewable() {
         return ApiException.of(HttpStatus.CONFLICT, "REFUND_NOT_REVIEWABLE",
                 "확인 대기 상태인 환불만 판정할 수 있습니다.");

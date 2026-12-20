@@ -47,6 +47,7 @@
 | `POST /api/admin/disputes/{disputeId}/resolve` | 관리자가 환불 요청을 승인(`BUYER_WON`)·거절(`SELLER_WON`)한다 | 자동구매 API §5 |
 | `POST /api/admin/settlements/{settlementId}/reconcile` | `REVIEW_REQUIRED` 정산을 성공·실패로 확정한다 | 자동구매 API §5 |
 | `POST /api/admin/refunds/{refundId}/reconcile` | `REVIEW_REQUIRED` 환불을 성공·실패로 확정한다 | 자동구매 API §5 |
+| `POST /api/admin/refunds/{refundId}/retry` | 실패로 확정한 환불을 새 멱등키로 다시 연다 | 자동구매 API §5 |
 
 ---
 
