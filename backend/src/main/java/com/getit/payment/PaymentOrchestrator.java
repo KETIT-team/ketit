@@ -86,6 +86,9 @@ public class PaymentOrchestrator {
             return;
         }
         String idempotencyKey = finalizer.commitIdempotencyMarker(paymentId);
+        if (idempotencyKey == null) {
+            return; // 확인과 마커 사이에 다른 실행이 결제를 끝냈다. 보낼 것이 없다.
+        }
         issueAndFinalize(paymentId, idempotencyKey);
     }
 

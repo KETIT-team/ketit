@@ -269,14 +269,24 @@ public class MatchingRepository {
      *
      * @return 실제로 다시 팔리면 true. 호출자는 그때만 다음 후보를 찾는다
      */
-    public boolean returnToSale(Long listingId) {
+    public boolean returnToSale(Long listingId, Long paymentId) {
         String sellerStatus = jdbcClient.sql("""
                         SELECT u.seller_status FROM listing l JOIN `user` u ON u.id = l.seller_id
                         WHERE l.id = :id FOR SHARE OF u
                         """)
                 .param("id", listingId).query(String.class).single();
         boolean sellable = "ACTIVE".equals(sellerStatus);
-        int moved = transitionListing(listingId, "PAYMENT_PENDING", sellable ? "AVAILABLE" : "SUSPENDED_BY_POLICY");
+        // 이 결제가 아닌 열린 결제가 매물을 잡고 있으면 그 결제의 PAYMENT_PENDING이다. 실패로 정리된 결제에 늦게 온
+        // 승인을 보상하는 경로가 여기까지 오면, 되돌리는 순간 같은 표가 두 번 팔릴 수 있다.
+        int moved = jdbcClient.sql("""
+                        UPDATE listing SET status = :to, version = version + 1, updated_at = UTC_TIMESTAMP(6)
+                        WHERE id = :id AND status = 'PAYMENT_PENDING' AND deleted_at IS NULL
+                          AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.listing_id = :id AND p.id <> :payment
+                                          AND p.status IN ('REQUESTED', 'UNKNOWN', 'REVIEW_REQUIRED'))
+                        """)
+                .param("id", listingId).param("payment", paymentId)
+                .param("to", sellable ? "AVAILABLE" : "SUSPENDED_BY_POLICY")
+                .update();
         return sellable && moved == 1;
     }
 

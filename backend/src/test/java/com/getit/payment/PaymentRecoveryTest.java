@@ -353,6 +353,41 @@ class PaymentRecoveryTest {
     }
 
     /**
+     * 선점 뒤 2분 넘게 멈춘 수동 결제는 정리돼(FAILED) 매물이 다시 팔린다. 멈췄던 요청이 깨어나 그 실패한 결제에 마커를
+     * 커밋하면 카드가 실제로 청구되고, 다른 구매자가 이미 잡은 매물을 두고 보상 환불까지 간다(FAILED는 종결, ERD §5.3).
+     */
+    @Test
+    @DisplayName("정리된 결제에는 마커를 커밋하지 않아 승인이 나가지 않는다")
+    void noMarkerOnReleasedPayment() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-released");
+        finalizer.releaseStalledHumanPayment(payment);
+
+        assertThat(finalizer.commitIdempotencyMarker(payment)).isNull();
+        assertThat(payments.findById(payment)).get()
+                .satisfies(p -> assertThat(p.getProviderIdempotencyKey()).isNull());
+    }
+
+    /** 다른 결제가 다시 잡은 매물을 앞 결제의 보상·실패 정리가 판매 중으로 되돌리면 같은 표가 두 번 팔릴 수 있다. */
+    @Test
+    @DisplayName("보상 환불은 다른 결제가 다시 잡은 매물을 판매 중으로 되돌리지 않는다")
+    void compensationLeavesListingHeldByAnotherPayment() {
+        long listing = listing("PAYMENT_PENDING");
+        long first = humanPayment(listing, PRICE, "order-first");
+        finalizer.commitIdempotencyMarker(first);
+        finalizer.finalizeFailure(first);
+        // 매물이 다시 팔려 두 번째 결제가 잡았다.
+        jdbc.sql("UPDATE listing SET status = 'PAYMENT_PENDING' WHERE id = :id").param("id", listing).update();
+        humanPayment(listing, PRICE, "order-second");
+
+        orchestrator.apply(first, new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-late-first"));
+
+        assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
+        assertThat(refunds.findByPaymentId(first)).get()
+                .satisfies(refund -> assertThat(refund.getCause()).isEqualTo(RefundCause.APPROVAL_COMPENSATION));
+    }
+
+    /**
      * 마커 커밋이 겹치면 두 실행이 각자 새 키를 채번해 승인을 두 번 보낸다 — 제공자의 멱등 보장은 키가 같을 때만이다.
      * 잠그고 읽으면 늦은 쪽이 먼저 커밋된 키를 보고 그대로 쓴다.
      */

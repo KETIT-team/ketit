@@ -73,13 +73,22 @@ public class PaymentFinalizer {
      * <p>이미 값이 있으면 그대로 둔다. 재시도가 새 키를 채번하면 제공자의 멱등 보장이 끊겨
      * 두 번째 승인이 실제로 일어난다 — 이 메서드가 멱등한 것이 그 사고를 막는 전부다.
      *
-     * @return 승인에 실을 멱등키
+     * <p><b>키가 없는데 {@code REQUESTED}가 아니면 {@code null}이다 — 승인을 보내지 않는다.</b> 선점 뒤 오래 멈춘 수동
+     * 결제는 {@link #releaseStalledHumanPayment}가 FAILED로 정리하고 매물을 다시 판다. 멈췄던 요청이 깨어나 거기에 키를
+     * 붙여 승인하면 카드가 청구되고, 다른 구매자가 잡은 매물을 두고 보상 환불까지 간다(FAILED는 종결, ERD §5.3).
+     * 키가 이미 있으면 상태와 무관하게 그 키를 돌려준다 — 이미 나간 승인을 같은 키로 대조하는 경로다.
+     *
+     * @return 승인에 실을 멱등키. 보내면 안 되는 결제면 {@code null}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public String commitIdempotencyMarker(Long paymentId) {
         // 잠그고 읽는다. 두 실행(매칭 직후 승인과 재개 스캔)이 동시에 null을 보면 각자 새 키를 채번하고, 늦게 쓴 쪽이
         // 먼저 쓴 키를 덮는다 — 그러면 승인이 서로 다른 키로 두 번 나가 제공자의 멱등 보장이 듣지 않는다.
         Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
+        if (payment.getProviderIdempotencyKey() == null && payment.getStatus() != PaymentStatus.REQUESTED) {
+            log.warn("발행 전에 이미 끝난 결제라 승인을 보내지 않는다. payment={}, status={}", paymentId, payment.getStatus());
+            return null;
+        }
         payment.markProviderIdempotencyKey(ProviderOrderIds.nextIdempotencyKey());
         paymentRepository.flush();
         return payment.getProviderIdempotencyKey();
@@ -237,7 +246,7 @@ public class PaymentFinalizer {
             return payment.getListingId();
         }
         payment.fail();
-        boolean resold = matchingRepository.returnToSale(payment.getListingId());
+        boolean resold = matchingRepository.returnToSale(payment.getListingId(), payment.getId());
         if (payment.getAgentId() != null) {
             matchingRepository.finishAgent(payment.getAgentId(), "PAYMENT_FAILED");
         }
@@ -280,7 +289,7 @@ public class PaymentFinalizer {
             return null;
         }
         payment.fail();
-        boolean resold = matchingRepository.returnToSale(payment.getListingId());
+        boolean resold = matchingRepository.returnToSale(payment.getListingId(), payment.getId());
 
         notifyPurchaseAbandoned(payment, "결제가 중단되어 취소했습니다.", resold);
         log.info("멈춘 수동 결제를 정리했다. payment={}, listing={}", paymentId, payment.getListingId());
