@@ -1322,7 +1322,7 @@ CREATE UNIQUE INDEX ux_notification_delivery_key ON notification_delivery (deliv
 
 `listing`을 물리적으로 삭제하는 경로는 존재하지 않는다. `price_offer`·`chat_room`이 `listing_id`를 `RESTRICT`로 참조하므로 물리 삭제는 애초에 불가능할뿐더러, 이 시스템은 이력 유무와 무관하게 어떤 비즈니스 데이터도 물리 삭제하지 않는 방식을 택한다. 판매자의 매물 숨기기(`LIST-STATE-003`)와 영구 삭제(`LIST-STATE-009`) 둘 다 `listing.deleted_at`에 시각을 쓰는 소프트 삭제이며(§3.6), 영구 삭제는 여기에 `listing.permanently_deleted_at`까지 함께 써서 되돌릴 수 없게 만드는 것뿐이다.
 
-`payment.idempotency_key`가 FK 없는 논리 참조인 이유는 다형 참조가 아니라 **보관 기간 경과분 정리(purge)** 다. `idempotency_record`는 `ix_idempotency_created`로 보관 기간이 지난 행을 주기적으로 삭제하는 유일한 테이블인데, FK를 걸면 `RESTRICT`가 참조된 행의 삭제를 영구히 막아 정리가 성립하지 않는다. 멱등 레코드가 사라진 뒤에도 결제 행은 `idempotency_key`와 `request_fingerprint`만으로 같은 요청을 판별할 수 있다(§3.9).
+`payment.idempotency_key`가 FK 없는 논리 참조인 이유는 다형 참조가 아니라 **보관 기간 경과분 정리(purge)** 다. `idempotency_record`는 `ix_idempotency_created`로 보관 기간이 지난 행을 주기적으로 삭제하는 유일한 테이블인데, FK를 걸면 `RESTRICT`가 참조된 행의 삭제를 영구히 막아 정리가 성립하지 않는다. 보관 기간은 30일이고 한 시간마다 1,000행씩 지운다(`IdempotencyRecordPurger`) — 토스가 같은 멱등키를 기억하는 15일보다 길게 잡아, 제공자가 그 키를 기억하는 동안은 우리도 원 응답을 재생한다. 멱등 레코드가 사라진 뒤에도 결제 행은 `idempotency_key`와 `request_fingerprint`만으로 같은 요청을 판별할 수 있다(§3.9).
 
 ### 4.5 애플리케이션이 강제하는 불변식
 
