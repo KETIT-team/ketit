@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type OwnedListing, type OwnedListingPage, type SellerOrderItem } from '../api'
 import MyListingsPage from './MyListingsPage'
 import { listingWorkspace } from '../features/sell/workspace'
+import { profileWorkspace } from '../features/profile/workspace'
 vi.mock('../features/sell/workspace', () => ({ listingWorkspace: { mine: vi.fn(), hide: vi.fn(), remove: vi.fn(), reactivate: vi.fn(), soldOrders: vi.fn(), pendingOfferCounts: vi.fn() } }))
 const row: OwnedListing = { listingId: 71, performanceId: 101, performanceTitle: '테스트 공연', posterUrl: null, sessionStartsAt: '2099-09-20T19:00:00+09:00', type: 'NORMAL', quantity: 2, seatType: 'RESERVED', seatGrade: 'VIP', faceValue: 132000, currentUnitPrice: 100000, delivery: ['PIN'], status: 'AVAILABLE', deletedAt: null, reservedBuyerId: null, reservedUntil: null, version: 9, createdAt: '2026-09-02T12:00:00+09:00' }
 const page = (items = [row], nextCursor: string | null = null): OwnedListingPage => ({ items, nextCursor, pricedAt: '2026-09-02T12:00:00+09:00' })
@@ -18,6 +19,20 @@ beforeEach(() => {
   for (const method of ['showModal', 'close']) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: function(this: HTMLDialogElement) { if (method === 'showModal') this.setAttribute('open', ''); else this.removeAttribute('open') } })
 })
 describe('my listing management', () => {
+  it('계정이 판매 정지 중이면 숨긴 매물과 정지된 매물을 다시 판매할 수 없다', async () => {
+    const profile = await profileWorkspace.me('mock-token')
+    const me = vi.spyOn(profileWorkspace, 'me').mockResolvedValueOnce({ ...profile, sellerStatus: 'TEMPORARILY_SUSPENDED' })
+    try {
+      vi.mocked(listingWorkspace.mine).mockResolvedValue(page([
+        { ...row, status: 'SUSPENDED_BY_POLICY' },
+        { ...row, listingId: 72, deletedAt: '2026-09-10T12:00:00+09:00' },
+      ]))
+      open()
+      expect(await screen.findAllByText('판매 정지가 해제되면 다시 판매할 수 있습니다.')).toHaveLength(2)
+      expect(screen.queryByRole('button', { name: '다시 판매하기' })).not.toBeInTheDocument()
+    } finally { me.mockRestore() }
+  })
+
   it('작업 후 최신 상태를 불러오는 동안 기존 카드가 남는다', async () => {
     let finishReload!: (result: OwnedListingPage) => void
     const pending = new Promise<OwnedListingPage>((resolve) => { finishReload = resolve })
