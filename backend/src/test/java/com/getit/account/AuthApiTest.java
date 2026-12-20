@@ -80,6 +80,10 @@ class AuthApiTest {
         // 발급 속도 제한이 3분 창의 행 수를 세므로 자기 대역을 매번 지운다.
         jdbcClient.sql("DELETE FROM phone_verification WHERE phone_number LIKE :prefix")
                 .param("prefix", PHONE_PREFIX + "%").update();
+        jdbcClient.sql("""
+                DELETE FROM push_subscription
+                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
+                """).param("domain", "%" + DOMAIN).update();
         // 뒤에도 지운다 — 남긴 user_session이 다른 클래스의 user 삭제를 FK로 막는다.
         jdbcClient.sql("""
                 DELETE FROM user_session
@@ -558,6 +562,39 @@ class AuthApiTest {
         mockMvc.perform(refresh(refreshToken))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REFRESH_TOKEN_REVOKED"));
+    }
+
+    /**
+     * 웹 푸시 구독은 세션이 없어도 그 기기로 알림을 계속 보낸다. 빼앗긴 계정을 되찾았는데 공격자 브라우저에
+     * 채팅·주문 알림이 계속 뜨면 되찾은 것이 아니다 — 세션 일괄 폐기와 같은 이유로 함께 지운다.
+     */
+    @Test
+    @DisplayName("재설정은 그 회원의 웹 푸시 구독도 전부 지운다 — 다른 회원 것은 건드리지 않는다")
+    void resetDeletesEveryPushSubscriptionOfThatMemberOnly() throws Exception {
+        String phone = "01020000019";
+        long userId = signUpWith(EMAIL, PASSWORD, NICKNAME, phone);
+        long bystanderId = signUpWith("bystander2" + DOMAIN, PASSWORD, "구경꾼2", "01020000017");
+        insertPushSubscription(userId, "https://fcm.googleapis.com/fcm/send/victim-a", "install-a");
+        insertPushSubscription(userId, "https://fcm.googleapis.com/fcm/send/attacker", "install-b");
+        insertPushSubscription(bystanderId, "https://fcm.googleapis.com/fcm/send/bystander", "install-c");
+
+        mockMvc.perform(resetRequest(verifiedResetTicket(phone), "newpassword1"))
+                .andExpect(status().isOk());
+
+        assertThat(countPushSubscriptions(userId)).isZero();
+        assertThat(countPushSubscriptions(bystanderId)).isEqualTo(1);
+    }
+
+    private void insertPushSubscription(long userId, String endpoint, String installationId) {
+        jdbcClient.sql("""
+                INSERT INTO push_subscription (user_id, installation_id, endpoint, p256dh, auth, created_at)
+                VALUES (:user, :installation, :endpoint, 'p256dh', 'auth', NOW(6))
+                """).param("user", userId).param("installation", installationId).param("endpoint", endpoint).update();
+    }
+
+    private int countPushSubscriptions(long userId) {
+        return jdbcClient.sql("SELECT COUNT(*) FROM push_subscription WHERE user_id = :id")
+                .param("id", userId).query(Integer.class).single();
     }
 
     @Test

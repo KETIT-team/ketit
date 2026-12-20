@@ -1,5 +1,7 @@
 package com.getit.notify;
 
+import org.springframework.transaction.annotation.Propagation;
+import com.getit.contract.PushDeviceRegistry;
 import com.getit.common.error.ApiException;
 import com.getit.common.error.FieldErrorItem;
 import com.getit.common.security.CurrentUserProvider;
@@ -23,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 받지 않는다({@link PushEndpoints}).
  */
 @Service
-public class PushSubscriptionService {
+public class PushSubscriptionService implements PushDeviceRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(PushSubscriptionService.class);
 
@@ -131,5 +133,12 @@ public class PushSubscriptionService {
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    /** {@inheritDoc} 비밀번호 재설정 트랜잭션에 얹혀 같이 커밋·롤백된다. */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int forgetAll(Long userId) {
+        return subscriptions.deleteAllByUserId(userId);
     }
 }

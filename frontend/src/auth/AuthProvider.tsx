@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, accountApi, configureAuthRefresh, refreshAuthSession, type LoginResponse, type UserProfile } from '../api'
 import { USE_MOCK_API } from '../config/runtime'
+import { detachPushDevice, reattachPushDevice } from '../features/notifications/pushSubscription'
 
 const STORAGE_KEY = 'ketit.auth'
 const terminalRefreshCodes = new Set([
@@ -97,10 +98,16 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
 
   const endSession = useCallback(async (byUser: boolean) => {
     const refreshToken = session?.refreshToken
+    const accessToken = session?.accessToken
     setSignedOut(byUser)
     clearSession()
-    if (refreshToken) await accountApi.logout(refreshToken).catch(() => undefined)
-  }, [clearSession, session?.refreshToken])
+    await Promise.all([
+      // 사용자가 나간 것이면 이 브라우저를 그 회원에게서 뗀다 — 다음 사람이 앞 사람 알림을 받지 않게.
+      // 서버가 끝낸 세션(401)은 토큰이 이미 죽어 부를 수 없고, 다음 로그인의 재등록이 소유자를 바꾼다.
+      byUser && accessToken ? detachPushDevice(accessToken).catch(() => undefined) : undefined,
+      refreshToken ? accountApi.logout(refreshToken).catch(() => undefined) : undefined,
+    ])
+  }, [clearSession, session?.accessToken, session?.refreshToken])
   const logout = useCallback(() => endSession(true), [endSession])
   /** 서버가 401로 세션을 끝냈다. 사용자의 로그아웃이 아니다. */
   const expire = useCallback(() => endSession(false), [endSession])
@@ -172,10 +179,17 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
     user,
     loading,
     signedOut,
-    async login(email, password) { saveSession(await accountApi.login({ email, password })) },
+    async login(email, password) {
+      const next = await accountApi.login({ email, password })
+      saveSession(next)
+      // 이 브라우저에 남은 구독을 이 회원에게 붙인다. 실패해도 로그인은 끝난 것이다.
+      void reattachPushDevice(next.accessToken).catch(() => undefined)
+    },
     async signup(email, password, nickname, phoneVerificationId, code) {
       await accountApi.signup({ email, password, nickname, phoneVerificationId, code })
-      saveSession(await accountApi.login({ email, password }))
+      const next = await accountApi.login({ email, password })
+      saveSession(next)
+      void reattachPushDevice(next.accessToken).catch(() => undefined)
     },
     logout,
     refreshUser,

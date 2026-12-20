@@ -28,6 +28,11 @@ public interface PushSubscriptionRepository extends JpaRepository<PushSubscripti
      * <p><b>보낸 그 주소일 때만 지운다.</b> 발송하는 사이 브라우저가 같은 행을 새 주소로 바꿨을 수
      * 있고({@code ACC-PUSH-005}), PK만으로 지우면 방금 등록한 살아 있는 구독이 사라진다.
      */
+    /** 회원의 구독 전부. 호출자의 트랜잭션에서 돈다. 영속성 컨텍스트는 비우지 않는다 — 구독 엔터티를 들고 있는 호출자가 없다. */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM PushSubscription s WHERE s.userId = :userId")
+    int deleteAllByUserId(@Param("userId") Long userId);
+
     @Transactional
     @Modifying
     @Query("DELETE FROM PushSubscription s WHERE s.id = :id AND s.endpoint = :endpoint")
