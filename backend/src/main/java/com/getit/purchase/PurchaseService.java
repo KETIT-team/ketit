@@ -1,5 +1,7 @@
 package com.getit.purchase;
 
+import com.getit.matching.ListingMatchingService;
+import org.springframework.beans.factory.ObjectProvider;
 import com.getit.agent.PaymentMethodReader;
 import com.getit.common.security.CurrentUserProvider;
 import com.getit.common.time.Kst;
@@ -58,6 +60,7 @@ public class PurchaseService {
     private final PaymentMethodReader paymentMethodReader;
     private final CurrentUserProvider currentUserProvider;
     private final JdbcClient jdbcClient;
+    private final ObjectProvider<ListingMatchingService> matchingServiceProvider;
 
     public PurchaseService(
             PurchaseClaimService claimService,
@@ -68,7 +71,8 @@ public class PurchaseService {
             CardPaymentGateway cardPaymentGateway,
             PaymentMethodReader paymentMethodReader,
             CurrentUserProvider currentUserProvider,
-            JdbcClient jdbcClient) {
+            JdbcClient jdbcClient,
+            ObjectProvider<ListingMatchingService> matchingServiceProvider) {
 
         this.claimService = claimService;
         this.finalizer = finalizer;
@@ -79,6 +83,7 @@ public class PurchaseService {
         this.paymentMethodReader = paymentMethodReader;
         this.currentUserProvider = currentUserProvider;
         this.jdbcClient = jdbcClient;
+        this.matchingServiceProvider = matchingServiceProvider;
     }
 
     public PurchaseResponse purchaseListing(
@@ -166,11 +171,26 @@ public class PurchaseService {
         }
         if (outcome == ProviderOutcome.FAILED) {
             // 명확한 거절만 여기 온다. 매물을 풀고 422로 끝낸다.
-            finalizer.finalizeFailure(claim.paymentId());
+            rematchAfter(finalizer.finalizeFailure(claim.paymentId()));
             throw PurchaseErrors.paymentDeclined();
         }
         finalizer.markUnderReview(claim.paymentId(), now);
         return snapshot(claim, null, deliveryMethod);
+    }
+
+    /**
+     * 다시 판매 중이 된 매물의 다음 후보를 찾는다(SEQ-05). 실패 확정이 커밋된 <b>뒤에</b> 부른다 — 그 안에서는
+     * 매물이 아직 {@code PAYMENT_PENDING}이라 후보가 없다. 자동구매 거절({@code PaymentOrchestrator})과 같은
+     * 경로이며, 빠지면 그 매물을 기다리던 자동구매가 복구 스캔 주기만큼 늦게 잡혔다.
+     */
+    private void rematchAfter(Long listingId) {
+        if (listingId == null) {
+            return;
+        }
+        ListingMatchingService matching = matchingServiceProvider.getIfAvailable();
+        if (matching != null) {
+            matching.rematchAfterFailure(listingId);
+        }
     }
 
     /**
