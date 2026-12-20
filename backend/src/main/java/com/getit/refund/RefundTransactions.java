@@ -1,5 +1,7 @@
 package com.getit.refund;
 
+import java.util.UUID;
+import java.time.Instant;
 import com.getit.contract.NotificationService;
 import com.getit.contract.PointService;
 import com.getit.order.Order;
@@ -154,6 +156,12 @@ public class RefundTransactions {
         refundRepository.findById(refundId)
                 .filter(r -> !r.getStatus().isTerminal())
                 .ifPresent(Refund::fail);
+    }
+
+    /** 실패로 확정된 환불을 새 멱등키로 다시 연다. 이미 다른 상태면 false다. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean reopenForRetry(Long refundId) {
+        return refundRepository.reopenFailed(refundId, UUID.randomUUID().toString(), Instant.now()) == 1;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

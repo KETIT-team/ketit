@@ -13,11 +13,14 @@ import com.getit.finance.dto.PaymentRef;
 import com.getit.finance.dto.PaymentReconcileResponse;
 import com.getit.finance.dto.ReconcileRequest;
 import com.getit.finance.dto.RefundReconcileResponse;
+import com.getit.finance.dto.RefundRetryRequest;
+import com.getit.finance.dto.RefundRetryResponse;
 import com.getit.finance.dto.ReviewRequiredPaymentItem;
 import com.getit.finance.dto.SettlementReconcileResponse;
 import com.getit.matching.ListingMatchingService;
 import com.getit.order.Order;
 import com.getit.order.OrderRepository;
+import com.getit.order.OrderStatus;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentFinalizer;
 import com.getit.payment.PaymentRepository;
@@ -275,6 +278,54 @@ public class AdminReconciliationService {
                         afterOrder.getId(), afterOrder.getStatus().name(), afterOrder.getVersion()),
                 after.getCause() == RefundCause.APPROVAL_COMPENSATION
                         ? listingRef(listingId) : null,
+                Kst.format(Instant.now()));
+    }
+
+    /**
+     * 실패로 확정된 환불을 새 멱등키로 다시 연다(ERD §5.6 {@code FAILED → REQUESTED}, 관리자).
+     *
+     * <p>제공자의 취소 거절은 자동으로 실패가 되지 않고 확인 대기로 오며, 관리자가 실패로 확정한 뒤
+     * 거절 사유(매입 마감 등)가 풀리면 여기서 다시 보낸다. 전에는 이 전이를 일으킬 경로가 없어 주문이
+     * {@code REFUND_PENDING}에 영영 머물고 구매자 돈이 묶였다. 이 명령은 카드 취소를 직접 부르지
+     * 않는다 — 환불 스케줄러가 {@code REQUESTED}를 집어 가 같은 실행기로 보낸다.
+     */
+    public RefundRetryResponse retryRefund(Long refundId, RefundRetryRequest request) {
+        Refund refund = refundRepository.findById(refundId)
+                .orElseThrow(ReconcileErrors::refundNotFound);
+        if (refund.getStatus() != RefundStatus.FAILED) {
+            throw ReconcileErrors.refundNotRetryable();
+        }
+        Long listingId;
+        if (refund.getOrderId() != null) {
+            Order order = requireOrderVersion(refund.getOrderId(), request.orderVersion());
+            if (order.getStatus() != OrderStatus.REFUND_PENDING) {
+                throw ReconcileErrors.refundNotRetryable();
+            }
+            listingId = order.getListingId();
+        } else {
+            listingId = paymentRepository.findById(refund.getPaymentId())
+                    .map(Payment::getListingId)
+                    .orElseThrow(ReconcileErrors::refundNotFound);
+            requireListingVersion(listingId, request.listingVersion());
+        }
+        log.info("관리자 환불 재시도. refundId={}, note={}", refundId, request.note());
+
+        if (!refundTransactions.reopenForRetry(refundId)) {
+            // 확인과 UPDATE 사이에 다른 관리자가 먼저 열었다.
+            throw ReconcileErrors.refundNotRetryable();
+        }
+
+        Refund after = refundRepository.findById(refundId).orElseThrow();
+        Order afterOrder = after.getOrderId() == null ? null
+                : orderRepository.findById(after.getOrderId()).orElseThrow();
+        return new RefundRetryResponse(
+                refundId,
+                after.getStatus().name(),
+                after.getCause().name(),
+                after.getAmount(),
+                afterOrder == null ? null : new AggregateRef(
+                        afterOrder.getId(), afterOrder.getStatus().name(), afterOrder.getVersion()),
+                after.getCause() == RefundCause.APPROVAL_COMPENSATION ? listingRef(listingId) : null,
                 Kst.format(Instant.now()));
     }
 

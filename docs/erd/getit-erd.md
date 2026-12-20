@@ -1465,7 +1465,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `UNKNOWN` | `SUCCEEDED` | 환불 서비스 | `provider_idempotency_key`로 같은 취소 요청을 재시도해 토스페이먼츠가 재생한 원 응답으로 확정. 두 번째 취소는 발생하지 않는다 |
 | `UNKNOWN` | `REVIEW_REQUIRED` | 환불 복구 서비스 | `Idempotency-Key` 재시도와 결제 조회로도 판별 불가한 극히 드문 경우 |
 | `REVIEW_REQUIRED` | `SUCCEEDED`, `FAILED` | 관리자 | 조회 근거로 확정 |
-| `FAILED` | `REQUESTED` | 관리자 | 명확한 취소 거절 사유가 해소된 뒤(예: 결제사 정책 확인 후 재시도 승인) 새 `provider_idempotency_key`로 재시도. 원 실패 시도는 재전송하지 않는다 |
+| `FAILED` | `REQUESTED` | 관리자 | 명확한 취소 거절 사유가 해소된 뒤(예: 결제사 정책 확인 후 재시도 승인) 새 `provider_idempotency_key`로 재시도(`POST /api/admin/refunds/{refundId}/retry`, `WHERE status = 'FAILED'` 조건부 UPDATE). 원 실패 시도는 재전송하지 않는다. 주문은 `REFUND_PENDING`에 머문다 |
 
 **판매자에게 나가는 정산(`settlement`)은 이 변경과 무관하다** — 여전히 §5.5의 SSAFY 계좌 이체 전이표를 그대로 따른다.
 
