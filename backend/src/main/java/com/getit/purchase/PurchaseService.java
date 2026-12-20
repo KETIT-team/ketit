@@ -188,6 +188,10 @@ public class PurchaseService {
 
         // 이건 클라이언트 멱등키가 아니라 서버가 채번한 제공자 호출용 키다. 둘은 다른 값이다.
         String providerIdempotencyKey = finalizer.commitIdempotencyMarker(claim.paymentId());
+        if (providerIdempotencyKey == null) {
+            // 선점 뒤 너무 오래 멈춰 정리됐다(청구 없음, PURCHASE_ABANDONED 알림이 이미 나갔다). 카드를 부르지 않는다.
+            throw PurchaseErrors.listingNotAvailable();
+        }
 
         CardPaymentGateway.CardApproval approval;
         try {

@@ -1371,7 +1371,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `RESERVED` | `PAYMENT_PENDING` | 예약 구매자(제안가 결제) | 매물 행 잠금 보유, `reserved_buyer_id` 일치, `reserved_until` 미경과 |
 | `AVAILABLE` | `PAYMENT_PENDING` | 매칭 서비스 / 수동 구매 | 매물 행 잠금 보유. 자동 매칭은 `agent ACTIVE → PAYMENT_PENDING` 조건부 갱신이 1행일 때만 계속한다 |
 | `PAYMENT_PENDING` | `SOLD` | 결제 결과 서비스 / 관리자 대사 | 같은 트랜잭션에서 `payment SUCCEEDED` + `order PAID` |
-| `PAYMENT_PENDING` | `AVAILABLE` | 결제 결과 서비스 / 보상 환불 복구 | `payment FAILED`, 또는 확정 불가 승인 건의 보상 환불이 `SUCCEEDED` |
+| `PAYMENT_PENDING` | `AVAILABLE` | 결제 결과 서비스 / 보상 환불 복구 | `payment FAILED`, 또는 확정 불가 승인 건의 보상 환불이 `SUCCEEDED`. **그 매물을 잡은 다른 열린 결제(`REQUESTED`·`UNKNOWN`·`REVIEW_REQUIRED`)가 없을 때만** — 실패로 정리된 결제에 늦게 온 승인을 보상할 때 매물은 이미 다른 결제의 `PAYMENT_PENDING`일 수 있다 |
 | `AVAILABLE` | `SUSPENDED_BY_POLICY` | 제재 서비스(관리자 `BUYER_WON` 판정 트랜잭션) | 판매자 위반 확정. `PAYMENT_PENDING`·`SOLD`·진행 중 주문은 건드리지 않는다 |
 | `SUSPENDED_BY_POLICY` | `AVAILABLE` | 판매자(수동 재활성화) | `seller_status = 'ACTIVE'`(임시 정지 종료). 자동 재판매는 없고 복귀 직후 매칭 재실행 |
 
@@ -1410,8 +1410,11 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `REVIEW_REQUIRED` | `SUCCEEDED` | 관리자 | 조회 근거로 성공 확정. 결과는 `REQUESTED → SUCCEEDED`와 동일하게 기록 |
 | `REVIEW_REQUIRED` | `FAILED` | 관리자 | 조회 근거로 실패 확정. 결과는 `REQUESTED → FAILED`와 동일하게 기록 |
 | `SUCCEEDED` | `CANCELLED` | 환불 서비스 | 같은 트랜잭션에서 `refund SUCCEEDED`(토스페이먼츠 카드 취소 확정) |
+| `FAILED` | `SUCCEEDED` | 승인 보상 서비스 | 실패로 정리된 결제에 승인이 늦게 확인됐다(AP-PAY-008). 주문을 만들지 않고 `provider_payment_key`를 기록해 같은 트랜잭션에서 보상 환불(`APPROVAL_COMPENSATION`)을 만든다. 매물은 위 `PAYMENT_PENDING → AVAILABLE`의 조건을 따른다 |
 
 관리자 전용 상태를 새로 만들지 않는다. `REVIEW_REQUIRED`의 해소는 정상 성공·실패 전이뿐이다(AP-REC-001).
+
+`provider_idempotency_key`는 `REQUESTED`에서만 처음 기록한다. 키 없이 이미 다른 상태가 된 결제(오래 멈춘 수동 결제를 `FAILED`로 정리한 경우)에는 키를 붙이지 않고 승인도 보내지 않는다 — 붙이면 종결된 결제로 카드가 청구된다(AP-PAY-002).
 
 ### 5.4 `` `order`.status ``
 

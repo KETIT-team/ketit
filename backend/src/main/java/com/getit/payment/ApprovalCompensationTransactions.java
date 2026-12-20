@@ -65,7 +65,8 @@ public class ApprovalCompensationTransactions {
                         RefundCause.APPROVAL_COMPENSATION,
                         ProviderOrderIds.nextIdempotencyKey())));
 
-        matchingRepository.returnToSale(payment.getListingId());
+        // 실패로 정리된 뒤 다른 결제가 다시 잡은 매물이면 손대지 않는다(returnToSale 설명).
+        matchingRepository.returnToSale(payment.getListingId(), payment.getId());
         if (payment.getAgentId() != null) {
             // 이 전이가 없으면 에이전트가 영원히 PAYMENT_PENDING에 갇히고 지연 해지도
             // 끝나지 않는다(ERD §5.2).
