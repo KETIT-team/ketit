@@ -121,7 +121,7 @@ export default function OrderChatSummary({ orderId }: { orderId: number }) {
   const deadline = data ? deadlineLine(data, isBuyer) : null
   const penalty = data ? cancellationPenalty(data.totalAmount) : 0
   return <div className="grid w-full gap-4"><h1 className="sr-only">주문 상세</h1>
-    {loading && <LoadingState />}{!!error && <ChatError error={error} retry={() => void reload()} />}
+    {loading && <LoadingState />}{!!error && <ChatError error={error} title="주문 정보를 불러오지 못했어요." retry={() => void reload()} />}
     {data && <>
       {/* 무슨 티켓인지가 이 화면에 한 줄도 없었다. 구매 내역에서 들어오면 공연·좌석·금액이
           모두 사라져, 주문번호와 버튼만 남은 화면이 된다. */}

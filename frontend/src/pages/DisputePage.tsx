@@ -13,6 +13,9 @@ import UnsavedChangesGuard from '../features/common/UnsavedChangesGuard'
 import { createDispute, disputeToken, findOrderDispute, loadDisputeOrder } from '../features/disputes/workspace'
 import EvidencePicker from '../features/trade/EvidencePicker'
 
+/** 주문 상태 충돌(ORDER_NOT_MUTABLE)의 이 화면 문구. 공통 문구는 모든 주문 명령에 맞춘 말이라 여기서 덮는다. */
+const NOT_OPENABLE = '현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.'
+
 const reasons: { id: DisputeReason; label: string }[] = [
   { id: 'TICKET_NOT_DELIVERED', label: '기한 내 티켓 미전달' },
   { id: 'TICKET_INFO_MISMATCH', label: '티켓 정보 불일치' },
@@ -91,7 +94,7 @@ export default function DisputePage() {
       </div>
     </div>
   }
-  if (!canOpen) return <ErrorState error={new ApiError(409, 'ORDER_NOT_MUTABLE', '현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.')} title="문제 신고를 접수할 수 없어요." action={<Button variant="secondary" onClick={() => navigate(`/trade/${orderId}`)}>주문으로 돌아가기</Button>} />
+  if (!canOpen) return <ErrorState error={new Error(NOT_OPENABLE)} title="문제 신고를 접수할 수 없어요." action={<Button variant="secondary" onClick={() => navigate(`/trade/${orderId}`)}>주문으로 돌아가기</Button>} />
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -119,7 +122,7 @@ export default function DisputePage() {
     <EvidencePicker value={evidence} onChange={files => { setEvidence(files); setSubmitError(null) }} busy={busy} error={submitError instanceof ApiError && submitError.status === 422 ? submitError.userMessage : undefined} />
     <div className="rounded-md bg-soft p-4"><strong className="text-sm font-bold text-ink">관리자 분쟁 조정 절차</strong><p className="mt-1 text-xs leading-relaxed text-ink-secondary">제출 증빙·주문 정보·거래 채팅이 신고 사유를 명확히 뒷받침하면 전액 환불을 승인하고, 그렇지 않으면 환불을 거절합니다. 부분환불이나 자동 판정은 없습니다.</p></div>
     {validation && <p role="alert" className="rounded-md bg-orange-soft px-4 py-3 text-sm font-bold text-ink">{validation}</p>}
-    {!!submitError && !(submitError instanceof ApiError && submitError.status === 422) && <ErrorState error={submitError} title="문제 신고를 접수하지 못했어요." />}
+    {!!submitError && !(submitError instanceof ApiError && submitError.status === 422) && <ErrorState error={submitError instanceof ApiError && submitError.code === 'ORDER_NOT_MUTABLE' ? new Error(NOT_OPENABLE) : submitError} title="문제 신고를 접수하지 못했어요." />}
     <Button type="submit" busy={busy}>이 사유로 문제 신고 접수하기</Button>
     {(reason !== '' || description !== '' || evidence.length > 0) && <UnsavedChangesGuard saved={saved} />}
   </form>
