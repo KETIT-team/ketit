@@ -5,13 +5,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -24,9 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>아직 컨트롤러가 없으므로 열린 경로의 기대값은 200이 아니라 <b>404</b>다.
  * 중요한 것은 <b>401이 아니라는 것</b> — 시큐리티를 통과했다는 뜻이다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class PublicReadAccessTest {
 
     @Autowired

@@ -5,15 +5,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
@@ -27,9 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>모든 거절 케이스에서 {@code listing} 행이 생기지 않는 것까지 확인한다 — 인수조건이
  * 반복해서 "422이고 미생성"이라고 적기 때문이다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class ListingValidationTest {
 
     private static final long SELLER = 53001;

@@ -10,7 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.jayway.jsonpath.JsonPath;
@@ -18,9 +18,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -28,9 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * 최근 본 공연과 찜의 계약. 정본은 `PERF-VIEW-004`·`PERF-VIEW-007`·`PERF-VIEW-008`·`PERF-WISH-001~004`와
  * docs/api/performance-catalog-api.md다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class PerformanceShelfApiTest {
 
     private static final long USER = 59001L;

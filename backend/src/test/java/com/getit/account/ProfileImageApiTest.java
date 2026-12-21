@@ -8,28 +8,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
@@ -37,20 +29,11 @@ import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequ
 /**
  * 프로필 사진 계약. 정본은 docs/api/account-api.md와 {@code ACC-PROF-006}이다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class ProfileImageApiTest {
 
     private static final String DOMAIN = "@profile-image.test";
     private static final long OWNER = 8301L;
-    private static final Path IMAGE_DIR = tempDirectory();
-
-    @DynamicPropertySource
-    static void properties(DynamicPropertyRegistry registry) {
-        registry.add("app.user.image-dir", () -> IMAGE_DIR.toString());
-    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -225,13 +208,5 @@ class ProfileImageApiTest {
     private String profileImageKeyOf(long userId) {
         return jdbcClient.sql("SELECT profile_image_key FROM `user` WHERE id = :id")
                 .param("id", userId).query(String.class).optional().orElse(null);
-    }
-
-    private static Path tempDirectory() {
-        try {
-            return Files.createTempDirectory("getit-profile-image-test-").toAbsolutePath().normalize();
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        }
     }
 }

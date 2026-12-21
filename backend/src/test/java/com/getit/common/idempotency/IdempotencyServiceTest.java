@@ -3,15 +3,13 @@ package com.getit.common.idempotency;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
@@ -23,8 +21,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * <p>{@link IdempotencyService}의 모든 메서드가 {@code REQUIRES_NEW}라 테스트 트랜잭션으로
  * 롤백되지 않는다. 그래서 {@code @Transactional}을 붙이지 않고 매 테스트마다 직접 지운다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class IdempotencyServiceTest {
 
     private static final long OWNER = 1L;

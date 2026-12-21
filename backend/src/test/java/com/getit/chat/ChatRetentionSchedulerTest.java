@@ -2,7 +2,7 @@ package com.getit.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.time.Utc;
 import com.getit.contract.ChatRoomService;
 import com.getit.order.Order;
@@ -21,9 +21,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -36,9 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 이 컨텍스트에서는 스케줄러도 돈다. 테스트 데이터는 고정 시각 {@link #NOW} 기준이라 실제 시각으로
  * 도는 스케줄러가 먼저 지우지 않는다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class ChatRetentionSchedulerTest {
     static final long BUYER = 6801, SELLER = 6802, ADMIN = 6803;
     /** 기준 시각. DB·파기 판정 모두 이 값에서 센다. 실제 시각보다 뒤라 실제 스케줄러의 파기 대상이 아니다. */

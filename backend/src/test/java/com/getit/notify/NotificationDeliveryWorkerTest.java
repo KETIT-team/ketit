@@ -8,7 +8,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.account.SmsSender;
 import com.getit.common.time.Utc;
 import java.time.Instant;
@@ -16,11 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
  * 대기줄 일꾼. 정본은 {@code AP-NOTIFY-001~002}와 설계 §5.2~§5.3이다.
@@ -30,9 +26,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
  * <p>스케줄러 자동 실행을 끄고 {@code deliverDue()}를 직접 부른다 — 주기를 기다리면 테스트가
  * 느려지고 타이밍에 흔들린다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class NotificationDeliveryWorkerTest {
 
     private static final String DOMAIN = "@delivery.test";
@@ -48,7 +42,7 @@ class NotificationDeliveryWorkerTest {
     @Autowired
     private JdbcClient jdbcClient;
 
-    @MockitoBean
+    @Autowired
     private SmsSender smsSender;
 
     private NotificationDeliveryWorker worker;

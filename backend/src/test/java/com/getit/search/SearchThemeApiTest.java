@@ -18,7 +18,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import java.util.List;
@@ -27,12 +27,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -40,9 +36,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * SRCH-BOT-022~024·SRCH-FLT-011·PERF-SYNOP-003·004. 임베딩 작업은 다른 스레드에서 자기 연결로 DB를 읽는다.
  * 그래서 이 클래스는 트랜잭션으로 감싸지 않고 데이터를 커밋한다. 지우는 것은 다음 테스트 전의 {@code TestDatabase#reset()}이다.
  */
-@SpringBootTest(properties = "getit.search.synopsis-embedding.batch-size=1000")
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class SearchThemeApiTest {
 
     private static final long USER = 58001L;
@@ -56,9 +50,9 @@ class SearchThemeApiTest {
     @Autowired JwtTokenService tokens;
     @Autowired ThemeResolver themes;
     @Autowired SynopsisEmbeddingJob job;
-    @MockitoBean OpenAiSearchClient client;
-    @MockitoBean OpenAiEmbeddingClient embeddings;
-    @MockitoBean SearchChatRateLimit rateLimit;
+    @Autowired OpenAiSearchClient client;
+    @Autowired OpenAiEmbeddingClient embeddings;
+    @Autowired SearchChatRateLimit rateLimit;
 
     String authorization;
 
