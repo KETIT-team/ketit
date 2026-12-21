@@ -16,7 +16,6 @@ import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.imageio.ImageIO;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,13 +62,6 @@ class ProfileImageApiTest {
     private JwtTokenService tokenService;
 
     private String ownerToken;
-
-    @BeforeEach
-    @AfterEach
-    void clean() {
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
-    }
 
     @BeforeEach
     void setUp() {

@@ -11,7 +11,6 @@ import com.getit.performance.PerformanceCursorCodec.PerformanceCursor;
 import com.getit.performance.PerformanceCursorCodec.SessionCursor;
 import java.time.Instant;
 import java.time.LocalDate;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,14 +36,6 @@ class PerformanceCatalogApiTest {
 
     @Autowired
     private PerformanceCursorCodec cursorCodec;
-
-    @BeforeEach
-    void setUp() {
-        jdbcClient.sql("DELETE FROM listing WHERE seller_id = :seller").param("seller", SELLER).update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM `user` WHERE id = :seller").param("seller", SELLER).update();
-    }
 
     @Test
     @DisplayName("공연 목록은 기간 겹침을 필터링하고 시작일과 id 순으로 커서 페이지를 만든다")

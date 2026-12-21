@@ -8,7 +8,6 @@ import com.getit.common.time.Utc;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,7 +37,6 @@ class NotificationDeliveryRepositoryTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         jdbcClient.sql("""
                 INSERT INTO user (id, email, password_hash, nickname, encore_vibe_score,
                                   seller_status, role, point_balance, version,
@@ -46,12 +44,6 @@ class NotificationDeliveryRepositoryTest {
                 VALUES (:id, 'outbox@repo.test', 'x', '아웃박스', 50, 'ACTIVE', 'USER', 0, 0, :now, :now)
                 """)
                 .param("id", USER).param("now", Utc.toDb(Instant.now())).update();
-    }
-
-    @AfterEach
-    void cleanUp() {
-        jdbcClient.sql("DELETE FROM notification_delivery WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id = :u").param("u", USER).update();
     }
 
     @Test

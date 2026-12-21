@@ -84,20 +84,6 @@ class SettlementExecutionTest {
 
     @BeforeEach
     void setUp() {
-        // 자기 참조 FK가 있어 자식(조회 작업)을 먼저 지워야 한다.
-        jdbcClient.sql("DELETE FROM financial_operation WHERE parent_operation_id IS NOT NULL").update();
-        jdbcClient.sql("DELETE FROM financial_operation").update();
-        jdbcClient.sql("DELETE FROM dispute").update();
-        jdbcClient.sql("DELETE FROM settlement").update();
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM linked_account").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(BUYER, "buyer@getit.test", "구매자");
         insertUser(SELLER, "seller@getit.test", "판매자");
         accountId = insertVerifiedAccount(SELLER);

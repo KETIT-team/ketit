@@ -12,7 +12,6 @@ import com.getit.common.time.Utc;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.jayway.jsonpath.JsonPath;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -52,17 +51,6 @@ class NotificationApiTest {
     private String ownerToken;
     private String otherToken;
     private String adminToken;
-
-    @BeforeEach
-    @AfterEach
-    void clean() {
-        jdbcClient.sql("""
-                DELETE FROM notification
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
-    }
 
     @BeforeEach
     void setUp() {

@@ -63,20 +63,6 @@ class AgentApiTest {
 
     @BeforeEach
     void setUp() {
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        // source_agent_id는 agent를 자기참조하는 FK다. 부모가 자식보다 먼저 지워지면
-        // NO ACTION 제약에 걸리므로, 먼저 참조를 끊고 나서 지운다.
-        jdbcClient.sql("UPDATE agent SET source_agent_id = NULL").update();
-        jdbcClient.sql("DELETE FROM agent").update();
-        jdbcClient.sql("DELETE FROM payment_method").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM idempotency_record").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(OWNER, "owner@getit.test", "owner");
         insertUser(OTHER, "other@getit.test", "other");
 

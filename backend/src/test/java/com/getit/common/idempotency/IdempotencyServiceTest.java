@@ -42,7 +42,6 @@ class IdempotencyServiceTest {
 
     @BeforeEach
     void setUp() {
-        repository.deleteAll();
         // idempotency_record.owner_user_id가 user를 FK로 참조한다. 계정 영역 엔터티가 아직 없으므로
         // 스키마가 요구하는 최소 행만 직접 넣는다.
         jdbcClient.sql("""

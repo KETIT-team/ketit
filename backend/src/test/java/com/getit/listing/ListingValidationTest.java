@@ -8,7 +8,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,19 +42,7 @@ class ListingValidationTest {
 
     private String token;
 
-    /** 롤백 대신 지운다. 이유는 {@code ListingApiTest.cleanUp}과 같다(멱등 레코드가 따로 커밋된다). */
-    @AfterEach
-    void cleanUp() {
-        jdbc.sql("DELETE FROM idempotency_record WHERE owner_user_id = 53001").update();
-        jdbc.sql("DELETE FROM listing_dutch WHERE listing_id IN (SELECT id FROM listing WHERE seller_id = 53001)").update();
-        jdbc.sql("DELETE FROM listing WHERE seller_id = 53001").update();
-        jdbc.sql("DELETE FROM performance_session WHERE performance_id IN (53001,53002)").update();
-        jdbc.sql("DELETE FROM payment_method WHERE user_id = 53001").update();
-        jdbc.sql("DELETE FROM linked_account WHERE user_id = 53001").update();
-        jdbc.sql("DELETE FROM performance WHERE id IN (53001,53002)").update();
-        jdbc.sql("DELETE FROM `user` WHERE id = 53001").update();
-    }
-
+    /** 롤백 대신 비운다. 멱등 레코드가 따로 커밋된다({@code ListingApiTest}와 같다). */
     @BeforeEach
     void fixtures() {
         token = tokens.issueAccessToken(SELLER, Role.USER);

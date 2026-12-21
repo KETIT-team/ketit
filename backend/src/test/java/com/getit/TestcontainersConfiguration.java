@@ -33,7 +33,8 @@ import org.testcontainers.utility.DockerImageName;
  * {@code DELETE FROM} 정리는 <b>자기가 쓰는 테이블만</b> 지우므로 다른 클래스가 남긴 행은 못 치운다.
  * 실측: {@code PerformanceCatalogApiTest}의 {@code DELETE FROM performance}가 {@code AgentApiTest}가
  * 남긴 {@code agent} 행의 {@code fk_agent_performance}에 걸려 126개가 실패했다. 컨텍스트마다 DATABASE를
- * 주면 기존 정리 스크립트를 하나도 고치지 않고 격리가 유지된다.
+ * 주면 기존 정리 스크립트를 하나도 고치지 않고 격리가 유지된다. 같은 컨텍스트를 쓰는 클래스끼리는 여전히
+ * DATABASE를 공유하므로 테스트마다 {@link TestDatabaseResetListener}가 테이블 전체를 비운다.
  *
  * <p><b>왜 컨테이너를 빈으로 두지 않는가.</b> 공유 인스턴스를 {@code @ServiceConnection} 빈으로 두면 컨텍스트 하나가
  * 닫힐 때 스프링이 그것을 멈춰 남은 컨텍스트를 깨뜨린다. Boot는 reuse로 표시된 컨테이너만 파괴에서
@@ -115,6 +116,11 @@ public class TestcontainersConfiguration {
 				return MYSQL.getPassword();
 			}
 		};
+	}
+
+	@Bean
+	TestDatabase testDatabase(javax.sql.DataSource dataSource) {
+		return new TestDatabase(dataSource);
 	}
 
 	/** 접속 정보를 빈으로 준다. MySQL과 같은 이유다. */

@@ -46,8 +46,6 @@ class OutboxRelayWakeTest {
 
     @AfterEach
     void cleanUp() {
-        jdbcClient.sql("DELETE FROM notification_delivery WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id = :u").param("u", USER).update();
         amqpAdmin.purgeQueue(NotificationRabbitConfig.PUSH_QUEUE, true);
     }
 

@@ -37,14 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @TestPropertySource(properties = "getit.scheduling.enabled=false")
 class AuthApiTest {
 
-    /**
-     * 이 테스트만 쓰는 이메일 도메인.
-     *
-     * <p>스프링 컨텍스트가 캐시되어 테스트 클래스들이 같은 MySQL 컨테이너를 공유한다. 그래서
-     * {@code DELETE FROM `user`}로 통째로 지울 수 없다 — 다른 클래스가 남긴 주문·매물이
-     * {@code user}를 FK로 잡고 있고, 반대로 이쪽 세션 행이 남으면 그쪽 삭제가 깨진다.
-     * 도메인으로 자기 행만 골라 넣고 골라 지운다.
-     */
+    /** 이 테스트만 쓰는 이메일 도메인. */
     private static final String DOMAIN = "@auth.test";
 
     /**
@@ -75,18 +68,8 @@ class AuthApiTest {
 
     @BeforeEach
     @AfterEach
-    void clean() {
+    void resetStub() {
         stub().reset();
-        // 발급 속도 제한이 3분 창의 행 수를 세므로 자기 대역을 매번 지운다.
-        jdbcClient.sql("DELETE FROM phone_verification WHERE phone_number LIKE :prefix")
-                .param("prefix", PHONE_PREFIX + "%").update();
-        // 뒤에도 지운다 — 남긴 user_session이 다른 클래스의 user 삭제를 FK로 막는다.
-        jdbcClient.sql("""
-                DELETE FROM user_session
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
     }
 
     // ---- 가입 -----------------------------------------------------------
@@ -751,7 +734,7 @@ class AuthApiTest {
         return until.plusMinutes(1).toHours();
     }
 
-    /** 이 테스트가 만든 회원만 센다. 다른 클래스의 회원이 같은 DB에 있을 수 있다. */
+    /** 이 테스트가 만든 회원만 센다. */
     private long countUsers() {
         return jdbcClient.sql("SELECT COUNT(*) FROM `user` WHERE email LIKE :domain")
                 .param("domain", "%" + DOMAIN).query(Long.class).single();
