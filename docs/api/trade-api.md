@@ -119,6 +119,7 @@
 - **재생은 `version`·상태 검사보다 앞선다.** 따라서 이미 성공한 요청의 재전송은 `VERSION_CONFLICT`나 상태 충돌이 아니라 원 응답을 받는다.
 - 같은 키의 요청이 아직 처리 중이면 `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`다. 클라이언트는 잠시 후 같은 키로 재시도한다. 처리 중 표시가 **5분**을 넘기면 처리 도중 죽은 요청이 남긴 것으로 보고 같은 지문의 새 요청이 이어받는다(다른 지문은 여전히 `IDEMPOTENCY_KEY_REUSED`). 5분은 가장 긴 요청(제공자 호출 연결 5초 + 응답 15초, 확정 재시도)보다 압도적으로 길게 잡은 값이다.
 - **2xx와 4xx 응답만 저장한다.** 5xx와 미확정(`PROVIDER_RESULT_UNKNOWN`) 응답은 저장하지 않는다. 같은 키로 다시 들어온 요청은 저장된 응답이 없으므로 핸들러를 다시 타지만, 그때 이미 존재하는 `financial_operation` 마커를 발견하고 **조회 전용 복구 경로로만** 진행한다(§1.7). 수동·제안가 결제는 `provider_order_id`(= `Idempotency-Key`)로 첫 요청이 만든 결제를 찾는다(`POST /api/listings/{listingId}/purchase`의 멱등 동작). 미확정 응답이 mutation 재전송을 유발하는 경로는 없다.
+- `Idempotency-Key`를 보내는 JSON 요청의 본문은 1MB까지다. 넘으면 지문을 만들지 않고 `413 PAYLOAD_TOO_LARGE`다.
 - `Idempotency-Key`는 최대 200자 문자열이다. 필수인 엔드포인트에서 누락하면 `400 MALFORMED_REQUEST`(`code = IDEMPOTENCY_KEY_REQUIRED`)다.
 
 ### 1.6 `version` / `Idempotency-Key` 요구 매트릭스
