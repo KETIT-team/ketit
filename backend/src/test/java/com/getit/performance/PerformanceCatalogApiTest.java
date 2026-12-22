@@ -1,5 +1,7 @@
 package com.getit.performance;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -7,10 +9,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.TestcontainersConfiguration;
+import com.getit.common.error.ApiException;
 import com.getit.performance.PerformanceCursorCodec.PerformanceCursor;
 import com.getit.performance.PerformanceCursorCodec.SessionCursor;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -37,6 +41,9 @@ class PerformanceCatalogApiTest {
 
     @Autowired
     private PerformanceCursorCodec cursorCodec;
+
+    @Autowired
+    private PerformanceSeatZoneService seatZoneService;
 
     @BeforeEach
     void setUp() {
@@ -77,6 +84,21 @@ class PerformanceCatalogApiTest {
                 .andExpect(jsonPath("$.items[0].id").value(102))
                 .andExpect(jsonPath("$.nextCursor").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.hasNext").value(false));
+    }
+
+    @Test
+    @DisplayName("검색어의 %와 _는 글자 그대로 찾는다")
+    void wildcardCharactersInQueryAreLiteral() throws Exception {
+        insertPerformance(101, "100% 라이브", "뮤지컬", "블루스퀘어", "2026-09-01", "2026-09-30", false, "{}");
+        insertPerformance(102, "다른 공연", "연극", "대학로", "2026-09-01", "2026-09-30", false, "{}");
+
+        mockMvc.perform(get("/api/performances").param("q", "%"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(101));
+        mockMvc.perform(get("/api/performances").param("q", "_"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
     }
 
     @Test
@@ -277,6 +299,16 @@ class PerformanceCatalogApiTest {
                 .andExpect(jsonPath("$.zones[0]").value("R석"))
                 .andExpect(jsonPath("$.zones[1]").value("S석"))
                 .andExpect(jsonPath("$.zones[2]").value("VIP석"));
+    }
+
+    @Test
+    @DisplayName("대소문자만 다른 구역명도 중복이다 — 저장하다 실패하지 않고 입력 오류로 알린다")
+    void seatZonesDifferingOnlyInCaseAreDuplicates() {
+        insertPerformance(404, "구역 중복 공연", null, null, "2099-01-01", "2099-12-31", false, "{}");
+
+        assertThatThrownBy(() -> seatZoneService.replace(404, List.of("A구역", "a구역")))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("VALIDATION_FAILED"));
+        assertThat(seatZoneService.replace(404, List.of("A구역", "B구역")).zones()).containsExactly("A구역", "B구역");
     }
 
     private void insertSeatListing(long sessionId, int floor, String zone, String status) {

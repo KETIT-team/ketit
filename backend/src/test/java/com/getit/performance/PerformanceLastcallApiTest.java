@@ -363,6 +363,10 @@ class PerformanceLastcallApiTest {
                 .andExpect(status().isUnprocessableEntity());
         mockMvc.perform(get("/api/performances/lastcall").param("from", "2026-13-01"))
                 .andExpect(status().isUnprocessableEntity());
+        // ISO 파서는 네 자리를 넘는 연도도 받는다. 거기에 하루를 더하면 넘쳐서 500이 났다.
+        mockMvc.perform(get("/api/performances/lastcall")
+                        .param("from", "2026-10-01").param("to", "+999999999-12-31"))
+                .andExpect(status().isUnprocessableEntity());
         mockMvc.perform(get("/api/performances/lastcall")
                         .param("from", "2026-10-31").param("to", "2026-10-01"))
                 .andExpect(status().isUnprocessableEntity());

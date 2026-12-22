@@ -97,7 +97,7 @@ public interface PerformanceRepository extends JpaRepository<Performance, Long> 
     @Query("""
             SELECT p
             FROM Performance p
-            WHERE (:q IS NULL OR LOWER(p.title) LIKE LOWER(CONCAT('%', :q, '%')))
+            WHERE (:q IS NULL OR LOWER(p.title) LIKE LOWER(CONCAT('%', :q, '%')) ESCAPE '!')
               AND (:genre IS NULL OR p.genre = :genre)
               AND (:startsFrom IS NULL OR p.endsOn >= :startsFrom)
               AND (:startsTo IS NULL OR p.startsOn <= :startsTo)
