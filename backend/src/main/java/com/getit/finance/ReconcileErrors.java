@@ -7,7 +7,7 @@ import org.springframework.http.HttpStatus;
  * 관리자 대사의 도메인 오류. 정본은 docs/api/trade-api.md §5다.
  *
  * <p>{@code VERSION_REQUIRED}·{@code VERSION_CONFLICT}는 {@code ErrorCode}에 이미 있으므로
- * 여기서 다시 만들지 않는다. 대상별 "대사 대상이 아니다" 셋만 둔다.
+ * 여기서 다시 만들지 않는다. 대상별 "없다"와 "대사 대상이 아니다"만 둔다.
  */
 public final class ReconcileErrors {
 
@@ -45,5 +45,14 @@ public final class ReconcileErrors {
     public static ApiException refundNotReviewable() {
         return ApiException.of(HttpStatus.CONFLICT, "REFUND_NOT_REVIEWABLE",
                 "확인 대기 상태인 환불만 판정할 수 있습니다.");
+    }
+
+    public static ApiException penaltyNotFound() {
+        return ApiException.of(HttpStatus.NOT_FOUND, "PENALTY_NOT_FOUND", "페널티를 찾을 수 없습니다.");
+    }
+
+    public static ApiException penaltyNotReviewable() {
+        return ApiException.of(HttpStatus.CONFLICT, "PENALTY_NOT_REVIEWABLE",
+                "확인 대기 상태인 페널티만 판정할 수 있습니다.");
     }
 }

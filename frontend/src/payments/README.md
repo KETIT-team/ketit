@@ -63,12 +63,11 @@
 
 - 확정: `GET /api/admin/disputes`가 `dispute.version`과 `orderVersion`을 제공하고 상세·보호 증빙 조회로 이어진다.
 
-### 정산·환불
+### 정산·환불·페널티
 
-- 명령 계약만 확정: `POST /api/admin/settlements/{settlementId}/reconcile`, `POST /api/admin/refunds/{refundId}/reconcile`.
-- **조회 경로 미확정**: `REVIEW_REQUIRED` 정산·환불을 발견하고 `settlementId`·`refundId` 및 `orderVersion`을 얻을 관리자 목록 API가 문서와 서버 구현에 없다. 알려진 주문 ID를 전제로 한 주문 상세만으로는 전역 작업 큐를 만들 수 없다.
-- **식별자 설명 충돌**: `trade-api.md` §1.13은 `refund REVIEW_REQUIRED`에 `operationRef`를 적지만, 같은 문서 §1.7·§4.3은 환불이 토스 경계라 `financial_operation`을 사용하지 않는다고 확정한다. 환불 화면은 정본 수정 전까지 `operationRef`를 가정하지 않는다.
-- 정산은 SSAFY 경계이므로 관리자에게 안전한 내부 참조인 `operationRef`가 필요하다. 기관거래고유번호·제공자 거래 ID·내부 비밀값은 노출하지 않는다.
+- 확정: `GET /api/admin/{settlements,refunds,penalties}/review-required`가 판정에 필요한 번호와 `orderVersion`(주문이 없는 승인 보상 환불은 `listingVersion`)을 준다.
+- 확정: `POST /api/admin/{settlements,refunds,penalties}/{id}/reconcile`은 그 `version`, `outcome`, `note`와 `Idempotency-Key`를 받는다. 실패로 확정한 환불은 `POST /api/admin/refunds/{refundId}/retry`로 다시 연다.
+- 정산만 SSAFY 경계라 내부 참조인 `operationRef`를 준다. 환불과 페널티는 토스 경계라 없다. 기관거래고유번호·제공자 거래 ID·내부 비밀값은 노출하지 않는다.
 
 정본 소유자가 조회 경로와 응답 필드를 확정하기 전에는 관리자 정산·환불 큐를 구현하지 않는다.
 
@@ -84,7 +83,7 @@
 - [ ] 실제 토스 테스트 결제로 `paymentKey`·`orderId`·`amount` 왕복을 검증한다.
 - [x] 동시 포인트 사용 두 요청의 `POINTS_INSUFFICIENT`와 최종 잔액을 서버 통합 테스트로 검증한다(`PointPurchaseFlowTest`).
 - [x] 판매자 카드 해지 정책을 정했다 — 판매가 끝나기 전에는 마지막 카드를 해지할 수 없다(`PaymentMethodApiTest`).
-- [ ] 관리자 정산·환불 조회 경로와 식별자 계약을 정본 소유자가 확정한다.
+- [x] 관리자 정산·환불·페널티 조회 경로와 식별자 계약을 정했다(`docs/api/trade-api.md` §5, `AdminReconciliationApiTest`).
 
 ## 7. 검증 기록
 

@@ -1,11 +1,13 @@
 package com.getit.refund;
 
 import com.getit.payment.PaymentStatus;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -13,6 +15,11 @@ public interface CancellationPenaltyRepository extends JpaRepository<Cancellatio
 
     /** 판매자 취소 또는 판매자 귀책 분쟁 환불로 종결된 주문당 정확히 하나({@code ux_cancellation_penalty_order}). */
     Optional<CancellationPenalty> findByOrderId(Long orderId);
+
+    /** 관리자 판정이 상태를 다시 볼 때 쓴다. 잠그지 않으면 늦게 쓴 관리자가 앞의 판정을 덮는다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from CancellationPenalty p where p.id = :id")
+    Optional<CancellationPenalty> findByIdForUpdate(@Param("id") Long id);
 
     /**
      * 청구를 집어 갈 페널티.

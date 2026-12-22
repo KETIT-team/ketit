@@ -43,9 +43,13 @@
   - [GET /api/admin/payments/review-required](#get-apiadminpaymentsreview-required)
   - [POST /api/admin/payments/{paymentId}/reconcile](#post-apiadminpaymentspaymentidreconcile)
   - [POST /api/admin/disputes/{disputeId}/resolve](#post-apiadmindisputesdisputeidresolve)
+  - [GET /api/admin/settlements/review-required](#get-apiadminsettlementsreview-required)
   - [POST /api/admin/settlements/{settlementId}/reconcile](#post-apiadminsettlementssettlementidreconcile)
+  - [GET /api/admin/refunds/review-required](#get-apiadminrefundsreview-required)
   - [POST /api/admin/refunds/{refundId}/reconcile](#post-apiadminrefundsrefundidreconcile)
   - [POST /api/admin/refunds/{refundId}/retry](#post-apiadminrefundsrefundidretry)
+  - [GET /api/admin/penalties/review-required](#get-apiadminpenaltiesreview-required)
+  - [POST /api/admin/penalties/{penaltyId}/reconcile](#post-apiadminpenaltiespenaltyidreconcile)
 - [6. 추적성](#6-추적성)
 
 ## 0. 표기 규약과 범위
@@ -133,9 +137,9 @@
 | 매물 등록(`POST /api/listings`) | 없음(새 행) | 필수 — 외부 호출은 없지만 응답을 못 받은 재시도가 매물을 두 건 만든다 | LIST-REG-009 |
 | 매물 구매·제안가 결제 | 없음 | 필수 | AP-PAY-009 |
 | settlement 또는 refund를 만드는 명령 | 소유 `order`의 `version` 필수 | 필수 | Frozen Contracts |
-| 금융 대사(payment·settlement·refund reconcile) | **소유 애그리게이트 루트의 `version` 필수(stale-read 가드)** | 필수 | Frozen Contracts, AP-REC-001·AP-ORDER-008 |
+| 금융 대사(payment·settlement·refund·페널티 reconcile) | **소유 애그리게이트 루트의 `version` 필수(stale-read 가드)** | 필수 | Frozen Contracts, AP-REC-001·AP-ORDER-008 |
 
-`payment`·`settlement`·`refund`는 `version`이 없으므로, 대사 명령은 그 금융 행이 매달린 **소유 애그리게이트 루트**(`` `order` `` 또는 `listing`)의 `version`을 함께 받는다. 목적은 그 행을 잠그는 것이 아니라 **관리자가 낡은 화면을 보고 판정하는 것을 막는 stale-read 가드**다. 값이 다르면 관리자가 본 뒤 무언가 바뀐 것이므로 `409 VERSION_CONFLICT`로 되돌려 다시 읽게 한다.
+`payment`·`settlement`·`refund`·`cancellation_penalty`는 `version`이 없으므로, 대사 명령은 그 금융 행이 매달린 **소유 애그리게이트 루트**(`` `order` `` 또는 `listing`)의 `version`을 함께 받는다. 목적은 그 행을 잠그는 것이 아니라 **관리자가 낡은 화면을 보고 판정하는 것을 막는 stale-read 가드**다. 값이 다르면 관리자가 본 뒤 무언가 바뀐 것이므로 `409 VERSION_CONFLICT`로 되돌려 다시 읽게 한다.
 
 | 대사 대상 | 요구 필드 | 애그리게이트 루트 | 루트 `version` 증가 여부 |
 |---|---|---|---|
@@ -143,6 +147,7 @@
 | `settlement` | `orderVersion` | `settlement.order_id`의 `` `order` `` | **증가하지 않음** — 주문은 `CONFIRMED`에 머물고 값은 확인(assert)에만 쓴다 |
 | `refund` (`order_id` non-null) | `orderVersion` | `refund.order_id`의 `` `order` ``(`CANCELLED`/`REFUNDED`로 전이) | 증가(루트가 실제로 전이) |
 | `refund` (`cause = APPROVAL_COMPENSATION`, `order_id` NULL) | `listingVersion` | `payment.listing_id`의 `listing`(`AVAILABLE`로 전이) | 증가(루트가 실제로 전이) |
+| `cancellation_penalty` | `orderVersion` | `cancellation_penalty.order_id`의 `` `order` `` | **증가하지 않음** — 페널티는 환불·주문과 독립이고(`ESCROW-PT-001`) 값은 확인에만 쓴다 |
 
 `payment` 대사는 `listing`과 함께 `agent`도 전이시키지만 `agentVersion`은 요구하지 않는다. 그 에이전트는 `PAYMENT_PENDING`이라 사용자 변경 경로가 모두 막혀 있고(`409 AGENT_NOT_MUTABLE`), 유일한 경쟁자인 매칭·복구 경로는 같은 매물 행 잠금을 지나므로 `listingVersion` 가드가 그 경쟁까지 덮는다. 토큰을 하나 더 요구할 실익이 없다.
 
@@ -324,7 +329,8 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | `refund` | `UNKNOWN` | `AWAITING_RESULT` | 위 | 없음(내부 대사) | 내부 |
 | `refund` | `SUCCEEDED` | `SUCCEEDED` | 위 + `completedAt` | 없음 | — |
 | `refund` | `FAILED` | `FAILED` | 위 | 관리자가 취소 거절 사유 확인 후 재시도(새 `provider_idempotency_key`, `POST /api/admin/refunds/{refundId}/retry`) | 관리자 |
-| `refund` | `REVIEW_REQUIRED` | `UNDER_REVIEW` | 위 + `operationRef`(ADMIN) | 관리자 대사 | `ADMIN` |
+| `refund` | `REVIEW_REQUIRED` | `UNDER_REVIEW` | 위 | 관리자 대사 | `ADMIN` |
+| `cancellation_penalty` | `REVIEW_REQUIRED` | `UNDER_REVIEW` | §5 확인 대기 페널티 목록의 필드(ADMIN) | 관리자 대사 | `ADMIN` |
 | `financial_operation` | `PREPARED`·`STARTED`·`UNKNOWN` | 노출하지 않음 | — | 내부 복구 | 내부 |
 | `financial_operation` | `REVIEW_REQUIRED` | `UNDER_REVIEW`(ADMIN) | `operationRef`, `ownerType`, `operationType`, `status`, `createdAt`, `updatedAt` | 관리자 대사 | `ADMIN` |
 | `financial_operation` | `SUCCEEDED`·`FAILED` | `SUCCEEDED`·`FAILED`(ADMIN) | 위 | 없음 | — |
@@ -2023,7 +2029,9 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
       "paymentId": 33012,
       "state": "UNDER_REVIEW",
       "path": "AUTOMATIC",
+      "performanceTitle": "뮤지컬 〈시카고〉",
       "buyerId": 4021,
+      "buyerNickname": "앞열헌터",
       "listingId": 5120,
       "listingStatus": "PAYMENT_PENDING",
       "listingVersion": 3,
@@ -2068,7 +2076,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 }
 ```
 
-`outcome`은 `SUCCEEDED` 또는 `FAILED`뿐이다. 그 외 값은 422 `VALIDATION_FAILED`다. `note`는 1–500자 필수이며 감사 기록이다.
+`outcome`은 `SUCCEEDED` 또는 `FAILED`뿐이다. 그 외 값은 422 `VALIDATION_FAILED`다. `note`는 1–500자 필수이며 저장하지 않고 판정한 관리자 번호와 함께 감사 로그에 남긴다. 정산·환불·페널티 판정도 같다.
 
 응답 `200 OK` — `outcome = SUCCEEDED`
 
@@ -2218,6 +2226,56 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 - **요구사항**: AP-ORDER-006, AP-ORDER-007, AP-ORDER-008, AP-PAY-011, AP-MATCH-005, AP-NOTIFY-001, ESCROW-DISPUTE-007, ESCROW-PT-004
 
+### GET /api/admin/settlements/review-required
+
+관리자 확인이 필요한 정산 목록을 조회한다.
+
+- **액터**: `ADMIN`
+- **소유 조건**: 없음(관리자 전역 조회)
+- **쿼리**: `cursor`, `limit`(기본 20, 최대 100)
+- **정렬**: `updated_at ASC, id ASC`(오래 기다린 건 먼저)
+
+응답 `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "settlementId": 771,
+      "state": "UNDER_REVIEW",
+      "reason": "RESULT_UNKNOWN",
+      "operationRef": 90112,
+      "orderId": 9107,
+      "orderStatus": "CONFIRMED",
+      "orderVersion": 2,
+      "performanceTitle": "뮤지컬 〈시카고〉",
+      "sellerId": 3307,
+      "sellerNickname": "막공지기",
+      "amount": 213000,
+      "waitingSince": "2026-08-30T09:01:12+09:00"
+    }
+  ],
+  "nextCursor": null,
+  "hasNext": false
+}
+```
+
+- `reason`은 관리자가 무엇을 확인해야 하는지 가르는 값이다. 저장된 상태가 아니라 가장 최근 `ACCOUNT_TRANSFER` 작업에서 파생하며, 제공자 거절 코드는 싣지 않는다(§1.8).
+
+| `reason` | 파생 조건 | 뜻 |
+|---|---|---|
+| `RESULT_UNKNOWN` | 작업이 있고 `FAILED`가 아니다 | 이체를 보냈지만 결과를 모른다. **이미 나갔을 수 있으니 거래 내역을 확인하기 전에 실패로 확정하지 않는다** |
+| `RETRY_EXHAUSTED` | 작업이 `FAILED`다 | 은행이 매번 거절했다. 나간 돈이 없다 |
+| `ACCOUNT_MISSING` | 작업이 없다 | 보낼 인증 계좌를 찾지 못했다. 나간 돈이 없다 |
+
+- `operationRef`는 그 `ACCOUNT_TRANSFER` 작업의 `financial_operation.id`다(§1.8). `ACCOUNT_MISSING`이면 `null`이다.
+- `orderVersion`은 아래 대사 명령에 그대로 넣는 값이다(§1.6).
+- `waitingSince`는 확인 대기가 된 시각(`settlement.updated_at`)이다.
+
+조회 전용이므로 상태 변경과 제공자 호출이 없다. 오류: 401, 403 `FORBIDDEN`, 400 `MALFORMED_REQUEST`, 422 `VALIDATION_FAILED`.
+
+- **요구사항**: AP-REC-001, AP-ORDER-008
+
 ### POST /api/admin/settlements/{settlementId}/reconcile
 
 `REVIEW_REQUIRED` 정산을 성공 또는 실패로 확정한다.
@@ -2265,6 +2323,52 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 - **요구사항**: AP-REC-001, AP-ORDER-004, AP-ORDER-008
 
+### GET /api/admin/refunds/review-required
+
+관리자가 손대야 끝나는 환불 목록을 조회한다. 확인 대기(`REVIEW_REQUIRED`)와, 실패로 확정돼 재시도를 기다리는 건(`FAILED`)이 함께 나온다 — 둘 다 구매자 돈이 묶여 있고 스스로 풀리지 않는다.
+
+- **액터**: `ADMIN`
+- **소유 조건**: 없음(관리자 전역 조회)
+- **쿼리**: `cursor`, `limit`(기본 20, 최대 100)
+- **정렬**: `updated_at ASC, id ASC`(오래 기다린 건 먼저)
+
+응답 `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "refundId": 512,
+      "state": "UNDER_REVIEW",
+      "cause": "SELLER_CANCEL",
+      "orderId": 9107,
+      "orderStatus": "REFUND_PENDING",
+      "orderVersion": 1,
+      "listingId": 5120,
+      "listingVersion": null,
+      "settlementState": null,
+      "performanceTitle": "뮤지컬 〈시카고〉",
+      "buyerId": 4021,
+      "buyerNickname": "앞열헌터",
+      "amount": 213000,
+      "waitingSince": "2026-08-30T09:12:40+09:00"
+    }
+  ],
+  "nextCursor": null,
+  "hasNext": false
+}
+```
+
+- `state`가 `UNDER_REVIEW`면 아래 reconcile, `FAILED`면 retry가 다음 행동이다.
+- 승인 보상 환불(`APPROVAL_COMPENSATION`)은 주문이 없어 `orderId`·`orderStatus`·`orderVersion`이 `null`이고 `listingVersion`이 채워진다. 그 밖에는 반대다. 채워진 `version`을 그대로 명령에 넣는다(§1.6).
+- `settlementState`는 그 주문의 정산 상태이고 정산 행이 없으면 `null`이다. 정산을 이미 보낸 주문의 환불(ERD §5.6 `(신규) → REVIEW_REQUIRED`)은 환불하면 플랫폼이 두 번 내므로 판매자 회수와 함께 정해야 한다 — 그 구분을 위해 싣는다.
+- `waitingSince`는 지금 상태가 된 시각(`refund.updated_at`)이다.
+- `refund`는 `financial_operation`을 쓰지 않으므로 `operationRef`가 없고, 제공자 식별자도 싣지 않는다(§1.7·§1.8).
+
+조회 전용이므로 상태 변경과 제공자 호출이 없다. 오류: 401, 403 `FORBIDDEN`, 400 `MALFORMED_REQUEST`, 422 `VALIDATION_FAILED`.
+
+- **요구사항**: AP-REC-001, AP-ORDER-008, AP-PAY-011
+
 ### POST /api/admin/refunds/{refundId}/reconcile
 
 `REVIEW_REQUIRED` 환불을 성공 또는 실패로 확정한다.
@@ -2272,7 +2376,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 - **액터**: `ADMIN`
 - **소유 조건**: 없음
 - **헤더**: `Authorization` 필수, `Idempotency-Key` 필수(스코프 `REFUND:512`)
-- **`version`**: `order_id`가 non-null이면 `orderVersion` 필수, `cause = APPROVAL_COMPENSATION`(주문 없음)이면 `listingVersion` 필수(§1.6). `listingVersion`은 `GET /api/payments/{paymentId}`의 관리자 응답 또는 `GET /api/admin/payments/review-required` 목록에서 읽는다.
+- **`version`**: `order_id`가 non-null이면 `orderVersion` 필수, `cause = APPROVAL_COMPENSATION`(주문 없음)이면 `listingVersion` 필수(§1.6). 두 값 모두 `GET /api/admin/refunds/review-required` 목록에서 읽는다.
 
 요청 — 주문이 있는 환불
 
@@ -2396,6 +2500,93 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 - **요구사항**: AP-ORDER-007, AP-ORDER-008, AP-PAY-011
 
+### GET /api/admin/penalties/review-required
+
+관리자 확인이 필요한 판매자 페널티 목록을 조회한다. 판매자 취소와 판매자 귀책 분쟁 환불(`ESCROW-PT-004`)의 페널티가 함께 나온다.
+
+- **액터**: `ADMIN`
+- **소유 조건**: 없음(관리자 전역 조회)
+- **쿼리**: `cursor`, `limit`(기본 20, 최대 100)
+- **정렬**: `updated_at ASC, id ASC`(오래 기다린 건 먼저)
+
+응답 `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "penaltyId": 61,
+      "state": "UNDER_REVIEW",
+      "orderId": 9107,
+      "orderStatus": "CANCELLED",
+      "orderVersion": 2,
+      "performanceTitle": "뮤지컬 〈시카고〉",
+      "sellerId": 3307,
+      "sellerNickname": "막공지기",
+      "buyerId": 4021,
+      "buyerNickname": "앞열헌터",
+      "amount": 21300,
+      "waitingSince": "2026-08-30T09:22:00+09:00"
+    }
+  ],
+  "nextCursor": null,
+  "hasNext": false
+}
+```
+
+- `buyerId`는 청구가 성공으로 확정되면 포인트를 받는 회원이다(`ESCROW-PT-003`).
+- `waitingSince`는 확인 대기가 된 시각(`cancellation_penalty.updated_at`)이다. 제공자 식별자는 싣지 않는다(§1.8).
+
+조회 전용이므로 상태 변경과 제공자 호출이 없다. 오류: 401, 403 `FORBIDDEN`, 400 `MALFORMED_REQUEST`, 422 `VALIDATION_FAILED`.
+
+- **요구사항**: AP-REC-001, ESCROW-PT-002
+
+### POST /api/admin/penalties/{penaltyId}/reconcile
+
+`REVIEW_REQUIRED` 페널티를 성공 또는 실패로 확정한다.
+
+- **액터**: `ADMIN`
+- **소유 조건**: 없음
+- **헤더**: `Authorization` 필수, `Idempotency-Key` 필수(스코프 `PENALTY:61`)
+- **`version`**: `orderVersion` 필수(§1.6 — 소유 `order`의 `version`)
+
+요청
+
+```json
+{
+  "orderVersion": 2,
+  "outcome": "SUCCEEDED",
+  "note": "결제사 콘솔에서 판매자 카드 청구 21,300원 승인을 확인했습니다."
+}
+```
+
+응답 `200 OK`
+
+```json
+{
+  "penaltyId": 61,
+  "state": "SUCCEEDED",
+  "amount": 21300,
+  "order": { "id": 9107, "status": "CANCELLED", "version": 2 },
+  "completedAt": "2026-08-30T10:02:00+09:00"
+}
+```
+
+상태·version 선행조건
+
+- `cancellation_penalty.status = 'REVIEW_REQUIRED'`여야 한다. 그 외는 409 `PENALTY_NOT_REVIEWABLE`이다. 행을 잠근 뒤 다시 보므로 두 관리자가 동시에 판정하면 늦은 쪽이 이 409를 받는다.
+- `orderVersion` 불일치는 409 `VERSION_CONFLICT`다.
+
+부수 효과
+
+- `SUCCEEDED`: 한 트랜잭션에서 페널티 `SUCCEEDED`, 구매자 포인트 적립(`point_transaction` `PENALTY_COMPENSATION`, 청구액 전액), 구매자 알림을 기록한다. 자동으로 확인됐을 때와 같은 결과다(`ESCROW-PT-003`).
+- `FAILED`: 페널티 `FAILED`만 기록한다. 포인트 적립도 알림도 없다.
+- **판매자 카드를 새로 청구하지 않는다.** 주문·환불·`version`도 바뀌지 않는다(`ESCROW-PT-001`). 확정 근거는 관리자가 제공자 콘솔 등에서 확보한다.
+
+오류: 403 `FORBIDDEN`, 404 `PENALTY_NOT_FOUND`, 409 `PENALTY_NOT_REVIEWABLE`, 409 `VERSION_CONFLICT`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_FAILED`, 400 `VERSION_REQUIRED`, 400 `IDEMPOTENCY_KEY_REQUIRED`.
+
+- **요구사항**: AP-REC-001, ESCROW-PT-002, ESCROW-PT-003
+
 ---
 
 ## 6. 추적성
@@ -2434,6 +2625,10 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 28 | `POST /api/automatic-purchases/{agentId}/hide` | USER | AP-REG-011 |
 | 29 | `POST /api/automatic-purchases/hide-ended` | USER | AP-REG-011 |
 | 30 | `POST /api/admin/refunds/{refundId}/retry` | ADMIN | AP-ORDER-007, AP-ORDER-008, AP-PAY-011 |
+| 31 | `GET /api/admin/settlements/review-required` | ADMIN | AP-REC-001, AP-ORDER-008 |
+| 32 | `GET /api/admin/refunds/review-required` | ADMIN | AP-REC-001, AP-ORDER-008, AP-PAY-011 |
+| 33 | `GET /api/admin/penalties/review-required` | ADMIN | AP-REC-001, ESCROW-PT-002 |
+| 34 | `POST /api/admin/penalties/{penaltyId}/reconcile` | ADMIN | AP-REC-001, ESCROW-PT-002, ESCROW-PT-003 |
 
 ### 6.2 내부 트리거(엔드포인트 없음)
 
@@ -2544,6 +2739,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 19 `POST /api/admin/payments/{paymentId}/reconcile` | `payment` | `GET /v1/payments/orders/{orderId}`(근거 조회만, 새 승인 없음) | — | AP-REC-001 | SEQ-07 |
 | 22 `POST /api/orders/{orderId}/cancel` 이후 취소(내부) | `refund` | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 같은 `provider_idempotency_key` 재시도(1차), 결제 조회(보조) | AP-ORDER-005, AP-ORDER-007, AP-PAY-011 | SEQ-15 |
 | 22 `POST /api/orders/{orderId}/cancel` 이후 페널티 청구(내부, 2026-09-01 신설) | `cancellation_penalty` | `POST /v1/billing/{billingKey}`(빌링 승인, 자동구매 승인과 같은 API) | 같은 `provider_idempotency_key` 재시도(1차), `GET /v1/payments/orders/{orderId}` 조회(보조) | ESCROW-PT-001, ESCROW-PT-002, ESCROW-PT-003 | — |
+| 34 `POST /api/admin/penalties/{penaltyId}/reconcile` | `cancellation_penalty` | 없음(새 청구 없음. 근거는 제공자 콘솔) | — | AP-REC-001, ESCROW-PT-002 | — |
 | 24 `BUYER_WON` 이후 취소(내부) | `refund` | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 동일 | AP-ORDER-006, AP-ORDER-007, AP-PAY-011 | SEQ-15 |
 | 승인 후 확정 실패 보상 취소(내부) | `refund`(`order_id` NULL) | `POST /v1/payments/{paymentKey}/cancel`(카드 취소) | 동일 | AP-PAY-008 | SEQ-08 |
 | 환불 `UNKNOWN` 복구(내부) | `refund` | 결제 조회(`GET /v1/payments/orders/{orderId}` 또는 `GET /v1/payments/{paymentKey}`) | 판별되면 확정, 안 되면 `REVIEW_REQUIRED` | AP-ORDER-008 | SEQ-15, SEQ-08(보상 환불) |

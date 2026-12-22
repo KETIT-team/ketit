@@ -1080,7 +1080,7 @@ erDiagram
 | `created_at` | `DATETIME(6)` | NOT NULL | — | — | 본인·ADMIN | 판매자 취소 또는 분쟁 판정 트랜잭션 시각 |
 | `updated_at` | `DATETIME(6)` | NOT NULL | — | `ix_cancellation_penalty_recovery` | 비노출 | 갱신 시각 |
 
-`payment`를 재사용하지 않는 이유: `payment`는 "구매자가 매물에 결제"라는 의미로 `listing_id`·`buyer_id`가 고정 개념인데, 이 청구는 판매자가 플랫폼에 내는 돈이라 의미가 다르다. 청구 대상 `billing_key`는 `payment_method`(§3.5)에서 그 판매자의 `status = 'ACTIVE'`인 행을 그대로 쓴다 — 페널티 전용 결제수단을 따로 두지 않는다. 유실 복구는 `payment`와 동일하게 `provider_idempotency_key` 재시도가 1차 수단이며 `financial_operation`을 쓰지 않는다. 근거는 `ESCROW-PT-001`·`ESCROW-PT-002`다.
+`payment`를 재사용하지 않는 이유: `payment`는 "구매자가 매물에 결제"라는 의미로 `listing_id`·`buyer_id`가 고정 개념인데, 이 청구는 판매자가 플랫폼에 내는 돈이라 의미가 다르다. 청구 대상 `billing_key`는 `payment_method`(§3.5)에서 그 판매자의 `status = 'ACTIVE'`인 행을 그대로 쓴다 — 페널티 전용 결제수단을 따로 두지 않는다. 유실 복구는 `payment`와 동일하게 `provider_idempotency_key` 재시도가 1차 수단이며 `financial_operation`을 쓰지 않는다. `REVIEW_REQUIRED`에서 나가는 전이는 관리자의 `SUCCEEDED`·`FAILED` 확정뿐이고, 성공 확정은 `point_transaction` 적립과 한 트랜잭션이다(AP-REC-001). 근거는 `ESCROW-PT-001`·`ESCROW-PT-002`다.
 
 ### 3.29 `push_subscription` (2026-09-09 신설)
 
@@ -1275,8 +1275,8 @@ CREATE UNIQUE INDEX ux_notification_delivery_key ON notification_delivery (deliv
 | `ix_listing_reservation` | `listing (status, reserved_until)` | AP-MATCH-001 예약 만료 트리거 |
 | `ix_dutch_started` | `listing_dutch (started_at)` | AP-MATCH-001 더치 하락 경계 판정 |
 | `ix_order_autoconfirm` | `` `order` (status, created_at) `` | AP-ORDER-003 자동확정 후보 스캔 |
-| `ix_settlement_recovery` | `settlement (status, updated_at)` | AP-ORDER-008 정산 복구 스캔 |
-| `ix_refund_recovery` | `refund (status, updated_at)` | AP-ORDER-008 환불 복구 스캔 |
+| `ix_settlement_recovery` | `settlement (status, updated_at)` | AP-ORDER-008 정산 복구 스캔, AP-REC-001 관리자 확인 대기 목록 |
+| `ix_refund_recovery` | `refund (status, updated_at)` | AP-ORDER-008 환불 복구 스캔, AP-REC-001 관리자 확인 대기 목록 |
 | `ix_fin_op_owner` | `financial_operation (owner_type, owner_id, created_at)` | 소유 리소스의 작업 이력 조회 |
 | `ix_fin_op_parent` | `financial_operation (parent_operation_id)` | 원 작업의 자식 조회·재시도 추적 |
 | `ix_fin_op_status` | `financial_operation (status, updated_at)` | `PREPARED`/`STARTED`/`UNKNOWN` 잔여 작업 복구 |
@@ -1300,7 +1300,7 @@ CREATE UNIQUE INDEX ux_notification_delivery_key ON notification_delivery (deliv
 | `ux_point_transaction_source` | `point_transaction (reason, ref_id)` | ESCROW-PT-003·005 같은 근거의 이중 적립·차감·복원 방지 |
 | `ix_point_transaction_user` | `point_transaction (user_id, created_at)` | ESCROW-PT-003·005의 포인트 내역 조회, `user.point_balance` 재계산 검증 |
 | `ix_cancellation_penalty_seller` | `cancellation_penalty (seller_id, status)` | 판매자별 페널티 이력 조회 |
-| `ix_cancellation_penalty_recovery` | `cancellation_penalty (status, updated_at)` | ESCROW-PT-002 청구 복구 스캔(자동구매 승인과 같은 패턴) |
+| `ix_cancellation_penalty_recovery` | `cancellation_penalty (status, updated_at)` | ESCROW-PT-002 청구 복구 스캔(자동구매 승인과 같은 패턴), 관리자 확인 대기 목록 |
 | `ix_chat_message_room` | `chat_message (room_id, created_at, id)` | OFFER-CHAT-005 방 메시지 페이지네이션과 안 읽은 수 계산 |
 | `ix_chat_message_image_message` | `chat_message_image (message_id)` | OFFER-CHAT-006 메시지의 이미지 조회 |
 | `ix_review_seller` | `review (seller_id, created_at, id)` | ACC-REV-005 공개 프로필의 판매자 리뷰 목록 |

@@ -292,7 +292,8 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
   - 카드 취소는 구매자의 계좌 연결 여부와 무관하게 항상 실행 가능하다 — `linked_account`는 더 이상 구매자 환불에 쓰이지 않는다(ACC-BANK-*는 판매자 정산 전용으로 좁아진다).
 - **AP-REC-001** 관리자 대사는 REVIEW_REQUIRED를 정상 성공 전이 또는 정상 실패 전이로 해소한다.
   - 성공 판정은 AP-PAY-003과 같은 결과를, 실패 판정은 AP-PAY-004와 같은 결과를 기록한다. 별도 관리자 전용 상태를 만들지 않는다.
-  - `settlement`·`refund`의 `REVIEW_REQUIRED`도 같은 방식으로 `SUCCEEDED` 또는 `FAILED`로만 해소한다.
+  - `settlement`·`refund`의 `REVIEW_REQUIRED`도 같은 방식으로 `SUCCEEDED` 또는 `FAILED`로만 해소한다. 판매자 페널티(`cancellation_penalty`)도 같으며 그 결과는 ESCROW-PT-002가 정한다.
+  - 확인할 건을 찾지 못하면 해소할 수도 없다. 관리자는 결제·정산·환불·페널티 각각의 확인 대기 목록을 오래 기다린 순서로 조회하고, 목록이 판정에 필요한 `version`을 함께 준다. 환불 목록에는 실패로 확정돼 관리자의 재시도를 기다리는 건도 넣는다 — 주문이 `REFUND_PENDING`에 남아 구매자 돈이 묶인 상태이기 때문이다(AP-ORDER-008).
 - **AP-REC-002** 서버 재시작은 REQUESTED와 UNKNOWN 결제의 대사를 새 승인 없이 이어받는다.
   - 시작 마커가 없는 `REQUESTED`는 승인 미호출이므로 마커를 만들고 승인을 한 번 호출할 수 있다. 마커가 있으면 이력 조회만 수행한다.
 - **AP-REC-003** ACTIVE 에이전트는 만료시각 또는 공연 마지막 회차 시작시각 중 빠른 시각에 자동으로 EXPIRED가 되고, PAYMENT_PENDING 에이전트는 결제 결과를 확정한 뒤 종결한다.
@@ -427,7 +428,7 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
 | AC-AP-PAY-009 | 성공한 자동구매 주문 1건 | 같은 payload로 같은 Idempotency-Key 재요청, 다른 payload로 같은 키 재요청, 같은 매물·에이전트에 두 번째 주문 시도 | 같은 payload는 원 응답 재생, 다른 payload는 409 IDEMPOTENCY_KEY_REUSED, 매물·payment·non-null agent 유일 제약으로 두 번째 order 실패, order 총 1건 | 재요청에 외부 호출 0회 | 재요청으로 추가 알림 없음 | 추가 승인 0회 |
 | AC-AP-PAY-010 | 같은 매물에 대한 자동구매, 등록 카드를 지목한 수동구매, 위젯 키로 내는 수동·가격제안 결제 | 각각 결제 실행. 등록 카드 경로에 결제수단을 하나도 안 보내거나 두 필드를 다 보내는 요청, 없는·남의·해지된 결제수단을 지목한 요청도 함께 시도 | 자동구매와 등록 카드 경로는 빌링 승인, 위젯 경로는 결제 승인(confirm)으로 각각 provider_payment_key를 얻어 payment 기록. payment.payment_method_id는 등록 카드 경로에서만 non-null이고 위젯·포인트 전액은 NULL이며 자동구매 판별은 agent_id로만 한다. 세 경로 모두 order PAID로 합류. 둘 다\|둘 다 아님은 422 PAYMENT_SOURCE_INVALID, 결제수단은 없으면 404·남의 것이면 403·쓸 수 없으면 409이고 이 셋이 매물 오류와 422보다 먼저 판정되며 payment 행도 매물 선점도 생기지 않는다 | 경로별 승인 1회, 오류 요청은 0회 | 경로별 알림 1건 | 세 경로 모두 승인 성공 |
 | AC-AP-PAY-011 | SUCCEEDED 상태이고 provider_payment_key가 있는 payment | 판매자 취소·분쟁 구매자 승소·승인 보상 세 원인 각각으로 환불 실행 | 세 경우 모두 같은 카드 취소 API 하나로 refund SUCCEEDED, payment CANCELLED 기록. 구매자 계좌 연결 여부와 무관하게 즉시 실행 | 카드 취소 1회, 계좌 이체 0회 | 환불 완료 알림 1건 | 원 결제를 대상으로 한 취소 성공 |
-| AC-AP-REC-001 | payment REVIEW_REQUIRED 1건 | 관리자가 이력 근거로 성공 또는 실패로 판정 | 성공 판정은 payment SUCCEEDED·order PAID·listing SOLD·agent DONE, 실패 판정은 payment FAILED·listing AVAILABLE·agent PAYMENT_FAILED, 관리자 전용 상태 신설 없음 | 조회 호출만, 승인 0회 | 판정 결과 알림 1건 | 재승인 없이 확정 |
+| AC-AP-REC-001 | payment REVIEW_REQUIRED 1건 | 관리자가 이력 근거로 성공 또는 실패로 판정 | 성공 판정은 payment SUCCEEDED·order PAID·listing SOLD·agent DONE, 실패 판정은 payment FAILED·listing AVAILABLE·agent PAYMENT_FAILED, 관리자 전용 상태 신설 없음. 정산·환불·페널티도 확인 대기 목록에서 오래된 순으로 조회되고 목록이 준 `version`으로 판정됨 | 조회 호출만, 승인 0회 | 판정 결과 알림 1건 | 재승인 없이 확정 |
 | AC-AP-REC-002 | 마커 없는 REQUESTED 1건과 마커 있는 UNKNOWN 1건 | 서버 재시작 후 복구 실행 | 마커 없는 건은 마커 생성 후 승인 1회 진행, 마커 있는 건은 이력 조회로만 확정, 중복 payment 0건 | 마커 없는 건 승인 1회, 마커 있는 건 승인 0회 | 확정된 건만 알림 | 이중 승인 0회 |
 | AC-AP-REC-003 | 만료시각이 지난 ACTIVE 에이전트와 만료시각이 지난 PAYMENT_PENDING 에이전트 | 만료 스케줄러 동작 | ACTIVE는 EXPIRED, PAYMENT_PENDING은 상태 유지 후 결제 확정 시점에 DONE 또는 PAYMENT_FAILED로 종결 | 만료 처리에 외부 호출 0회 | 만료 알림은 EXPIRED 건만 | 진행 중 승인은 그대로 확정 |
 
@@ -506,7 +507,7 @@ Task 1–5 산출물의 교차 정합 결과다. 각 `AP-*` 요구사항은 아�
 | TRACE-AP-PAY-009 | `ux_payment_provider_idem`, `ux_payment_provider_order`, `ux_payment_agent`, `ux_order_payment`, `ux_order_listing`, `ux_order_agent`, `ux_idempotency_scope`, `idempotency_record` 전체 | 7, 13, 14, 15 / 내부: 멱등 레코드 정리 | SEQ-09, SEQ-10 | §10.3 AC-AP-PAY-009 |
 | TRACE-AP-PAY-010 | `payment.agent_id`(자동구매 여부의 유일한 구조적 판별자), `payment.payment_method_id`(등록 카드로 청구한 경우에만 non-null — 사람이 사는 경로도 채우므로 자동구매 판별에는 쓰지 않는다), `provider_payment_key`(경로 무관 공통), 공통 `` `order` `` 합류 | 14, 15 / 내부: 자동구매 승인 | SEQ-04(빌링 승인), SEQ-09(결제 승인 confirm) | §10.3 AC-AP-PAY-010 |
 | TRACE-AP-PAY-011 | `refund.provider_idempotency_key`·`provider_cancel_key`, `payment.provider_payment_key` 경유 | 22, 24, 26 / 내부: 승인 보상 복구 | SEQ-15(카드 취소, financial_operation 미사용) | §10.3 AC-AP-PAY-011 |
-| TRACE-AP-REC-001 | `payment`·`settlement`·`refund`의 `REVIEW_REQUIRED → SUCCEEDED\|FAILED` 전이(관리자 전용 상태 없음) + `financial_operation` `REVIEW_REQUIRED → SUCCEEDED\|FAILED`와 근거 `HISTORY_LOOKUP` 자식 | 18, 19, 25, 26 | SEQ-07(결제), SEQ-14(정산), SEQ-15(환불) | §10.3 AC-AP-REC-001 |
+| TRACE-AP-REC-001 | `payment`·`settlement`·`refund`의 `REVIEW_REQUIRED → SUCCEEDED\|FAILED` 전이(관리자 전용 상태 없음) + `financial_operation` `REVIEW_REQUIRED → SUCCEEDED\|FAILED`와 근거 `HISTORY_LOOKUP` 자식 | 18, 19, 25, 26, 31, 32, 33, 34 | SEQ-07(결제), SEQ-14(정산), SEQ-15(환불) | §10.3 AC-AP-REC-001 |
 | TRACE-AP-REC-002 | `payment.provider_idempotency_key`·`unknown_since`, `ix_payment_recovery`(재시작 후 재개는 `Idempotency-Key` 재사용으로 이뤄지며 `financial_operation`을 거치지 않는다) + 정산 경로는 여전히 `financial_operation.request_started_at`(non-null이면 mutation 재전송 금지)과 `HISTORY_LOOKUP` 자식 | 내부: 서버 재시작 복구 | SEQ-03, SEQ-08, SEQ-14(정산 마커 이후 조회 전용 복구) | §10.3 AC-AP-REC-002 |
 | TRACE-AP-REC-003 | `agent.status`·`expires_at`, `ix_agent_expiry (status, expires_at)`, §5.2 `ACTIVE → EXPIRED`(`PAYMENT_PENDING` 제외) | 내부: 에이전트 만료 | SEQ-11 | §10.3 AC-AP-REC-003 |
 | TRACE-AP-NOTIFY-001 | `notification`(결과 트랜잭션 안 INSERT) + `notification_delivery`(결과 트랜잭션 안 INSERT), `ix_notification_user`, `ix_notification_delivery_due` | 1, 4, 6, 20, 21, 22, 23, 24 / 내부: 발송은 커밋 뒤 릴레이가 브로커로 옮기고 소비자가 수행 | SEQ-04, SEQ-13 | §10.4 AC-AP-NOTIFY-001 |

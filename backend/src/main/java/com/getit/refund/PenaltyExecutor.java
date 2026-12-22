@@ -215,6 +215,30 @@ public class PenaltyExecutor {
             penaltyRepository.findById(penaltyId).ifPresent(CancellationPenalty::fail);
         }
 
+        /**
+         * 관리자가 제공자 콘솔로 확인한 결과를 적는다({@code ESCROW-PT-002}, {@code AP-REC-001}).
+         *
+         * <p>행을 잠근 뒤 확인 대기인지 다시 본다. 두 관리자가 동시에 반대로 판정하면 늦은 "청구 안 됨"이
+         * {@code SUCCEEDED}를 덮어, 구매자는 포인트를 받았는데 장부에는 걷지 못한 페널티로 남는다.
+         *
+         * @return 이 판정을 적었으면 {@code true}, 이미 다른 판정이 끝났으면 {@code false}
+         */
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
+        public boolean decideByAdmin(Long penaltyId, boolean charged) {
+            CancellationPenalty penalty = penaltyRepository.findByIdForUpdate(penaltyId).orElseThrow();
+            if (penalty.getStatus() != PaymentStatus.REVIEW_REQUIRED) {
+                return false;
+            }
+            if (charged) {
+                // 결제 키는 관리자가 콘솔에서 확인한 것이고 여기로 들어오지 않는다. 프록시를 거치지 않는 호출이라
+                // 이 트랜잭션과 잠금이 그대로 이어진다.
+                finalizeSuccessAndAward(penaltyId, null);
+            } else {
+                penalty.fail();
+            }
+            return true;
+        }
+
         @Transactional(propagation = Propagation.REQUIRES_NEW)
         public void markUnknown(Long penaltyId) {
             penaltyRepository.findById(penaltyId)

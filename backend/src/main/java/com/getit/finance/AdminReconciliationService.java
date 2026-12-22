@@ -2,20 +2,16 @@ package com.getit.finance;
 
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
-import com.getit.common.page.Cursor;
-import com.getit.common.page.CursorCodec;
-import com.getit.common.page.CursorPage;
-import com.getit.common.page.CursorPageRequest;
+import com.getit.common.security.CurrentUserProvider;
 import com.getit.common.time.Kst;
-import com.getit.common.time.Utc;
 import com.getit.finance.dto.AggregateRef;
 import com.getit.finance.dto.PaymentRef;
 import com.getit.finance.dto.PaymentReconcileResponse;
+import com.getit.finance.dto.PenaltyReconcileResponse;
 import com.getit.finance.dto.ReconcileRequest;
 import com.getit.finance.dto.RefundReconcileResponse;
 import com.getit.finance.dto.RefundRetryRequest;
 import com.getit.finance.dto.RefundRetryResponse;
-import com.getit.finance.dto.ReviewRequiredPaymentItem;
 import com.getit.finance.dto.SettlementReconcileResponse;
 import com.getit.matching.ListingMatchingService;
 import com.getit.order.Order;
@@ -25,6 +21,9 @@ import com.getit.payment.Payment;
 import com.getit.payment.PaymentFinalizer;
 import com.getit.payment.PaymentRepository;
 import com.getit.payment.PaymentStatus;
+import com.getit.refund.CancellationPenalty;
+import com.getit.refund.CancellationPenaltyRepository;
+import com.getit.refund.PenaltyExecutor.PenaltyTransactions;
 import com.getit.refund.Refund;
 import com.getit.refund.RefundCause;
 import com.getit.refund.RefundRepository;
@@ -35,14 +34,11 @@ import com.getit.settlement.SettlementRepository;
 import com.getit.settlement.SettlementStatus;
 import com.getit.settlement.SettlementTransactions;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 관리자 금융 대사. 계약의 정본은 docs/api/trade-api.md §5이고 규범 문장은
@@ -51,14 +47,14 @@ import org.springframework.transaction.annotation.Transactional;
  * <h2>대사는 아무것도 새로 발행하지 않는다</h2>
  * 새 승인도 새 이체도 새 카드 취소도 없다. 관리자가 제공자 조회나 콘솔에서 확보한 근거로
  * <b>이미 벌어진 일을 기록</b>할 뿐이다. 그래서 확정 자체는 각 영역이 이미 가진 확정 서비스
- * ({@link PaymentFinalizer}·{@link SettlementTransactions}·{@link RefundTransactions})를
+ * ({@link PaymentFinalizer}·{@link SettlementTransactions}·{@link RefundTransactions}·{@link PenaltyTransactions})를
  * 그대로 부른다 — 정상 경로와 같은 결과를 남겨야 하고({@code AP-REC-001}: 관리자 전용 상태
  * 신설 금지), 같은 전이를 두 번 구현하면 반드시 갈라진다.
  *
  * <h2>{@code version}은 잠금이 아니다</h2>
  * stale-read 가드다(§1.6). 관리자가 낡은 목록을 보고 판정하는 것을 막으며, 불일치면
  * <b>아무것도 바뀌지 않은 채</b> 409다. 대상마다 요구 필드가 다르다 — 결제는
- * {@code listingVersion}(이 대사로 매물이 전이한다), 정산·환불은 {@code orderVersion}이다.
+ * {@code listingVersion}(이 대사로 매물이 전이한다), 정산·환불·페널티는 {@code orderVersion}이다.
  */
 @Service
 public class AdminReconciliationService {
@@ -68,97 +64,44 @@ public class AdminReconciliationService {
     private final PaymentRepository paymentRepository;
     private final SettlementRepository settlementRepository;
     private final RefundRepository refundRepository;
+    private final CancellationPenaltyRepository penaltyRepository;
     private final OrderRepository orderRepository;
     private final FinancialOperationRepository operationRepository;
     private final PaymentFinalizer paymentFinalizer;
     private final SettlementTransactions settlementTransactions;
     private final RefundTransactions refundTransactions;
+    private final PenaltyTransactions penaltyTransactions;
     private final ObjectProvider<ListingMatchingService> matchingServiceProvider;
+    private final CurrentUserProvider currentUser;
     private final JdbcClient jdbcClient;
-    private final CursorCodec cursorCodec;
 
     public AdminReconciliationService(
             PaymentRepository paymentRepository,
             SettlementRepository settlementRepository,
             RefundRepository refundRepository,
+            CancellationPenaltyRepository penaltyRepository,
             OrderRepository orderRepository,
             FinancialOperationRepository operationRepository,
             PaymentFinalizer paymentFinalizer,
             SettlementTransactions settlementTransactions,
             RefundTransactions refundTransactions,
+            PenaltyTransactions penaltyTransactions,
             ObjectProvider<ListingMatchingService> matchingServiceProvider,
-            JdbcClient jdbcClient,
-            CursorCodec cursorCodec) {
+            CurrentUserProvider currentUser,
+            JdbcClient jdbcClient) {
         this.paymentRepository = paymentRepository;
         this.settlementRepository = settlementRepository;
         this.refundRepository = refundRepository;
+        this.penaltyRepository = penaltyRepository;
         this.orderRepository = orderRepository;
         this.operationRepository = operationRepository;
         this.paymentFinalizer = paymentFinalizer;
         this.settlementTransactions = settlementTransactions;
         this.refundTransactions = refundTransactions;
+        this.penaltyTransactions = penaltyTransactions;
         this.matchingServiceProvider = matchingServiceProvider;
+        this.currentUser = currentUser;
         this.jdbcClient = jdbcClient;
-        this.cursorCodec = cursorCodec;
-    }
-
-    /**
-     * 확인 대기 결제 목록. 오래 기다린 건이 먼저다({@code updated_at ASC, id ASC}).
-     *
-     * <p>커서는 {@link Cursor}를 재사용하지만 담는 값이 {@code created_at}이 아니라
-     * <b>{@code updated_at}</b>이다 — 이 목록만 정렬 축이 다르다. 커서는 클라이언트에게
-     * 불투명한 문자열이라 형식은 그대로 두고 의미만 바꿔 쓴다.
-     */
-    @Transactional(readOnly = true)
-    public CursorPage<ReviewRequiredPaymentItem> reviewRequiredPayments(CursorPageRequest page) {
-        Cursor cursor = page.cursor();
-        List<ReviewRequiredPaymentItem> rows = new ArrayList<>(jdbcClient.sql("""
-                        SELECT p.id, p.status, p.agent_id, p.buyer_id,
-                               p.listing_id, p.unit_price, p.quantity, p.shipping_fee,
-                               p.total_amount, p.unknown_since, p.updated_at,
-                               l.status AS listing_status, l.version AS listing_version,
-                               a.status AS agent_status
-                          FROM payment p
-                          JOIN listing l ON l.id = p.listing_id
-                          LEFT JOIN agent a ON a.id = p.agent_id
-                         WHERE p.status = 'REVIEW_REQUIRED'
-                           AND (:cursorUpdatedAt IS NULL
-                                OR p.updated_at > :cursorUpdatedAt
-                                OR (p.updated_at = :cursorUpdatedAt AND p.id > :cursorId))
-                         ORDER BY p.updated_at ASC, p.id ASC
-                         LIMIT :limit
-                        """)
-                .param("cursorUpdatedAt", cursor == null ? null
-                        : Utc.toDb(cursor.createdAt()))
-                .param("cursorId", cursor == null ? null : cursor.id())
-                .param("limit", page.fetchSize())
-                .query((rs, rowNum) -> new ReviewRequiredPaymentItem(
-                        rs.getLong("id"),
-                        PaymentStatus.valueOf(rs.getString("status")).userState(),
-                        rs.getObject("agent_id") == null ? "MANUAL" : "AUTOMATIC",
-                        rs.getLong("buyer_id"),
-                        rs.getLong("listing_id"),
-                        rs.getString("listing_status"),
-                        rs.getInt("listing_version"),
-                        rs.getObject("agent_id") == null ? null : rs.getLong("agent_id"),
-                        rs.getString("agent_status"),
-                        rs.getInt("unit_price"),
-                        rs.getInt("quantity"),
-                        rs.getInt("shipping_fee"),
-                        rs.getInt("total_amount"),
-                        Kst.format(Utc.fromDb(rs, "unknown_since"))))
-                .list());
-
-        boolean hasNext = rows.size() > page.limit();
-        if (hasNext) {
-            rows = rows.subList(0, page.limit());
-        }
-        if (!hasNext || rows.isEmpty()) {
-            return CursorPage.last(rows);
-        }
-        ReviewRequiredPaymentItem last = rows.get(rows.size() - 1);
-        Instant lastUpdatedAt = updatedAtOfPayment(last.paymentId());
-        return CursorPage.of(rows, cursorCodec.encode(new Cursor(lastUpdatedAt, last.paymentId())));
     }
 
     /**
@@ -304,12 +247,13 @@ public class AdminReconciliationService {
                     .orElseThrow(ReconcileErrors::refundNotFound);
             requireListingVersion(listingId, request.listingVersion());
         }
-        log.info("관리자 환불 재시도. refundId={}, note={}", refundId, request.note());
 
         if (!refundTransactions.reopenForRetry(refundId)) {
             // 확인과 UPDATE 사이에 다른 관리자가 먼저 열었다.
             throw ReconcileErrors.refundNotRetryable();
         }
+        log.info("관리자 환불 재시도. admin={}, refundId={}, note={}",
+                currentUser.requireUserId(), refundId, request.note());
 
         Refund after = refundRepository.findById(refundId).orElseThrow();
         Order afterOrder = after.getOrderId() == null ? null
@@ -322,6 +266,35 @@ public class AdminReconciliationService {
                 afterOrder == null ? null : new AggregateRef(
                         afterOrder.getId(), afterOrder.getStatus().name(), afterOrder.getVersion()),
                 after.getCause() == RefundCause.APPROVAL_COMPENSATION ? listingRef(listingId) : null,
+                Kst.format(Instant.now()));
+    }
+
+    /**
+     * 판매자 페널티를 성공 또는 실패로 확정한다({@code ESCROW-PT-002}).
+     *
+     * <p>성공이면 자동으로 확인됐을 때와 같은 트랜잭션이 구매자에게 포인트를 적립한다. 카드를 새로 청구하지 않으며
+     * 주문·환불은 건드리지 않는다({@code ESCROW-PT-001}).
+     */
+    public PenaltyReconcileResponse reconcilePenalty(Long penaltyId, ReconcileRequest request) {
+        CancellationPenalty penalty = penaltyRepository.findById(penaltyId)
+                .orElseThrow(ReconcileErrors::penaltyNotFound);
+        if (penalty.getStatus() != PaymentStatus.REVIEW_REQUIRED) {
+            throw ReconcileErrors.penaltyNotReviewable();
+        }
+        Order order = requireOrderVersion(penalty.getOrderId(), request.orderVersion());
+
+        if (!penaltyTransactions.decideByAdmin(penaltyId, request.succeeded())) {
+            // 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
+            throw ReconcileErrors.penaltyNotReviewable();
+        }
+        audit("penalty", penaltyId, request);
+
+        CancellationPenalty after = penaltyRepository.findById(penaltyId).orElseThrow();
+        return new PenaltyReconcileResponse(
+                penaltyId,
+                after.getStatus().name(),
+                after.getAmount(),
+                new AggregateRef(order.getId(), order.getStatus().name(), order.getVersion()),
                 Kst.format(Instant.now()));
     }
 
@@ -384,11 +357,6 @@ public class AdminReconciliationService {
                 .optional().orElse(null);
     }
 
-    private Instant updatedAtOfPayment(Long paymentId) {
-        return jdbcClient.sql("SELECT updated_at FROM payment WHERE id = :id")
-                .param("id", paymentId).query((rs, rowNum) -> Utc.fromDb(rs, "updated_at")).single();
-    }
-
     /** 실패 확정이 커밋된 <b>뒤에</b> 다음 후보를 찾는다(SEQ-05). */
     private void rematchAfter(Long listingId) {
         if (listingId == null) {
@@ -401,11 +369,11 @@ public class AdminReconciliationService {
     }
 
     /**
-     * 판정 메모는 <b>컬럼이 없다.</b> 분쟁 판정 메모와 같은 취급이며(ERD §3.16) 요청은 받되
-     * 저장하지 않는다. 그래도 누가 무엇을 근거로 판정했는지는 남아야 하므로 로그로 남긴다.
+     * 판정 메모는 <b>컬럼이 없다.</b> 분쟁 판정 메모({@code dispute.resolution_note})와 달리 저장하지 않는다.
+     * 그래도 누가 무엇을 근거로 판정했는지는 남아야 하므로 로그로 남긴다.
      */
     private void audit(String target, Long id, ReconcileRequest request) {
-        log.info("관리자 대사. target={}, id={}, outcome={}, note={}",
-                target, id, request.outcome(), request.note());
+        log.info("관리자 대사. admin={}, target={}, id={}, outcome={}, note={}",
+                currentUser.requireUserId(), target, id, request.outcome(), request.note());
     }
 }

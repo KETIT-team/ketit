@@ -16,7 +16,7 @@ import jakarta.validation.constraints.Size;
  * {@code VERSION_REQUIRED}</b>이기 때문이다(§1.4). 어느 쪽이 필요한지는 대상을 읽어야 알 수
  * 있으므로 서비스가 검사한다.
  *
- * @param note 감사 기록. <b>저장하지 않는다</b> — 분쟁 판정 메모와 같은 취급이며 컬럼이 없다
+ * @param note 판정 근거. <b>저장하지 않고</b> 판정한 관리자 번호와 함께 감사 로그에만 남긴다
  */
 public record ReconcileRequest(
 

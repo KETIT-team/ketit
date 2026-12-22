@@ -10,7 +10,7 @@
 
 이 문서는 **주문 영역의 진입점**이다. 주문 생성·전이·분쟁 판정 엔드포인트 열네 개는 이미 `docs/api/trade-api.md`가 정본으로 정의했으므로 여기서 계약을 다시 쓰지 않는다. §2의 색인이 그 열네 개를 한 줄씩 가리킨다.
 
-이 문서가 **직접 정의하는 것**은 여덟 개다. 모두 `docs/api/trade-api.md`의 스물일곱 개 엔드포인트에 없는 경로다.
+이 문서가 **직접 정의하는 것**은 여덟 개다. 모두 `docs/api/trade-api.md`의 엔드포인트에 없는 경로다.
 
 - `GET /api/orders` — 구매자 관점 주문 목록
 - `GET /api/seller/orders` — 판매자 관점 주문 목록(이행해야 할 주문)
@@ -48,6 +48,8 @@
 | `POST /api/admin/settlements/{settlementId}/reconcile` | `REVIEW_REQUIRED` 정산을 성공·실패로 확정한다 | 자동구매 API §5 |
 | `POST /api/admin/refunds/{refundId}/reconcile` | `REVIEW_REQUIRED` 환불을 성공·실패로 확정한다 | 자동구매 API §5 |
 | `POST /api/admin/refunds/{refundId}/retry` | 실패로 확정한 환불을 새 멱등키로 다시 연다 | 자동구매 API §5 |
+| `GET /api/admin/{settlements,refunds,penalties}/review-required` | 관리자가 확인할 정산·환불·페널티 목록을 조회한다 | 자동구매 API §5 |
+| `POST /api/admin/penalties/{penaltyId}/reconcile` | `REVIEW_REQUIRED` 페널티를 성공·실패로 확정한다 | 자동구매 API §5 |
 
 ---
 

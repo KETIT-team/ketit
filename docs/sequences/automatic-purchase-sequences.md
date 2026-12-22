@@ -1108,6 +1108,7 @@ sequenceDiagram
             DB-->>ST: commit
         end
         opt 관리자 대사가 필요한 경우
+            Admin->>API: GET /api/admin/settlements/review-required
             Admin->>API: POST /api/admin/settlements/771/reconcile
             rect rgb(226, 240, 255)
                 Note over API,DB: 관리자 확정 트랜잭션
@@ -1216,6 +1217,7 @@ sequenceDiagram
         end
         DB-->>RF: commit
         opt 관리자 대사가 필요한 경우
+            Admin->>API: GET /api/admin/refunds/review-required
             Admin->>API: POST /api/admin/refunds/512/reconcile
             rect rgb(226, 240, 255)
                 Note over API,DB: 관리자 확정 트랜잭션. 조회 근거로 확정한다

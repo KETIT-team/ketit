@@ -29,8 +29,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -63,6 +66,7 @@ class AdminReconciliationApiTest {
     private static final int UNIT_PRICE = 105_000;
     private static final int SHIPPING = 3_000;
     private static final int TOTAL = UNIT_PRICE * 2 + SHIPPING;
+    private static final int PENALTY = TOTAL / 10;
 
     @Autowired
     private MockMvc mockMvc;
@@ -254,7 +258,9 @@ class AdminReconciliationApiTest {
                 .andExpect(jsonPath("$.items[1].paymentId").value(newer.paymentId))
                 .andExpect(jsonPath("$.items[0].listingVersion").isNumber())
                 .andExpect(jsonPath("$.items[0].state").value("UNDER_REVIEW"))
-                .andExpect(jsonPath("$.items[0].path").value("AUTOMATIC"));
+                .andExpect(jsonPath("$.items[0].path").value("AUTOMATIC"))
+                .andExpect(jsonPath("$.items[0].performanceTitle").value("대사 테스트 공연"))
+                .andExpect(jsonPath("$.items[0].buyerNickname").value("구매자"));
 
         mockMvc.perform(get("/api/admin/payments/review-required")
                         .header("Authorization", "Bearer " + userToken))
@@ -431,10 +437,278 @@ class AdminReconciliationApiTest {
         assertThat(refundStatus(f.refundId)).isEqualTo("FAILED");
     }
 
+    @Test
+    @DisplayName("정산 확인 대기 목록은 오래된 순이고, 이미 나갔을 수 있는 건과 나가지 않은 건을 가른다 (AP-REC-001)")
+    void settlementQueue() throws Exception {
+        Fixture unknown = reviewRequiredSettlement();
+        Fixture exhausted = reviewRequiredSettlement();
+        Fixture missing = reviewRequiredSettlement();
+        Fixture done = reviewRequiredSettlement();
+        // 거절이 되풀이된 건은 앞선 작업도 여럿이다. 마지막 작업으로 판정해야 한다.
+        newOperation("SETTLEMENT", exhausted.settlementId, "ACCOUNT_TRANSFER", "FAILED");
+        jdbcClient.sql("DELETE FROM financial_operation WHERE owner_type = 'SETTLEMENT' AND owner_id = :id")
+                .param("id", missing.settlementId).update();
+        // 조회 작업은 이체가 아니다. 더 나중에 만들어졌어도 원인 판정에 쓰지 않는다.
+        newOperation("SETTLEMENT", unknown.settlementId, "HISTORY_LOOKUP", "FAILED");
+        jdbcClient.sql("UPDATE settlement SET status = 'SUCCEEDED' WHERE id = :id")
+                .param("id", done.settlementId).update();
+        waitingFor("settlement", unknown.settlementId, 3);
+        waitingFor("settlement", exhausted.settlementId, 2);
+        waitingFor("settlement", missing.settlementId, 1);
+
+        String body = queue("settlements", null, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items[0].settlementId").value(unknown.settlementId))
+                .andExpect(jsonPath("$.items[0].state").value("UNDER_REVIEW"))
+                .andExpect(jsonPath("$.items[0].reason").value("RESULT_UNKNOWN"))
+                .andExpect(jsonPath("$.items[0].operationRef").isNumber())
+                .andExpect(jsonPath("$.items[0].orderId").value(unknown.orderId))
+                .andExpect(jsonPath("$.items[0].orderStatus").value("CONFIRMED"))
+                .andExpect(jsonPath("$.items[0].orderVersion").value(orderVersion(unknown.orderId)))
+                .andExpect(jsonPath("$.items[0].performanceTitle").value("대사 테스트 공연"))
+                .andExpect(jsonPath("$.items[0].sellerNickname").value("판매자"))
+                .andExpect(jsonPath("$.items[0].amount").value(TOTAL))
+                .andExpect(jsonPath("$.items[1].settlementId").value(exhausted.settlementId))
+                .andExpect(jsonPath("$.items[1].reason").value("RETRY_EXHAUSTED"))
+                .andExpect(jsonPath("$.items[2].settlementId").value(missing.settlementId))
+                .andExpect(jsonPath("$.items[2].reason").value("ACCOUNT_MISSING"))
+                .andExpect(jsonPath("$.items[2].operationRef").value(org.hamcrest.Matchers.nullValue()))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(body).doesNotContain("institutionTxId", "providerRequestId", "failureCode");
+    }
+
+    @Test
+    @DisplayName("환불 확인 대기 목록에는 실패로 확정돼 재시도를 기다리는 건도 나오고, 판정에 쓸 version이 실린다")
+    void refundQueue() throws Exception {
+        Fixture waiting = reviewRequiredRefund();
+        Fixture failed = reviewRequiredRefund();
+        Fixture compensation = reviewRequiredRefund();
+        Fixture done = reviewRequiredRefund();
+        jdbcClient.sql("UPDATE refund SET status = 'FAILED' WHERE id = :id").param("id", failed.refundId).update();
+        jdbcClient.sql("UPDATE refund SET status = 'SUCCEEDED' WHERE id = :id").param("id", done.refundId).update();
+        // 승인 보상 환불은 주문이 없다. 매물 version으로 판정한다.
+        jdbcClient.sql("UPDATE refund SET order_id = NULL, cause = 'APPROVAL_COMPENSATION' WHERE id = :id")
+                .param("id", compensation.refundId).update();
+        newSettlement(waiting.orderId, "SUCCEEDED");
+        waitingFor("refund", waiting.refundId, 3);
+        waitingFor("refund", failed.refundId, 2);
+        waitingFor("refund", compensation.refundId, 1);
+
+        queue("refunds", null, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items[0].refundId").value(waiting.refundId))
+                .andExpect(jsonPath("$.items[0].state").value("UNDER_REVIEW"))
+                .andExpect(jsonPath("$.items[0].cause").value("SELLER_CANCEL"))
+                .andExpect(jsonPath("$.items[0].orderVersion").value(orderVersion(waiting.orderId)))
+                .andExpect(jsonPath("$.items[0].listingVersion").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[0].settlementState").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.items[0].buyerNickname").value("구매자"))
+                .andExpect(jsonPath("$.items[1].refundId").value(failed.refundId))
+                .andExpect(jsonPath("$.items[1].state").value("FAILED"))
+                .andExpect(jsonPath("$.items[1].settlementState").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[2].refundId").value(compensation.refundId))
+                .andExpect(jsonPath("$.items[2].orderId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[2].orderVersion").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[2].listingVersion").value(listingVersion(compensation.listingId)));
+    }
+
+    @Test
+    @DisplayName("목록이 준 version으로 바로 판정된다 — 정산·환불을 번호를 몰라도 처리할 수 있다")
+    void queueVersionsAreUsable() throws Exception {
+        reviewRequiredSettlement();
+        reviewRequiredRefund();
+
+        decideFirstOf("settlements", "settlementId").andExpect(status().isOk());
+        decideFirstOf("refunds", "refundId").andExpect(status().isOk());
+
+        queue("settlements", null, null).andExpect(jsonPath("$.items.length()").value(0));
+        queue("refunds", null, null).andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("페널티 확인 대기 목록은 커서로 이어 읽어도 빠지거나 겹치지 않는다")
+    void penaltyQueuePages() throws Exception {
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            ids.add(reviewRequiredPenalty().penaltyId);
+        }
+        // 같은 시각이면 id가 순서를 정한다. 시각만으로 끊으면 페이지 경계에서 사라진다.
+        jdbcClient.sql("UPDATE cancellation_penalty SET updated_at = '2026-12-01 00:00:00'").update();
+
+        String first = queue("penalties", null, 2)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].penaltyId").value(ids.get(0)))
+                .andExpect(jsonPath("$.items[0].state").value("UNDER_REVIEW"))
+                .andExpect(jsonPath("$.items[0].amount").value(PENALTY))
+                .andExpect(jsonPath("$.items[0].sellerNickname").value("판매자"))
+                .andExpect(jsonPath("$.items[0].buyerNickname").value("구매자"))
+                .andExpect(jsonPath("$.items[0].orderVersion").isNumber())
+                .andExpect(jsonPath("$.items[1].penaltyId").value(ids.get(1)))
+                .andExpect(jsonPath("$.hasNext").value(true))
+                .andReturn().getResponse().getContentAsString();
+        String cursor = com.jayway.jsonpath.JsonPath.read(first, "$.nextCursor");
+
+        queue("penalties", cursor, 2)
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].penaltyId").value(ids.get(2)))
+                .andExpect(jsonPath("$.hasNext").value(false));
+    }
+
+    @Test
+    @DisplayName("확인 대기 목록과 페널티 판정은 관리자만 쓴다")
+    void queuesAreAdminOnly() throws Exception {
+        Fixture f = reviewRequiredPenalty();
+
+        for (String path : List.of("settlements", "refunds", "penalties")) {
+            mockMvc.perform(get("/api/admin/" + path + "/review-required")
+                            .header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(decide("penalties", f.penaltyId, userToken, orderVersion(f.orderId), "SUCCEEDED")).isEqualTo(403);
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo("REVIEW_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("페널티 성공 판정은 새 청구 없이 구매자에게 전액을 한 번 적립한다 (AC-ESCROW-PT-002)")
+    void reconcilePenaltySucceeded() throws Exception {
+        Fixture f = reviewRequiredPenalty();
+        int version = orderVersion(f.orderId);
+
+        reconcilePenalty(f.penaltyId, version, "SUCCEEDED")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.penaltyId").value(f.penaltyId))
+                .andExpect(jsonPath("$.state").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.amount").value(PENALTY))
+                .andExpect(jsonPath("$.order.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.order.version").value(version));
+
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo("SUCCEEDED");
+        assertThat(pointBalance(BUYER)).isEqualTo(PENALTY);
+        assertThat(count("SELECT COUNT(*) FROM point_transaction WHERE reason = 'PENALTY_COMPENSATION'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM notification WHERE type = 'PENALTY_COMPENSATION'")).isEqualTo(1);
+        assertThat(orderVersion(f.orderId)).isEqualTo(version);
+        verifyNoInteractions(cardPaymentGateway);
+
+        reconcilePenalty(f.penaltyId, version, "FAILED")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PENALTY_NOT_REVIEWABLE"));
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    @DisplayName("페널티 실패 판정은 적립도 알림도 없이 끝낸다 (AC-ESCROW-PT-002)")
+    void reconcilePenaltyFailed() throws Exception {
+        Fixture f = reviewRequiredPenalty();
+
+        reconcilePenalty(f.penaltyId, orderVersion(f.orderId), "FAILED")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("FAILED"));
+
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo("FAILED");
+        assertThat(pointBalance(BUYER)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM notification")).isZero();
+        verifyNoInteractions(cardPaymentGateway);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("판정과 재시도는 어느 관리자가 무엇을 보고 정했는지 로그로 남긴다")
+    void decisionsLogTheAdmin(CapturedOutput output) throws Exception {
+        Fixture penalty = reviewRequiredPenalty();
+        Fixture refund = reviewRequiredRefund();
+        jdbcClient.sql("UPDATE refund SET status = 'FAILED' WHERE id = :id").param("id", refund.refundId).update();
+
+        reconcilePenalty(penalty.penaltyId, orderVersion(penalty.orderId), "FAILED").andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/refunds/" + refund.refundId + "/retry")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderVersion\":" + orderVersion(refund.orderId) + ",\"note\":\"매입 마감 해소\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(output).containsPattern("관리자 대사\\. admin=" + ADMIN + ", target=penalty, id=" + penalty.penaltyId);
+        assertThat(output).containsPattern("관리자 환불 재시도\\. admin=" + ADMIN + ", refundId=" + refund.refundId);
+    }
+
+    @Test
+    @DisplayName("없는 페널티는 404, 낡은 orderVersion은 409이고 아무것도 바뀌지 않는다")
+    void reconcilePenaltyGuards() throws Exception {
+        Fixture f = reviewRequiredPenalty();
+
+        reconcilePenalty(999999L, 0, "SUCCEEDED")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PENALTY_NOT_FOUND"));
+        reconcilePenalty(f.penaltyId, orderVersion(f.orderId) + 1, "SUCCEEDED")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo("REVIEW_REQUIRED");
+        assertThat(pointBalance(BUYER)).isZero();
+    }
+
+    @Test
+    @DisplayName("두 관리자가 페널티를 동시에 반대로 확정하면 하나만 되고 포인트도 그 판정을 따른다")
+    void opposingPenaltyDecisions() throws Exception {
+        Fixture f = reviewRequiredPenalty();
+
+        // 늦은 "청구 안 됨"이 이기면 구매자는 포인트를 받았는데 페널티는 실패로 남는다.
+        List<Integer> statuses =
+                decideAtOnce("cancellation_penalty", f.penaltyId, "penalties", orderVersion(f.orderId));
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        boolean succeeded = statuses.get(0) == 200;
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo(succeeded ? "SUCCEEDED" : "FAILED");
+        assertThat(pointBalance(BUYER)).isEqualTo(succeeded ? PENALTY : 0);
+    }
+
     // ---- 도우미 ---------------------------------------------------------
 
     private record Fixture(Long paymentId, Long listingId, Long agentId, Long orderId,
-                           Long settlementId, Long refundId) {
+                           Long settlementId, Long refundId, Long penaltyId) {
+
+        Fixture(Long paymentId, Long listingId, Long agentId, Long orderId, Long settlementId, Long refundId) {
+            this(paymentId, listingId, agentId, orderId, settlementId, refundId, null);
+        }
+    }
+
+    private ResultActions queue(String path, String cursor, Integer limit) throws Exception {
+        var request = get("/api/admin/" + path + "/review-required").header("Authorization", "Bearer " + adminToken);
+        if (cursor != null) {
+            request.param("cursor", cursor);
+        }
+        if (limit != null) {
+            request.param("limit", limit.toString());
+        }
+        return mockMvc.perform(request);
+    }
+
+    /** 목록의 첫 건을 목록이 준 값만으로 성공 판정한다. */
+    private ResultActions decideFirstOf(String path, String idField) throws Exception {
+        String body = queue(path, null, null).andReturn().getResponse().getContentAsString();
+        Number id = com.jayway.jsonpath.JsonPath.read(body, "$.items[0]." + idField);
+        Integer version = com.jayway.jsonpath.JsonPath.read(body, "$.items[0].orderVersion");
+        return mockMvc.perform(post("/api/admin/" + path + "/" + id + "/reconcile")
+                .header("Authorization", "Bearer " + adminToken)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(reconcileBody("orderVersion", version, "SUCCEEDED")));
+    }
+
+    private ResultActions reconcilePenalty(long penaltyId, int orderVersion, String outcome) throws Exception {
+        return mockMvc.perform(post("/api/admin/penalties/" + penaltyId + "/reconcile")
+                .header("Authorization", "Bearer " + adminToken)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(reconcileBody("orderVersion", orderVersion, outcome)));
+    }
+
+    private void waitingFor(String table, long id, int hours) {
+        jdbcClient.sql("UPDATE " + table + " SET updated_at = DATE_SUB(NOW(6), INTERVAL :hours HOUR) WHERE id = :id")
+                .param("hours", hours).param("id", id).update();
     }
 
     private ResultActions reconcilePayment(long paymentId, int listingVersion, String outcome)
@@ -539,21 +813,26 @@ class AdminReconciliationApiTest {
     /** {@code REVIEW_REQUIRED} 정산 하나와 그 확정 주문. */
     private Fixture reviewRequiredSettlement() {
         Fixture base = paidOrder("CONFIRMED", "SOLD");
+        long settlementId = newSettlement(base.orderId, "REVIEW_REQUIRED");
+        newOperation("SETTLEMENT", settlementId, "ACCOUNT_TRANSFER", "UNKNOWN");
+        return new Fixture(base.paymentId, base.listingId, null, base.orderId, settlementId, null);
+    }
+
+    private long newSettlement(long orderId, String status) {
         long accountId = newLinkedAccount();
         jdbcClient.sql("""
                 INSERT INTO settlement (order_id, seller_id, linked_account_id, amount, status,
                                         provider_request_id, institution_tx_id,
                                         provider_request_started_at, created_at, updated_at)
-                VALUES (:order, :seller, :account, :amount, 'REVIEW_REQUIRED', :req, :tx,
+                VALUES (:order, :seller, :account, :amount, :status, :req, :tx,
                         NOW(6), NOW(6), NOW(6))
                 """)
-                .param("order", base.orderId).param("seller", SELLER).param("account", accountId)
+                .param("status", status)
+                .param("order", orderId).param("seller", SELLER).param("account", accountId)
                 .param("amount", TOTAL).param("req", UUID.randomUUID().toString())
                 .param("tx", digits(18))
                 .update();
-        long settlementId = jdbcClient.sql("SELECT MAX(id) FROM settlement").query(Long.class).single();
-        newOperation("SETTLEMENT", settlementId, "ACCOUNT_TRANSFER", "UNKNOWN");
-        return new Fixture(base.paymentId, base.listingId, null, base.orderId, settlementId, null);
+        return jdbcClient.sql("SELECT MAX(id) FROM settlement").query(Long.class).single();
     }
 
     /** {@code REVIEW_REQUIRED} 환불 하나와 그 환불 대기 주문. */
@@ -570,6 +849,20 @@ class AdminReconciliationApiTest {
                 .update();
         long refundId = jdbcClient.sql("SELECT MAX(id) FROM refund").query(Long.class).single();
         return new Fixture(base.paymentId, base.listingId, null, base.orderId, null, refundId);
+    }
+
+    /** 환불은 이미 끝났고 판매자 카드 청구 결과만 모르는 페널티. */
+    private Fixture reviewRequiredPenalty() {
+        Fixture base = paidOrder("CANCELLED", "SOLD");
+        jdbcClient.sql("""
+                INSERT INTO cancellation_penalty (order_id, seller_id, amount, status,
+                                                  provider_idempotency_key, created_at, updated_at)
+                VALUES (:order, :seller, :amount, 'REVIEW_REQUIRED', :idem, NOW(6), NOW(6))
+                """)
+                .param("order", base.orderId).param("seller", SELLER)
+                .param("amount", PENALTY).param("idem", UUID.randomUUID().toString()).update();
+        long penaltyId = jdbcClient.sql("SELECT MAX(id) FROM cancellation_penalty").query(Long.class).single();
+        return new Fixture(base.paymentId, base.listingId, null, base.orderId, null, null, penaltyId);
     }
 
     private Fixture paidOrder(String orderStatus, String listingStatus) {
@@ -704,6 +997,19 @@ class AdminReconciliationApiTest {
 
     private String refundStatus(long id) {
         return single("SELECT status FROM refund WHERE id = :id", id);
+    }
+
+    private String penaltyStatus(long id) {
+        return single("SELECT status FROM cancellation_penalty WHERE id = :id", id);
+    }
+
+    private int pointBalance(long userId) {
+        return jdbcClient.sql("SELECT point_balance FROM `user` WHERE id = :id")
+                .param("id", userId).query(Integer.class).single();
+    }
+
+    private int count(String sql) {
+        return jdbcClient.sql(sql).query(Integer.class).single();
     }
 
     private String operationStatus(String ownerType, long ownerId) {
