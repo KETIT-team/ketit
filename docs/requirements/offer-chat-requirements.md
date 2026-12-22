@@ -68,6 +68,7 @@
 | OFFER-OFFER-011 | Offer status transitions are limited to PENDING to ACCEPTED, REJECTED, or WITHDRAWN, and ACCEPTED to PAID or EXPIRED. |
 | OFFER-OFFER-013 | Any transition that takes a listing out of AVAILABLE through a path other than offer acceptance also rejects that listing's remaining PENDING offers in the same transaction. |
 | OFFER-OFFER-014 | Offer creation notifies the seller, and acceptance and rejection notify the buyer, by in-app notification and web push but never SMS. |
+| OFFER-OFFER-015 | A seller edit of an AVAILABLE listing also rejects, in the same transaction, each PENDING offer that no longer satisfies OFFER-OFFER-003 and OFFER-OFFER-004 under the edited listing, keeps the ones that still do, and acceptance re-checks the same conditions. |
 | OFFER-RESV-001 | Acceptance immediately reserves the listing for that buyer for 10 minutes with RESERVED, reserved_buyer_id, and reserved_until. |
 | OFFER-RESV-002 | During the reservation other manual purchases and agent matching are blocked while the public price stays unchanged. |
 | OFFER-RESV-003 | Absence of payment within 10 minutes turns the offer EXPIRED and the listing back to AVAILABLE. |
@@ -127,6 +128,8 @@
   - 보고 있는 사람에게는 WebSocket이 이미 즉시 전달했다(OFFER-CHAT-009). 거기에 알림을 더하면 화면에 떠 있는 메시지를 폰이 한 번 더 알리고, 읽고 있는 메시지가 알림함에 안 읽음으로 쌓인다.
   - **판정은 방 단위다.** 그 방을 구독 중이면 보내지 않고, 앱을 닫았든 다른 방을 보고 있든 홈 화면에 있든 보낸다. 회원 단위로 판정하면 앱을 켜 두고 다른 방을 보는 동안 온 메시지를 알 수 없다.
   - 보고 있는지는 STOMP 구독·해지·연결끊김으로 정한다. 한 회원이 여러 기기로 같은 방을 열어 두면 마지막 하나가 나갈 때까지 보고 있는 것으로 본다.
+  - **말없이 끊긴 연결은 30초 안에 알아챈다.** 휴대폰 네트워크는 끊겼다는 신호 없이 사라지는 일이 많다. 서버와 화면이 10초마다 확인 신호를 주고받고, 서버가 30초 동안 아무것도 받지 못하면 연결을 닫아 보고 있지 않은 것으로 본다. 그 30초 안에 온 메시지는 알림 없이 남으며, 다시 들어오면 `OFFER-CHAT-010`의 조회로 보인다.
+  - **화면을 가리면 보고 있지 않은 것이다.** 다른 앱이나 다른 탭으로 옮기거나 화면을 끄면 화면이 그 방의 구독을 풀고, 다시 보이면 구독한 뒤 그사이 메시지를 조회해 채운다.
   - 알림함 원본과 발송 대기줄은 함께 움직인다. 보낼 때 둘 다 만들고, 건너뛸 때 둘 다 만들지 않는다.
   - **서버가 한 대라는 전제 위에 있다.** 두 대로 늘리면 판정이 갈려 다른 서버에 붙은 사람을 보고 있지 않다고 보고 알림이 중복된다. 틀리는 방향이 안전한 쪽이며 알림이 사라지지는 않는다.
 
@@ -180,10 +183,16 @@
   - `listing.status = AVAILABLE`을 요구하는 수락 자체는 이미 이 상태에서 409로 막히므로(`OFFER-RESV-001`) 이중 수락 같은 위험은 없다. 이 규칙은 순전히 **정리**를 위한 것이다.
   - `REJECTED`로 바뀐 제안은 각 구매자의 3회 한도에 이미 포함되어 있다(`OFFER-OFFER-009`와 동일).
 
+- **OFFER-OFFER-015** 판매자가 `AVAILABLE` 매물을 수정하면, 수정된 매물로 `OFFER-OFFER-003`·`OFFER-OFFER-004`를 더는 만족하지 않는 `PENDING` 제안을 같은 트랜잭션에서 `REJECTED`로 바꾼다. 아직 만족하는 제안은 그대로 둔다. 수락도 같은 조건을 다시 확인한다.
+  - 해당하는 경우는 공개 단가를 제안가 이하로 내림, 가격제안 허용을 끔, `DUTCH`로 바꿈, 정가를 올려 최소 제안 단가가 제안가를 넘음이다.
+  - 남겨 두면 판매자가 공개가 이상의 제안을 수락해 구매자가 공개가보다 비싸게 사거나, 제안을 끈 매물이 제안으로 예약된다. 구매자도 한 매물에 `PENDING` 하나뿐이라(`OFFER-OFFER-007`) 직접 철회하기 전까지 새 제안을 내지 못한다.
+  - 모든 제안을 일괄 거절하지 않는 이유는 설명·전달 방법만 고친 수정으로 구매자의 제안과 한도를 잃게 하지 않기 위해서다. 거절된 제안은 `OFFER-OFFER-013`과 같이 각 구매자의 3회 한도에 이미 포함되어 있다.
+  - 수락의 재확인은 방어선이다. 정상 경로에서는 수정이 이미 거절했으므로 409 `OFFER_NOT_ALLOWED`가 나지 않는다.
+
 - **OFFER-OFFER-014** 제안의 도착은 판매자에게, 수락과 거절은 구매자에게 알림 한 건을 보낸다.
   - WebSocket은 그 화면을 보고 있는 사람에게만 닿는다(`OFFER-CHAT-009`). 앱을 보고 있지 않으면 제안이 온 것도 수락된 것도 알 수 없고, 제안에는 시한이 걸려 있어 모르는 사이에 죽는다.
   - **수락 알림 본문에는 결제 시한을 적는다.** 수락은 매물을 그 구매자 전용으로 예약하고 시한 안에 결제하지 않으면 제안이 만료되며 매물이 풀린다(`OFFER-RESV-001`·`OFFER-RESV-003`). 시한을 모르면 알림을 받고도 놓친다.
-  - **거절 알림은 세 경로를 모두 포함한다.** 판매자의 직접 거절, 다른 제안이 수락되며 함께 거절된 경우(`OFFER-OFFER-009`), 매물이 `AVAILABLE`을 벗어나며 정리된 경우(`OFFER-OFFER-013`)다. 빼면 구매자의 제안이 조용히 죽는 경우가 남는다.
+  - **거절 알림은 네 경로를 모두 포함한다.** 판매자의 직접 거절, 다른 제안이 수락되며 함께 거절된 경우(`OFFER-OFFER-009`), 매물이 `AVAILABLE`을 벗어나며 정리된 경우(`OFFER-OFFER-013`), 매물 수정으로 조건을 잃은 경우(`OFFER-OFFER-015`)다. 빼면 구매자의 제안이 조용히 죽는 경우가 남는다.
   - 웹 알림함에 남기고 웹 푸시로 보내되 **문자로는 보내지 않는다.** 인기 매물이면 제안이 몰려 판매자에게 문자가 쏟아진다. 문자는 놓치면 돈이 걸리는 소식(결제·정산·분쟁)에만 쓴다.
   - 발송 대기줄에서 합치지 않는다. 제안은 구매자당 매물당 3건이 상한이라 몰림이 없고(`OFFER-OFFER-006`), 합치면 어느 제안인지 알 수 없다.
   - 철회·결제·만료는 알리지 않는다. 철회는 구매자 자신의 행위이고, 결제는 판매자가 판매 알림을 따로 받으며(`AP-NOTIFY-004`), 만료는 구매자 자신의 미결제라 알려도 늦다.
@@ -212,8 +221,8 @@
 - **OFFER-RESV-006** 제안가 결제 권한자는 예약 구매자 한 명뿐이며, 결제가 성공하면 제안이 `PAID`가 된다.
   - `reserved_buyer_id`가 아닌 사용자의 제안가 결제 요청은 상태 충돌로 거부한다.
   - 주문 금액의 계산과 스냅샷 항목은 `ESCROW-AMT-001`이 정본이다. 배송비 상수는 `ESCROW-AMT-002`, 결제 승인 절차 자체는 AP-PAY-010과 ESCROW 문서가 정본이다. 이 문서가 더하는 것은 제안 상태가 `PAID`로 넘어간다는 사실 하나다.
-- **OFFER-RESV-007** 제안가 결제의 승인 응답이 불명확해 매물이 `PAYMENT_PENDING`이 되면 10분 예약 시계는 더 이상 적용되지 않으며, 관리자 대사(`AP-REC-001`)가 결제를 확정한 결과에 따라 제안의 결말이 갈린다.
-  - 결제가 `SUCCEEDED`로 확정되면 제안은 `PAID`가 된다. 예약 시각이 이미 지났더라도 만료시키지 않는다. 구매자는 시간 안에 결제했고 지연은 승인 응답 쪽에서 생긴 일이기 때문이다.
+- **OFFER-RESV-007** 제안가 결제의 승인 응답이 불명확해 매물이 `PAYMENT_PENDING`이 되면 10분 예약 시계는 더 이상 적용되지 않으며, 대사(`AP-PAY-006`)나 관리자(`AP-REC-001`)가 결제를 확정한 결과에 따라 제안의 결말이 갈린다.
+  - 결제가 `SUCCEEDED`로 확정되면 제안은 `PAID`가 된다. 예약 시각이 이미 지났더라도 만료시키지 않는다. 구매자는 시간 안에 결제했고 지연은 승인 응답 쪽에서 생긴 일이기 때문이다. 결제 행에는 제안 번호가 없으므로 매물·구매자·단가가 모두 같은 `ACCEPTED` 제안을 찾아 같은 트랜잭션에서 옮긴다.
   - 결제가 `FAILED`로 확정되면 제안은 `EXPIRED`가 되고 매물은 `AP-PAY-004`에 따라 `AVAILABLE`로 돌아가며, 그 복귀는 `AP-MATCH-001`의 트리거이므로 매칭이 다시 실행된다. 이 만료도 구매자의 3회 한도에 포함된 채로 남는다.
   - 이 규칙이 없으면 `PAYMENT_PENDING` 매물은 `OFFER-RESV-003`의 `RESERVED` 스캔에 걸리지 않아 제안이 `ACCEPTED`로 영원히 남는다. 대사 결과가 그 매듭을 푸는 유일한 사건이다.
   - 대사 절차 자체와 결제·매물 측 결과는 `AP-REC-001`·`AP-PAY-003`·`AP-PAY-004`가 정본이며, 여기서는 그에 따라오는 `price_offer` 측 결말만 정의한다.
@@ -235,7 +244,7 @@
 | AC-OFFER-CHAT-009 | WebSocket으로 연결된 두 참여자 | 한쪽이 REST로 메시지를 전송하고 커밋 직후 WebSocket 알림 발송이 실패 | chat_message는 커밋되어 REST 조회로 확인 가능, 롤백 없음, 알림은 커밋 이후에만 발송 시도됨 |
 | AC-OFFER-CHAT-010 | WebSocket 연결이 끊긴 동안 상대가 메시지 4건 전송 | 클라이언트가 재연결해 마지막 읽은 메시지 이후를 REST로 조회 | 누락된 4건이 시간순으로 반환되고 서버측 재전송 큐는 존재하지 않으며 메시지 중복 0건 |
 | AC-OFFER-CHAT-011 | 메시지 1건이 오간 방 하나, 주문은 `PAID` | 구매자가 숨김을 호출하고, 주문을 `CONFIRMED`로 바꾼 뒤 다시 호출·숨김 목록 조회·복원하며, 다시 숨긴 뒤 판매자가 메시지 1건 전송 | `PAID`에서는 409이고 목록에 그대로 남으며 숨김 가능 여부가 거짓. `CONFIRMED`에서는 숨김 성공 후 일반 목록 0건·숨김 목록 1건·판매자 목록 1건이고 원본 행은 불변. 복원하면 구매자 일반 목록 1건이며, 다시 숨긴 뒤 판매자의 새 메시지가 오면 구매자 일반 목록에 되살아나고 안 읽은 수가 반영된다. 비참여자의 숨김·복원은 403. 별도로, 양쪽이 모두 31일 전에 삭제한 방 A와 B, 한쪽만 31일 전에 삭제한 방 C, 양쪽이 29일 전에 삭제한 방 D가 있고 B에는 관리자 분쟁 채팅 열람 기록이 있을 때 보관 스케줄러가 한 번 돌면 A의 방·메시지·첨부 이미지 행만 0건이 되고 B·C·D는 그대로 남는다. 또, 양쪽이 31일 전에 삭제한 `CONFIRMED` 주문의 방 중 공연 시작이 23시간 전인 방과 60일 뒤인 방은 남고 25시간 전인 방만 파기되며, 판정이 끝난 분쟁이 있는 주문의 방도 남는다. 파기된 방의 첨부 이미지 파일은 디스크에서 사라지고 남은 방의 파일은 그대로다 |
-| AC-OFFER-CHAT-012 | 참여자 둘인 방 하나, 구매자가 푸시 구독 보유 | 구매자가 그 방을 구독하지 않은 채 판매자가 1건 전송, 이어서 구매자가 그 방을 STOMP로 구독한 뒤 1건 더, 다시 구독을 끊고 1건 더 | 구매자 앞 `notification` 행이 2건이고 `WEB_PUSH` 대기줄은 `dedup_key`가 `CHAT_ROOM:{roomId}`라 1줄로 합쳐진다. 구독 중에 보낸 건은 `notification`도 대기줄도 늘리지 않는다. 판매자 앞 알림은 전 구간 0건이고 chat_message는 3건 |
+| AC-OFFER-CHAT-012 | 참여자 둘인 방 하나, 구매자가 푸시 구독 보유 | 구매자가 그 방을 구독하지 않은 채 판매자가 1건 전송, 이어서 구매자가 그 방을 STOMP로 구독한 뒤 1건 더, 다시 구독을 끊고 1건 더. 별도로 구독한 채 네트워크가 신호 없이 끊기고 30초가 지난 뒤 1건 | 구매자 앞 `notification` 행이 2건이고 `WEB_PUSH` 대기줄은 `dedup_key`가 `CHAT_ROOM:{roomId}`라 1줄로 합쳐진다. 구독 중에 보낸 건은 `notification`도 대기줄도 늘리지 않는다. 판매자 앞 알림은 전 구간 0건이고 chat_message는 3건. 신호 없이 끊긴 뒤에 보낸 건은 `notification`을 1건 만든다 |
 | AC-OFFER-CHAT-013 | 판매자가 그 방을 보고 있지 않을 때 구매자가 메시지 3건을 보내 판매자 앞 채팅 알림 3건이 생기고, 그중 첫 건은 이미 읽음이며, 판매자에게 다른 방의 채팅 알림 1건과 같은 `ref_id`의 거래 알림 1건이 따로 있다 | 판매자가 둘째 메시지까지 읽음 처리하고, 이어 첫째 메시지로 읽음 처리를 다시 보내고, 메시지 목록을 조회한 뒤, 셋째 메시지까지 읽음 처리 | 둘째까지 읽으면 그 방의 안 읽은 채팅 알림은 셋째 것 1건만 남고 첫 건의 `read_at`은 처음 값 그대로다. 낮은 id의 재요청과 메시지 조회는 알림을 바꾸지 않는다. 셋째까지 읽으면 그 방의 안 읽은 채팅 알림 0건이고, 다른 방의 채팅 알림과 거래 알림은 안 읽음으로 남아 안 읽은 채팅 수는 1이다 |
 
 ### 7.2 가격제안
@@ -255,6 +264,7 @@
 | AC-OFFER-OFFER-011 | 각 상태의 price_offer 1건씩 | 정의되지 않은 전이(REJECTED에서 ACCEPTED, EXPIRED에서 PENDING 등)를 시도 | 모두 409 상태 충돌, 허용 전이는 PENDING에서 ACCEPTED·REJECTED·WITHDRAWN과 ACCEPTED에서 PAID·EXPIRED뿐 |
 | AC-OFFER-OFFER-013 | 같은 매물에 구매자 B의 PENDING 제안 1건(다른 매물의 PENDING 1건도 함께 보유)과 구매자 C의 PENDING 제안 1건 | 구매자 D가 그 매물을 정가로 즉시구매해 SOLD로 만듦 | 같은 트랜잭션에서 B·C의 그 매물 제안이 모두 REJECTED로 바뀌고, B의 다른 매물 PENDING은 그대로 유지됨. 이후 B가 그 매물 제안을 수락 시도하면 PRICE_OFFER_NOT_TRANSITIONABLE 409 |
 | AC-OFFER-OFFER-014 | 협상 가능한 일반매물 하나, 구매자 A·B가 각각 PENDING 제안 1건, 셋 다 푸시 구독 보유 | A의 제안 생성, 판매자가 A의 제안을 수락, 이어서 다른 매물에서 판매자가 제안을 직접 거절 | 생성 시 판매자 앞 `OFFER_RECEIVED` 1건, 수락 시 A 앞 `OFFER_ACCEPTED` 1건과 함께 거절된 B 앞 `OFFER_REJECTED` 1건, 직접 거절 시 그 구매자 앞 `OFFER_REJECTED` 1건. 각 알림마다 `WEB_PUSH` 대기줄 1줄이 생기고 `SMS` 줄은 전 구간 0건. 수락 알림 본문에 결제 시한(분)이 있고, 제안 트랜잭션을 롤백하면 `notification`과 대기줄이 0건 |
+| AC-OFFER-OFFER-015 | 공개 단가 105,000원인 협상 가능 일반매물에 같은 구매자의 PENDING 제안 90,000원·50,000원 | 판매자가 공개 단가를 80,000원으로 수정한 뒤, 다시 가격제안 허용을 끔 | 첫 수정에서 90,000원만 REJECTED·50,000원은 PENDING 유지, 두 번째 수정에서 50,000원도 REJECTED, 구매자에게 거절 알림 2건. 수정 이벤트 없이 조건이 바뀐 매물의 제안 수락은 409 OFFER_NOT_ALLOWED이고 매물은 AVAILABLE 유지 |
 
 ### 7.3 수락·예약·결제 권한
 

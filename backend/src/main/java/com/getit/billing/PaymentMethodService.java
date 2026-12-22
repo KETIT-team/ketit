@@ -16,16 +16,19 @@ import com.getit.common.security.CurrentUserProvider;
 import com.getit.common.time.Kst;
 import com.getit.contract.AgentTerminationService;
 import com.getit.contract.AgentTerminationService.TerminationResult;
+import com.getit.contract.NotificationService;
 import com.getit.contract.ProviderOutcome;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -65,15 +68,20 @@ public class PaymentMethodService {
     private final BillingKeyGateway billingKeyGateway;
     private final AgentTerminationService agentTerminationService;
     private final PaymentInProgressReader paymentInProgressReader;
+    private final SellerObligationReader sellerObligationReader;
+    private final NotificationService notificationService;
     private final CurrentUserProvider currentUserProvider;
     private final CursorCodec cursorCodec;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate revocationTransaction;
 
     public PaymentMethodService(
             PaymentMethodRepository paymentMethodRepository,
             BillingKeyGateway billingKeyGateway,
             AgentTerminationService agentTerminationService,
             PaymentInProgressReader paymentInProgressReader,
+            SellerObligationReader sellerObligationReader,
+            NotificationService notificationService,
             CurrentUserProvider currentUserProvider,
             CursorCodec cursorCodec,
             PlatformTransactionManager transactionManager) {
@@ -81,9 +89,14 @@ public class PaymentMethodService {
         this.billingKeyGateway = billingKeyGateway;
         this.agentTerminationService = agentTerminationService;
         this.paymentInProgressReader = paymentInProgressReader;
+        this.sellerObligationReader = sellerObligationReader;
+        this.notificationService = notificationService;
         this.currentUserProvider = currentUserProvider;
         this.cursorCodec = cursorCodec;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        // 카드를 기다리는 동안 올라온 매물까지 봐야 하고, 회원의 카드를 범위로 잠글 때 옆 회원까지 막지 않아야 한다.
+        this.revocationTransaction = new TransactionTemplate(transactionManager);
+        this.revocationTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     /**
@@ -95,7 +108,8 @@ public class PaymentMethodService {
         String cardNumber = requireValidCard(request.cardNumber(),
                 request.cardExpirationYear(), request.cardExpirationMonth());
 
-        // TX1 — 발급 전 행. 여기서 커밋해야 멱등키가 재시도 사이에 살아남는다.
+        // TX1 — 발급 전 행. 외부 호출을 트랜잭션 밖에서 하려고 먼저 커밋한다. 응답을 잃으면 빌링키 없는 이 행이
+        // 남고, 카드 원문이 없어 서버가 다시 부르지 못하므로 회원이 다시 누르면 새 행으로 발급한다.
         PaymentMethod pending = transactionTemplate.execute(status ->
                 paymentMethodRepository.save(PaymentMethod.pending(
                         userId,
@@ -209,7 +223,8 @@ public class PaymentMethodService {
     public PaymentMethodRevocationResponse revoke(Long paymentMethodId, Integer version) {
         Long userId = currentUserProvider.requireUserId();
 
-        Revoked revoked = transactionTemplate.execute(status -> {
+        Revoked revoked = revocationTransaction.execute(status -> {
+            paymentMethodRepository.lockActiveIdsOf(userId);
             PaymentMethod method = paymentMethodRepository.findByIdForUpdate(paymentMethodId)
                     .orElseThrow(PaymentMethodErrors::notFound);
             requireOwner(method, userId);
@@ -220,27 +235,66 @@ public class PaymentMethodService {
             if (method.revocation() == Revocation.DEFERRED) {
                 throw PaymentMethodErrors.revocationPending();
             }
+            if (sellerObligationReader.isLastCardForOpenSale(userId, method.getId())) {
+                throw PaymentMethodErrors.requiredForSale();
+            }
 
             TerminationResult result = agentTerminationService.terminateFor(method.getId());
             if (result.hasPending()) {
                 method.deferRevocation(Kst.now());
                 return new Revoked(method.getId(), result, null);
             }
-            method.revoke(Kst.now());
-            return new Revoked(method.getId(), result, method.providerIdempotencyKey());
+            return confirmRevocation(method, result);
         });
 
-        if (revoked.providerIdempotencyKey() != null) {
-            // 실패해도 사용자 응답에 영향을 주지 않는다. 감사 로그 수준으로만 남는다.
-            billingKeyGateway.delete(revoked.providerIdempotencyKey(), billingKeyOf(revoked.id()));
-        }
+        deleteBillingKey(revoked);
         return transactionTemplate.execute(status -> PaymentMethodRevocationResponse.of(
                 load(revoked.id()),
                 revoked.result().terminatedAgentIds(),
                 revoked.result().pendingAgentIds()));
     }
 
+    /**
+     * 미뤄 둔 해지를 끝낸다. 진행 중이던 결제가 확정된 뒤 {@link DeferredRevocationScheduler}가 부른다.
+     *
+     * <p>순서는 바로 해지할 때와 같다. {@code REVOKED}를 먼저 커밋하고 빌링키 삭제를 부른다. 스캔한 뒤 상태가 바뀌었을 수
+     * 있어 카드를 잠그고 조건을 다시 본다 — 두 번 불려도 삭제 호출은 한 번이다.
+     */
+    public void finishDeferredRevocation(Long paymentMethodId) {
+        Revoked revoked = transactionTemplate.execute(status -> {
+            PaymentMethod method = paymentMethodRepository.findByIdForUpdate(paymentMethodId).orElseThrow();
+            if (method.revocation() != Revocation.DEFERRED) {
+                return null;
+            }
+            TerminationResult result = agentTerminationService.terminateFor(method.getId());
+            return result.hasPending() ? null : confirmRevocation(method, result);
+        });
+        if (revoked != null) {
+            deleteBillingKey(revoked);
+        }
+    }
+
     // ---- 내부 ------------------------------------------------------------
+
+    /** 해지를 확정하고 알림을 같은 트랜잭션에 남긴다({@code AP-NOTIFY-001}). 호출자가 카드 행을 잠근 상태다. */
+    private Revoked confirmRevocation(PaymentMethod method, TerminationResult result) {
+        method.revoke(Kst.now());
+        int ended = result.terminatedAgentIds().size();
+        notificationService.notify(method.getUserId(), "PAYMENT_METHOD_REVOKED", method.getId(),
+                "카드가 삭제되었습니다",
+                ended == 0
+                        ? "이 카드로는 더 이상 결제되지 않습니다."
+                        : "이 카드로는 더 이상 결제되지 않습니다. 이 카드를 쓰던 자동구매 " + ended + "건도 종료했습니다.",
+                "/my/payments");
+        return new Revoked(method.getId(), result, method.providerIdempotencyKey());
+    }
+
+    private void deleteBillingKey(Revoked revoked) {
+        if (revoked.providerIdempotencyKey() != null) {
+            // 실패해도 사용자 응답에 영향을 주지 않는다. 감사 로그 수준으로만 남는다.
+            billingKeyGateway.delete(revoked.providerIdempotencyKey(), billingKeyOf(revoked.id()));
+        }
+    }
 
     /**
      * TX2. 성공하면 쓸 수 있게 되고, 명확한 실패는 422다.
@@ -286,8 +340,20 @@ public class PaymentMethodService {
             }
             throw PaymentMethodErrors.cardNotRegistrable();
         }
-        return transactionTemplate.execute(status -> {
-            PaymentMethod method = load(id);
+        AtomicReference<ApiException> refusal = new AtomicReference<>();
+        PaymentMethodResponse response = transactionTemplate.execute(status -> {
+            PaymentMethod method = paymentMethodRepository.findByIdForUpdate(id).orElseThrow(PaymentMethodErrors::notFound);
+            if (method.getStatus() == PaymentMethodStatus.REVOKED) {
+                // 발급이 나가 있는 동안 해지됐다. 해지된 행에 새 빌링키를 적으면 아무도 지우지 않는 키가 남는다.
+                refusal.set(PaymentMethodErrors.revoked());
+                return null;
+            }
+            if (replacement && paymentInProgressReader.hasInProgressPayment(id)) {
+                // 발급이 나가 있는 동안 자동구매가 옛 키로 승인을 보냈다. 지금 키를 바꾸면 응답을 잃은 승인을 다른
+                // 카드로 다시 보내게 된다(AP-PAY-002). 카드 행을 잠근 뒤라 이 뒤에 시작하는 결제는 새 키를 읽는다.
+                refusal.set(PaymentMethodErrors.paymentInProgress());
+                return null;
+            }
             String maskedNumber = issued.maskedNumber() == null
                     ? maskedHint
                     : issued.maskedNumber();
@@ -300,6 +366,11 @@ public class PaymentMethodService {
                     id, issued.billingKey(), maskedNumber, issuerCode, issued.cardType());
             return PaymentMethodResponse.of(load(id));
         });
+        if (response == null) {
+            billingKeyGateway.delete(newProviderIdempotencyKey(), issued.billingKey());
+            throw refusal.get();
+        }
+        return response;
     }
 
     private PaymentMethod requireMutable(Long paymentMethodId, Long userId, Integer version) {

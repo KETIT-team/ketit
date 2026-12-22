@@ -25,8 +25,9 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * 인증·인가 구성. 정본은 docs/api/trade-api.md §1.1이다.
  *
  * <ul>
- *   <li>모든 엔드포인트가 {@code Authorization: Bearer <access-token>}을 요구한다.</li>
- *   <li>예외는 토큰을 발급받기 전에 부르는 세 경로뿐이다 — 가입·로그인·재발급.</li>
+ *   <li>기본은 {@code Authorization: Bearer <access-token>}을 요구하는 것이다.</li>
+ *   <li>예외는 아래 목록이 전부다 — 로그인 전에 부르는 경로({@code PUBLIC_POST}), 누구나 보는 공연·매물 조회
+ *       ({@code PUBLIC_GET}), 웹소켓 접속, 상태 확인, API 문서.</li>
  *   <li>{@code /api/admin/**}는 {@code ADMIN}만 접근한다. {@code USER}의 호출은 403이다.</li>
  *   <li>세션을 만들지 않는다. 상태는 토큰에만 있다.</li>
  * </ul>
@@ -121,12 +122,16 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             JwtTokenService tokenService,
+            CurrentAdminReader admins,
             ObjectMapper objectMapper,
             CorsConfigurationSource corsConfigurationSource) throws Exception {
 
         return http
                 // 토큰을 헤더로 싣고 세션·쿠키를 쓰지 않으므로 CSRF 대상이 없다.
                 .csrf(csrf -> csrf.disable())
+                // HSTS는 도메인 전체에 걸린다. 같은 도메인의 Jenkins가 http(8080)라 켜면 거기 들어갈 수 없다.
+                // Jenkins를 https 뒤로 옮긴 다음 켠다(deploy/jenkins/README.md "남은 위험").
+                .headers(headers -> headers.httpStrictTransportSecurity(hsts -> hsts.disable()))
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
@@ -151,7 +156,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(new RestAuthenticationEntryPoint(objectMapper))
                         .accessDeniedHandler(new RestAccessDeniedHandler(objectMapper)))
                 .addFilterBefore(
-                        new JwtAuthenticationFilter(tokenService, request -> "GET".equals(request.getMethod())
+                        new JwtAuthenticationFilter(tokenService, admins, request -> "GET".equals(request.getMethod())
                                 && Arrays.stream(PUBLIC_GET).anyMatch(pattern -> PUBLIC_PATH_MATCHER.match(
                                         pattern, request.getRequestURI().substring(request.getContextPath().length()))),
                                 new RestAuthenticationEntryPoint(objectMapper)),

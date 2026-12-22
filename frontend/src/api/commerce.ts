@@ -1,4 +1,4 @@
-import { apiBlobRequest, apiRequest, createIdempotencyKey, toQuery, type Page } from './client'
+import { apiBlobRequest, apiRequest, commandKey, createIdempotencyKey, toQuery, type Page } from './client'
 import type { AgentStatus, Listing, ListingDetail, OrderStatus, OwnedListingFilters, OwnedListingPage } from './types'
 
 export type AutomaticPurchase = {
@@ -91,7 +91,7 @@ export type Order = {
     id: number; performanceId: number; sessionId: number; sessionStartsAt: string
     seatType: 'RESERVED' | 'STANDING'; seatGrade: string
     floor: number | null; zone: string | null; rowNo: string | null
-    seatNumbers?: number[] | null; sellerAttestedAdjacent: boolean; status: string
+    seatNumbers?: number[] | null; entryNo?: number[] | null; sellerAttestedAdjacent: boolean; status: string
   }
   deliveryMethod?: 'PIN' | 'ONSITE' | 'SHIPPING' | 'OTHER'
   autoConfirmAt?: string | null
@@ -210,6 +210,8 @@ export type PaymentStatus = {
   state: 'AWAITING_RESULT' | 'PAID' | 'FAILED' | 'UNDER_REVIEW' | 'OFFSET_BY_REFUND'
   orderId: number | null
   nextAction: string
+  /** 서버는 늘 싣는다. 결제 화면이 조회에 실패했을 때 만드는 임시 상태에만 없다. */
+  listingId?: number
 }
 
 type ListingBaseRequest = {
@@ -284,8 +286,8 @@ export const tradeApi = {
   verifyLinkedAccount: (token: string, id: number, authCode: string, idempotencyKey: string) =>
     apiRequest<LinkedAccount>(`/api/linked-accounts/${id}/verify`, { method: 'POST', token, body: { authCode }, idempotencyKey }),
   /** `status`는 반복 가능하고(쉼표로 이어 보낸다) `performanceId`와 함께 서버가 거른다(trade-api.md `GET /api/automatic-purchases`). */
-  automaticPurchases: (token: string, cursor?: string, filter: { performanceId?: number; status?: AutomaticPurchase['status'][] } = {}) =>
-    apiRequest<Page<AutomaticPurchase>>(`/api/automatic-purchases${toQuery({ cursor, performanceId: filter.performanceId, status: filter.status })}`, { token }),
+  automaticPurchases: (token: string, cursor?: string, filter: { performanceId?: number; status?: AutomaticPurchase['status'][]; limit?: number } = {}) =>
+    apiRequest<Page<AutomaticPurchase>>(`/api/automatic-purchases${toQuery({ cursor, performanceId: filter.performanceId, status: filter.status, limit: filter.limit })}`, { token }),
   automaticPurchase: (token: string, id: number) => apiRequest<AutomaticPurchase>(`/api/automatic-purchases/${id}`, { token }),
   createAutomaticPurchase: (token: string, body: AutomaticPurchaseCreateRequest, idempotencyKey = createIdempotencyKey()) => apiRequest<AutomaticPurchase>('/api/automatic-purchases', { method: 'POST', token, body, idempotencyKey }),
   updateAutomaticPurchase: (token: string, id: number, body: Record<string, unknown>) => apiRequest<AutomaticPurchase>(`/api/automatic-purchases/${id}`, { method: 'PATCH', token, body }),
@@ -304,8 +306,9 @@ export const tradeApi = {
   sellerOrders: (token: string, filters: { status?: string; cursor?: string; limit?: number } = {}) => apiRequest<Page<SellerOrderItem>>(`/api/seller/orders${toQuery(filters)}`, { token }),
   markTicketSent: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/ticket-sent`, { method: 'POST', token, body: { version } }),
   markTicketReceived: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/ticket-received`, { method: 'POST', token, body: { version } }),
-  confirmOrder: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/confirm`, { method: 'POST', token, body: { version }, idempotencyKey: createIdempotencyKey() }),
-  cancelOrder: (token: string, id: number, version: number, reason: string) => apiRequest<Order>(`/api/orders/${id}/cancel`, { method: 'POST', token, body: { version, reason }, idempotencyKey: createIdempotencyKey() }),
+  // 키는 본문(버전 포함)에서 만든다 — 응답을 잃고 다시 누르면 원 응답을 재생받는다(client.ts commandKey).
+  confirmOrder: (token: string, id: number, version: number) => apiRequest<Order>(`/api/orders/${id}/confirm`, { method: 'POST', token, body: { version }, idempotencyKey: commandKey('confirm', { version }) }),
+  cancelOrder: (token: string, id: number, version: number, reason: string) => apiRequest<Order>(`/api/orders/${id}/cancel`, { method: 'POST', token, body: { version, reason }, idempotencyKey: commandKey('cancel', { version, reason }) }),
   createDispute: (token: string, id: number, body: FormData) => apiRequest<Dispute>(`/api/orders/${id}/disputes`, { method: 'POST', token, body }),
   /** 최신 접수순 커서 페이지(ESCROW-DISPUTE-008, trade-api.md §1.3). */
   disputes: (token: string, cursor?: string) => apiRequest<Page<MyDisputeItem>>(`/api/disputes${toQuery({ cursor })}`, { token }),

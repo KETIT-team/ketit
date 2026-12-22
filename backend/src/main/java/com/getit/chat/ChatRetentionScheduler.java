@@ -52,6 +52,8 @@ public class ChatRetentionScheduler {
     /** 파기한 방 수를 돌려준다. 시각을 받는 이유는 테스트가 경계를 고정하기 위해서다. */
     @Transactional
     public int purge(Instant now) {
+        var retainedUntil = Utc.toDb(now.minus(RETENTION));
+        // 복원·새 메시지가 바꾸는 방 행을 잠근 뒤 그 행의 최신 숨김 상태로 후보를 고른다.
         List<Long> rooms = jdbc.sql("""
                 SELECT r.id FROM chat_room r
                 JOIN `order` o ON o.id = r.order_id
@@ -63,8 +65,9 @@ public class ChatRetentionScheduler {
                   AND NOT EXISTS (SELECT 1 FROM admin_dispute_chat_audit a WHERE a.room_id = r.id)
                 ORDER BY r.id
                 LIMIT :batch
+                FOR UPDATE OF r
                 """)
-                .param("retainedUntil", Utc.toDb(now.minus(RETENTION)))
+                .param("retainedUntil", retainedUntil)
                 .param("disputableAfter", Utc.toDb(now.minus(DISPUTE_WINDOW)))
                 .param("batch", BATCH)
                 .query(Long.class).list();
@@ -80,8 +83,14 @@ public class ChatRetentionScheduler {
                 WHERE m.room_id IN (:rooms)
                 """).param("rooms", rooms).update();
         jdbc.sql("DELETE FROM chat_message WHERE room_id IN (:rooms)").param("rooms", rooms).update();
-        jdbc.sql("DELETE FROM chat_room WHERE id IN (:rooms)").param("rooms", rooms).update();
+        int deleted = jdbc.sql("""
+                DELETE FROM chat_room WHERE id IN (:rooms)
+                  AND buyer_hidden_at < :retainedUntil AND seller_hidden_at < :retainedUntil
+                """).param("rooms", rooms).param("retainedUntil", retainedUntil).update();
+        if (deleted != rooms.size()) {
+            throw new IllegalStateException("파기 조건이 달라져 채팅 삭제를 되돌립니다.");
+        }
         images.deleteAfterCommit(files);
-        return rooms.size();
+        return deleted;
     }
 }

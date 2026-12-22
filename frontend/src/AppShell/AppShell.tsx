@@ -71,6 +71,7 @@ const chromeByRoute: { path: string; chrome: Chrome }[] = [
   // 홈은 탭 루트라 뒤로가 없다. 푸터는 하단 탭과 겹쳐 숨긴다.
   { path: '/', chrome: { ...defaultChrome, hideFooter: true } },
   { path: '/admin/disputes/*', chrome: { backBar: { title: '관리자 분쟁 심사', parent: (p) => (p['*'] ? '/admin/disputes' : '/') }, wide: true, bottomNav: false, hideFooter: true, padBottom: 'pb-24' } },
+  { path: '/admin/reviews', chrome: { backBar: { title: '대금 확인', parent: '/' }, wide: true, bottomNav: false, hideFooter: true, padBottom: 'pb-24' } },
   { path: '/design/admin-disputes/*', chrome: { backBar: { title: '분쟁 심사 미리보기', parent: (p) => (p['*'] ? '/design/admin-disputes' : '/') }, bottomNav: false, padBottom: 'pb-8' } },
   { path: '/admin/performance-sync-runs', chrome: { backBar: { title: '공연 적재 이력', parent: '/' }, wide: true, bottomNav: false, hideFooter: true, padBottom: 'pb-24' } },
   { path: '/admin/performance-seat-zones', chrome: { backBar: { title: '공연 구역 관리', parent: '/' }, wide: true, bottomNav: false, hideFooter: true, padBottom: 'pb-24' } },
@@ -147,6 +148,11 @@ const chromeByRoute: { path: string; chrome: Chrome }[] = [
     // 원본 payment (3944): 백바 `안전결제`, 고정 결제 버튼이 하단을 쓴다.
     path: '/checkout/:ticketId',
     chrome: { backBar: { title: '안전결제', parent: (p) => `/tickets/${p.ticketId}` }, bottomNav: false, padBottom: 'pb-28' },
+  },
+  {
+    // 결제 확인 중 알림이 여는 화면. 주문이 아직 없어 상위는 구매 관리다.
+    path: '/payments/:paymentId',
+    chrome: { backBar: { title: '결제 확인', parent: '/my/purchases' }, bottomNav: true, padBottom: 'pb-24' },
   },
   {
     // 원본 search (4016): 백바 + 하단 탭.

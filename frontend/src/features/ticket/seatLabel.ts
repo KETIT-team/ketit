@@ -1,4 +1,5 @@
 import type { Listing } from '../../api/types'
+import { floorLabel } from '../common/floorLabel'
 import { zoneLabel } from '../common/zoneLabel'
 
 type SeatFields = Pick<Listing, 'seatType' | 'seatGrade' | 'floor' | 'zone' | 'rowNo' | 'seatNumbers' | 'entryNo'>
@@ -13,7 +14,7 @@ export function seatLabel(listing: SeatFields): string {
   if (listing.seatType === 'STANDING') return `${listing.seatGrade} · 입장번호 ${listing.entryNo?.join(', ') ?? '-'}`
   return [
     listing.seatGrade,
-    listing.floor ? `${listing.floor}층` : '',
+    listing.floor ? floorLabel(listing.floor) : '',
     zoneLabel(listing.zone),
     listing.rowNo ? `${listing.rowNo}열` : '',
     listing.seatNumbers?.length ? `${listing.seatNumbers.join(', ')}번` : '',

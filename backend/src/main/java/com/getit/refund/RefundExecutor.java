@@ -47,6 +47,16 @@ public class RefundExecutor {
         if (cancellation == null) {
             return;
         }
+        if (!cancellation.chargedCard()) {
+            transactions.finalizeSuccess(refundId, null);
+            return;
+        }
+        if (!cancellation.knowsPaymentKey()) {
+            cancellation = withLookedUpPaymentKey(refundId, cancellation);
+            if (cancellation == null) {
+                return;
+            }
+        }
         CardPaymentGateway.CardCancellation result;
         try {
             // ---- 외부 호출 구간. 트랜잭션 밖이다.
@@ -69,15 +79,55 @@ public class RefundExecutor {
         if (result.outcome() == ProviderOutcome.SUCCEEDED) {
             transactions.finalizeSuccess(refundId, result.providerCancelKey());
         } else if (result.outcome() == ProviderOutcome.FAILED) {
-            // 매입 마감 이후 거절 등. 주문은 종결로 표시하지 않고 사람이 푼다.
-            transactions.finalizeFailure(refundId);
+            // 매입 마감 이후 거절 등. 같은 요청을 다시 보내도 답은 같으므로 사람이 푼다.
+            // FAILED로 닫지 않는다 — 그러면 관리자 확정 API도 받지 않아 구매자 돈이 그대로 묶인다.
+            log.error("카드 취소가 거절됐다. 관리자 확인으로 넘긴다. refund={}", refundId);
+            transactions.escalate(refundId);
         } else {
             transactions.markUnknown(refundId);
         }
     }
 
     /**
-     * 재전송으로도 판별되지 않은 건을 관리자에게 넘긴다({@code AP-ORDER-008}).
+     * 결제 키가 빈 결제(관리자 대사로 성공을 확정했다)의 키를 주문 조회로 찾는다.
+     *
+     * <p>전에는 키가 없으면 그 자리에서 관리자 확인으로 넘겨, 관리자가 성공으로 확정한 결제는 환불할
+     * 때마다 사람이 제공자 콘솔에서 직접 취소해야 했다. 조회는 결제를 만들지 않으므로 반복해도
+     * 안전하다. 조회가 응답을 남기지 않으면 결과 미확인으로 두어 재전송 주기가 다시 부르고, 오래 남으면
+     * 에스컬레이션된다. 제공자가 승인된 적 없다고 하면 관리자 판정과 어긋나므로 취소하지 않고 넘긴다.
+     *
+     * @return 찾은 키를 실은 취소 값. 이번에는 취소하지 않을 때는 {@code null}
+     */
+    private RefundTransactions.Cancellation withLookedUpPaymentKey(
+            Long refundId, RefundTransactions.Cancellation cancellation) {
+
+        CardPaymentGateway.CardApproval looked;
+        try {
+            // ---- 외부 호출 구간. 트랜잭션 밖이다.
+            looked = cardPaymentGateway.lookupByOrderId(
+                    cancellation.providerOrderId(), cancellation.merchant());
+        } catch (UnsupportedOperationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("결제 키 조회가 응답을 남기지 않았다. 다음 주기에 다시 조회한다. refund={}", refundId, e);
+            transactions.markUnknown(refundId);
+            return null;
+        }
+        if (looked.outcome() == ProviderOutcome.SUCCEEDED && looked.providerPaymentKey() != null) {
+            transactions.recordPaymentKey(cancellation.paymentId(), looked.providerPaymentKey());
+            return cancellation.withPaymentKey(looked.providerPaymentKey());
+        }
+        if (looked.outcome() == ProviderOutcome.FAILED) {
+            log.error("제공자가 승인된 적 없는 결제라고 답했다. 관리자 확인으로 넘긴다. refund={}", refundId);
+            transactions.escalate(refundId);
+            return null;
+        }
+        transactions.markUnknown(refundId);
+        return null;
+    }
+
+    /**
+     * 재전송으로도 풀리지 않은 건을 관리자에게 넘긴다({@code AP-ORDER-008}).
      *
      * <p>재전송을 몇 번이나 할지는 스케줄러가 정한다. 여기서는 "이제 그만하고 사람에게
      * 넘긴다"만 한다 — 폴링 일정을 코드에 박아 두지 않기 위해서다.

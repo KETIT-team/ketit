@@ -6,6 +6,7 @@ import com.getit.account.dto.PhoneVerificationRequest;
 import com.getit.account.dto.PhoneVerificationResponse;
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
+import com.getit.common.error.FieldErrorItem;
 import com.getit.common.security.CurrentUserProvider;
 import com.getit.common.time.Kst;
 import java.net.URLEncoder;
@@ -15,7 +16,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -73,19 +79,32 @@ public class PhoneVerificationService {
     private final CurrentUserProvider currentUserProvider;
     private final ObjectProvider<OctomoClient> octomoClient;
     private final TransactionTemplate transactionTemplate;
+    private final PasswordEncoder passwordEncoder;
+    private final LoginAttemptLimit loginAttempts;
     private final SecureRandom random = new SecureRandom();
+
+    /**
+     * 같은 번호의 발급을 한 줄로 세우는 잠금. 발급 상한은 "세고 나서 넣기"라 동시에 오면 모두 통과한다. 처음 보는
+     * 번호는 잠글 행이 없어 DB 잠금으로는 막지 못한다. 번호를 나눠 담으므로 다른 번호끼리는 대개 기다리지 않는다.
+     * 서버 메모리라 인스턴스가 하나라는 전제 위에 있다(backend/CLAUDE.md "운영 제약").
+     */
+    private final Lock[] issueLocks = Stream.generate(ReentrantLock::new).limit(64).toArray(Lock[]::new);
 
     public PhoneVerificationService(
             PhoneVerificationRepository verificationRepository,
             UserRepository userRepository,
             CurrentUserProvider currentUserProvider,
             ObjectProvider<OctomoClient> octomoClient,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            PasswordEncoder passwordEncoder,
+            LoginAttemptLimit loginAttempts) {
         this.verificationRepository = verificationRepository;
         this.userRepository = userRepository;
         this.currentUserProvider = currentUserProvider;
         this.octomoClient = octomoClient;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.passwordEncoder = passwordEncoder;
+        this.loginAttempts = loginAttempts;
     }
 
     /**
@@ -95,8 +114,11 @@ public class PhoneVerificationService {
      * <p><b>{@code PASSWORD_RESET}은 번호 선점 여부를 보지 않는다.</b> 여기서 409를 내면 그
      * 번호로 가입한 계정이 있는지가 드러난다. 계정 존재는 소유를 증명한 뒤에야 알려 준다.
      */
-    public PhoneVerificationResponse request(PhoneVerificationRequest request) {
-        PhoneVerification issued = transactionTemplate.execute(status -> issue(request));
+    public PhoneVerificationResponse request(PhoneVerificationRequest request, String address) {
+        String confirmedHash = request.purpose() == VerificationPurpose.CHANGE
+                ? requireCurrentPassword(request.currentPassword(), address)
+                : null;
+        PhoneVerification issued = issueInTurn(request, confirmedHash);
 
         // QR은 커밋 이후에 만든다 — 제공자 호출이므로 트랜잭션 안에 두지 않는다.
         String qrCode = request.channelOrDefault() == IssueChannel.PC
@@ -105,7 +127,52 @@ public class PhoneVerificationService {
         return PhoneVerificationResponse.of(issued, SEND_TO, smsUri(issued.getCode()), qrCode);
     }
 
-    private PhoneVerification issue(PhoneVerificationRequest request) {
+    /**
+     * 번호 교체는 현재 비밀번호를 다시 받는다({@code ACC-PHONE-006}). 번호는 비밀번호를 되찾는 유일한
+     * 수단이라({@code ACC-AUTH-008}) 액세스 토큰만으로 바꿀 수 있으면, 훔친 토큰(만료까지 24시간,
+     * {@code ACC-AUTH-005})이 번호 교체 → 재설정으로 영구 탈취가 된다.
+     *
+     * <p>번호 선점(409) 검사보다 먼저 한다 — 비밀번호를 모르는 사람에게 그 번호의 가입 여부를 알려 주지
+     * 않는다. 대조 전에 로그인과 같은 시도 상한을 센다({@code ACC-AUTH-009}). 안 세면 이 경로가 토큰을 쥔
+     * 사람의 무제한 비밀번호 대입 창구가 된다. 틀린 값은 401이 아니라 422다 — 401은 화면이 세션 만료로
+     * 읽고 로그아웃시킨다.
+     *
+     * @return 대조에 쓴 해시. 발급 트랜잭션이 그사이 비밀번호가 바뀌지 않았는지 다시 본다
+     */
+    private String requireCurrentPassword(String currentPassword, String address) {
+        Long userId = currentUserProvider.requireUserId();
+        if (currentPassword == null || currentPassword.isBlank()) {
+            throw ApiException.validation(List.of(new FieldErrorItem(
+                    "currentPassword", "CURRENT_PASSWORD_REQUIRED", "현재 비밀번호를 입력해 주세요.")));
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> ApiException.of(ErrorCode.UNAUTHENTICATED));
+        Instant now = Kst.now();
+        loginAttempts.acquire(address, user.getEmail(), now);
+        if (!passwordEncoder.matches(currentPassword, user.passwordHash())) {
+            throw currentPasswordMismatch();
+        }
+        loginAttempts.succeeded(address, user.getEmail(), now);
+        return user.passwordHash();
+    }
+
+    private static ApiException currentPasswordMismatch() {
+        return ApiException.validation(List.of(new FieldErrorItem(
+                "currentPassword", "CURRENT_PASSWORD_MISMATCH", "현재 비밀번호가 맞지 않습니다.")));
+    }
+
+    /** 커밋까지 잠금 안에서 끝낸다. 먼저 풀면 다음 요청이 아직 커밋되지 않은 발급을 세지 못한다. */
+    private PhoneVerification issueInTurn(PhoneVerificationRequest request, String confirmedHash) {
+        Lock lock = issueLocks[Math.floorMod(request.phoneNumber().hashCode(), issueLocks.length)];
+        lock.lock();
+        try {
+            return transactionTemplate.execute(status -> issue(request, confirmedHash));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private PhoneVerification issue(PhoneVerificationRequest request, String confirmedHash) {
         VerificationPurpose purpose = request.purpose();
         String phoneNumber = request.phoneNumber();
         Long userId = purpose == VerificationPurpose.CHANGE
@@ -117,6 +184,11 @@ public class PhoneVerificationService {
             throw PhoneErrors.phoneNumberTaken();
         }
         if (purpose == VerificationPurpose.CHANGE) {
+            // 대조한 뒤에 재설정이 끝났으면 여기서 멈춘다. 재설정은 이미 있는 교체만 버리므로, 이 발급이 그 뒤에
+            // 커밋되면 옛 비밀번호로 시작한 교체가 살아남는다(로그인과 같은 이유 — ACC-AUTH-008).
+            if (!userRepository.currentPasswordHash(userId).filter(confirmedHash::equals).isPresent()) {
+                throw currentPasswordMismatch();
+            }
             requireNotTakenByOthers(phoneNumber, userId);
         }
 
@@ -175,14 +247,16 @@ public class PhoneVerificationService {
      * 403은 호출자가 낸다.
      */
     private PhoneVerification beginCheck(Long verificationId, String code) {
-        PhoneVerification verification = verificationRepository.findById(verificationId)
+        // 배타 잠금으로 읽는다. 평범한 조회면 동시에 들어온 시도들이 같은 check_count를 읽고 각자 +1을
+        // 써서 증가가 사라진다 — 30건을 한꺼번에 보내면 30건 모두 코드가 대조됐다(상한 10, ACC-PHONE-002).
+        // 잠금 구간 안에서 제공자를 부르지 않는다. 조회는 이 트랜잭션이 커밋된 뒤다.
+        PhoneVerification verification = verificationRepository.findByIdForUpdate(verificationId)
                 .orElseThrow(PhoneErrors::verificationNotFound);
 
         // 이 경로는 permitAll이다. CHANGE만 대상 회원이 정해져 있으므로 여기서 본인을 강제한다 —
         // 아니면 익명 호출자가 남의 번호 교체를 진행시키고 예산까지 태울 수 있다.
         //
-        // CurrentUserProvider.requireOwner를 쓰지 않는다. 그 메서드는 ADMIN을 통과시키는데,
-        // 그러면 관리자가 남의 번호를 인증해 줄 수 있다. §3의 액터는 "USER(본인)"뿐이다.
+        // §3의 액터는 "USER(본인)"뿐이다. 관리자가 남의 번호를 인증해 줄 수 없다.
         if (verification.getPurpose() == VerificationPurpose.CHANGE
                 && !currentUserProvider.requireUserId().equals(verification.getUserId())) {
             throw ApiException.of(ErrorCode.FORBIDDEN);
@@ -219,7 +293,8 @@ public class PhoneVerificationService {
      * 소진했을 수 있고, 그때는 소진된 건과 똑같이 굴어야 한다.
      */
     private PhoneCheckResponse finishCheck(Long verificationId, boolean delivered) {
-        PhoneVerification verification = verificationRepository.findById(verificationId)
+        // 같은 이유로 잠근다. 두 확인이 함께 "도착함"을 받으면 둘 다 성립시키고 CHANGE의 번호 교체를 두 번 한다.
+        PhoneVerification verification = verificationRepository.findByIdForUpdate(verificationId)
                 .orElseThrow(PhoneErrors::verificationNotFound);
 
         if (verification.isVerified()) {
@@ -253,6 +328,13 @@ public class PhoneVerificationService {
                 .orElseThrow(() -> ApiException.of(ErrorCode.UNAUTHENTICATED));
         verification.consume(now);
         user.verifyPhone(verification.getPhoneNumber(), now);
+        try {
+            // 위 검사와 이 쓰기 사이에 다른 계정이 같은 번호를 인증할 수 있다. 유니크 인덱스
+            // (ux_user_phone_verified)가 최종 판정자이고, 여기서 바뀌는 유니크 값은 번호뿐이다.
+            userRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            throw PhoneErrors.phoneNumberTaken();
+        }
     }
 
     /**

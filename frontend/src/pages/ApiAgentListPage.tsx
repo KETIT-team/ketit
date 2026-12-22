@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { catalogApi } from '../api/catalog'
 import type { PerformanceSummary } from '../api/types'
 import { ApiError, createIdempotencyKey } from '../api/client'
@@ -14,7 +14,8 @@ import AgentRunningCard from '../features/agents/AgentRunningCard'
 import AgentEndedCard from '../features/agents/AgentEndedCard'
 import { PlusIcon } from '../AppShell/icons'
 import { recordAt, sessionAt } from '../features/common/datetime'
-import { extensionBlockedMessages, planExtension } from '../features/agents/agentExtension'
+import { afterRegistration } from '../features/agents/agentRegistered'
+import { extensionBlockedMessages, planExtension, planRecreate, recreateBlockedMessages } from '../features/agents/agentExtension'
 import { ONE_PER_PERFORMANCE_CODE, ONE_PER_PERFORMANCE_MESSAGE } from '../features/agents/agentLimit'
 
 const RUNNING = new Set<AutomaticPurchase['status']>(['ACTIVE', 'PAYMENT_PENDING'])
@@ -26,6 +27,27 @@ const MAX_SESSION_PAGES = 10
  * **지난 회차까지, 커서 끝까지** 받는다 — 앞으로의 첫 페이지만 보면 끝난 자동구매와 회차가
  * 100개를 넘는 공연에서 일시를 못 찾아 카드가 비었다. 회차를 건 자동구매가 있는 공연만 부른다.
  */
+/** 목록 한 페이지 크기(서버 상한)와 받을 페이지 수 상한. 진행 중은 공연당 하나라(`AP-REG-010`) 대개 한 번에 끝난다. */
+const AGENT_PAGE_LIMIT = 100
+const MAX_AGENT_PAGES = 10
+
+/**
+ * 내 자동구매를 커서가 마를 때까지 받는다. 서버는 최신 등록순 페이지로 주므로(trade-api.md) 첫 페이지만 보면
+ * 오래전에 걸어 둔 진행 중 자동구매가 탭에서 빠져 취소·연장할 길이 없고, 탭 개수와 재등록 1회 판정도 틀린다.
+ * 상한에 닿으면 `hasNext`를 참으로 돌려 `기록 비우기`가 `모두`라고 묻게 한다.
+ */
+async function allAgents(token: string): Promise<{ items: AutomaticPurchase[]; hasNext: boolean }> {
+  const items: AutomaticPurchase[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < MAX_AGENT_PAGES; page += 1) {
+    const result = await tradeApi.automaticPurchases(token, cursor, { limit: AGENT_PAGE_LIMIT })
+    items.push(...result.items)
+    if (!result.hasNext || !result.nextCursor) return { items, hasNext: false }
+    cursor = result.nextCursor
+  }
+  return { items, hasNext: true }
+}
+
 async function sessionStarts(performanceId: number): Promise<Record<number, string>> {
   const starts: Record<number, string> = {}
   let cursor: string | undefined
@@ -60,6 +82,7 @@ const errorMessages: Record<string, string> = {
 export default function ApiAgentListPage({ showCreateAction = false }: { showCreateAction?: boolean }) {
   const { token } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const tab = params.get('sub') === 'ended' ? 'ended' : 'running'
   const setTab = (next: string) => setParams((prev) => {
@@ -81,6 +104,8 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
   // 목록 전체를 LoadingState로 바꾸면 스크롤이 맨 위로 튄다. 실패해도 목록은 두고 오류만 위에 뜬다.
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const errorBanner = useRef<HTMLDivElement>(null)
+  const revealActionError = useRef(false)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [notice, setNotice] = useState((location.state as { notice?: string } | null)?.notice ?? '')
   const [cancelTarget, setCancelTarget] = useState<AutomaticPurchase | null>(null)
@@ -102,18 +127,18 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
     if (!token) return
     setLoading(true); setError(null)
     try {
-      const page = await tradeApi.automaticPurchases(token)
+      const page = await allAgents(token)
       const ids = [...new Set(page.items.map((item) => item.performanceId))]
       const performances = await Promise.all(ids.map((id) => catalogApi.performance(id)))
-      const withSession = [...new Set(page.items.filter((item) => item.sessionId !== null).map((item) => item.performanceId))]
-      const sessionMaps = await Promise.all(withSession.map((id) => sessionStarts(id)))
+      // 회차를 걸지 않은 자동구매도 공연 마지막 회차를 안다 — 연장·재등록의 만료 상한이다(AP-REG-003).
+      const sessionMaps = await Promise.all(ids.map((id) => sessionStarts(id)))
       const nextStarts: Record<string, string> = {}
       const nextFinals: Record<number, string> = {}
       sessionMaps.forEach((map, index) => {
         for (const [sessionId, startsAt] of Object.entries(map)) {
-          nextStarts[`${withSession[index]}:${sessionId}`] = startsAt
-          const final = nextFinals[withSession[index]]
-          if (!final || Date.parse(startsAt) > Date.parse(final)) nextFinals[withSession[index]] = startsAt
+          nextStarts[`${ids[index]}:${sessionId}`] = startsAt
+          const final = nextFinals[ids[index]]
+          if (!final || Date.parse(startsAt) > Date.parse(final)) nextFinals[ids[index]] = startsAt
         }
       })
       setItems(page.items)
@@ -129,6 +154,11 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
   }, [token])
   // eslint-disable-next-line react/set-state-in-effect
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (error === null || !revealActionError.current) return
+    revealActionError.current = false
+    errorBanner.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
 
   const startsOf = (item: AutomaticPurchase) => item.sessionId === null ? null : starts[`${item.performanceId}:${item.sessionId}`] ?? null
   /** 카드 머리의 `일시 · 공연장`. 회차를 걸지 않았으면 `전체 회차`, 일시를 못 찾으면 `지정 회차`다. */
@@ -136,6 +166,12 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
     const startsAt = startsOf(item)
     const when = item.sessionId === null ? '전체 회차' : startsAt ? sessionAt(startsAt) : '지정 회차'
     return venues[item.performanceId] ? `${when} · ${venues[item.performanceId]}` : when
+  }
+
+  /** 재등록 버튼 대신 적을 이유. 카드는 목록 타이머의 `now`로 그리고, 누를 때는 `mutate`가 다시 잰다. */
+  const recreateBlockedOf = (item: AutomaticPurchase) => {
+    const plan = planRecreate(now, finals[item.performanceId], startsOf(item))
+    return plan.ok ? null : recreateBlockedMessages[plan.reason]
   }
 
   /** 재등록은 성공하거나 확정 거절될 때까지 본문과 멱등키를 함께 붙들고 있는다. */
@@ -149,25 +185,28 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
     // eslint-disable-next-line react/purity
     const extension = action === 'extend' ? planExtension(item.expiresAt, Date.now(), finals[item.performanceId]) : null
     if (extension && !extension.ok) { setError(null); setNotice(extensionBlockedMessages[extension.reason]); return }
+    // 재등록 만료도 누른 시각으로 잰다. 카드가 버튼을 감췄더라도 목록이 1분마다만 갱신되니 여기서 한 번 더 본다.
+    // eslint-disable-next-line react/purity
+    const recreatePlan = action === 'recreate' ? planRecreate(Date.now(), finals[item.performanceId], startsOf(item)) : null
+    if (recreatePlan && !recreatePlan.ok) { setError(null); setNotice(recreateBlockedMessages[recreatePlan.reason]); return }
     setBusyId(id); setError(null)
     try {
       if (action === 'cancel') await tradeApi.cancelAutomaticPurchase(token, id, item.version)
-      // The expiry is intentionally based on the click time, not render time.
-      // eslint-disable-next-line react/purity
-      const nextExpiry = new Date(Date.now() + 60 * 60_000).toISOString()
       if (extension?.ok) await tradeApi.extendAutomaticPurchase(token, id, { version: item.version, expiresAt: extension.expiresAt.toISOString() })
-      if (action === 'recreate') {
+      if (recreatePlan?.ok) {
         // 만료 시각이 클릭 시각 기준이라 재시도마다 본문이 달라진다. 본문과 키를 함께 붙들어
         // 두지 않으면 결과를 모르는 재시도가 자동구매를 두 건 만든다(서버는 본문 해시도 본다).
         const held = recreateAttempt.current
-        const attempt = held?.id === id ? held : { id, body: { expiresAt: nextExpiry }, key: createIdempotencyKey() }
+        const attempt = held?.id === id ? held : { id, body: { expiresAt: recreatePlan.expiresAt.toISOString() }, key: createIdempotencyKey() }
         recreateAttempt.current = attempt
-        await tradeApi.recreateAutomaticPurchase(token, id, attempt.body, attempt.key)
+        const recreated = await tradeApi.recreateAutomaticPurchase(token, id, attempt.body, attempt.key)
         recreateAttempt.current = null
-      }
-      setNotice(action === 'cancel' ? '자동구매를 취소했습니다.' : extension?.ok ? `만료 시각을 ${recordAt(extension.expiresAt)}까지 연장했습니다.` : '같은 조건으로 자동구매를 다시 등록했습니다.')
-      // 재등록된 자동구매는 ACTIVE라 진행 중 탭에 있다 — 지난 탭에 머물면 방금 만든 걸 볼 수 없다.
-      if (action === 'recreate') setTab('running')
+        const { to, notice } = afterRegistration(recreated, '같은 조건으로 자동구매를 다시 등록했습니다.')
+        if (recreated.orderId !== null) { navigate(to, { state: { notice } }); return }
+        setNotice(notice)
+        // 기다리는 중이면 진행 중 탭에, 바로 실패했으면 이유가 적힌 이전 기록 탭에 있다.
+        setTab(recreated.status === 'PAYMENT_FAILED' ? 'ended' : 'running')
+      } else setNotice(extension?.ok ? `만료 시각을 ${recordAt(extension.expiresAt)}까지 연장했습니다.` : '자동구매를 취소했습니다.')
       await load()
     } catch (cause) {
       // 4xx는 서버가 결과를 확정한 응답이다. 그 키를 계속 들고 있으면 같은 거절만 재생된다.
@@ -176,9 +215,10 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
       // 409는 우리가 들고 있는 version이 낡았다는 뜻이다(다른 탭·자동 매칭이 먼저 올렸다).
       // 새로 받아 두지 않으면 사용자가 다시 눌러도 같은 409만 반복된다. 처리 중 충돌은
       // 버전 문제가 아니라 잠시 뒤 다시 하면 되는 것이라 제외한다.
-      // load()가 error를 비우므로 setError보다 먼저 부른다.
+      // load()가 error를 비우므로 작업 오류를 보여 주기 전에 부른다.
       if (cause instanceof ApiError && cause.status === 409
           && cause.code !== 'IDEMPOTENCY_REQUEST_IN_PROGRESS') await load()
+      revealActionError.current = true
       setError(cause)
     } finally { setBusyId(null) }
   }
@@ -202,6 +242,7 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
       await load()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) await load()
+      revealActionError.current = true
       setError(cause)
     } finally { setBusyId(null); setClearing(false) }
   }
@@ -219,14 +260,14 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
 
   return <div className="grid gap-5">
     {notice && <p role="status" className="rounded-md bg-green-soft p-3 text-sm font-semibold text-brand-green">{notice}</p>}
-    {error !== null && <ErrorState
+    {error !== null && <div ref={errorBanner}><ErrorState
       error={error instanceof ApiError && errorMessages[error.code] ? new Error(errorMessages[error.code]) : error}
       action={error instanceof ApiError && error.code === 'PAYMENT_METHOD_INVALID'
         ? <Link className={buttonClass()} to="/my/payments">결제수단 관리로 가기</Link>
         // 막고 있는 자동구매는 진행 중 탭에 있다. 재등록은 이전 기록 탭에서 누르므로 그리로 옮겨 준다.
         : error instanceof ApiError && error.code === ONE_PER_PERFORMANCE_CODE
           ? <Button onClick={() => { setError(null); setTab('running') }}>진행 중 자동구매 보기</Button>
-          : <Button onClick={() => void load()}>다시 불러오기</Button>} />}
+          : <Button onClick={() => void load()}>다시 불러오기</Button>} /></div>}
     {loading && !loaded ? <LoadingState message="자동구매 목록을 불러오는 중이에요." /> : <>
       <TabBar
         active={tab}
@@ -266,6 +307,7 @@ export default function ApiAgentListPage({ showCreateAction = false }: { showCre
               return <AgentEndedCard key={item.id} agent={item} title={title} busy={busyId === item.id}
                 eventInfo={eventInfoOf(item)}
                 recreated={item.recreated === true || recreatedSources.has(item.id)} onRecreate={() => void mutate(item.id, 'recreate')}
+                recreateBlocked={recreateBlockedOf(item)}
                 onHide={() => setHideTarget(item)} />
             })}
             {tab === 'running' && showCreateAction && <Link to="/agents/new"

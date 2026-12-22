@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { expiryProblem, planExtension } from './agentExtension'
+import { expiryProblem, planExtension, planRecreate } from './agentExtension'
 
 const NOW = Date.parse('2026-09-25T12:00:00+09:00')
 const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
@@ -58,5 +58,19 @@ describe('expiryProblem', () => {
     expect(expiryProblem(Date.parse(at(131)), NOW, at(130))).toBe('FINAL_SESSION')
     // 마지막 회차가 24시간보다 뒤면 24시간이 이긴다.
     expect(expiryProblem(Date.parse(at(25 * 60)), NOW, at(30 * 60))).toBe('MAX_WINDOW')
+  })
+})
+
+describe('planRecreate', () => {
+  it('지금부터 1시간을 걸고, 마지막 회차가 더 이르면 그 시각까지만 건다', () => {
+    expect(planRecreate(NOW, null)).toEqual({ ok: true, expiresAt: new Date(at(60)) })
+    expect(planRecreate(NOW, at(30))).toEqual({ ok: true, expiresAt: new Date(at(30)) })
+  })
+
+  it('고른 회차나 마지막 회차가 이미 시작했으면 이유를 돌려준다', () => {
+    expect(planRecreate(NOW, at(26 * 60), at(-1))).toEqual({ ok: false, reason: 'SESSION_STARTED' })
+    expect(planRecreate(NOW, at(-60))).toEqual({ ok: false, reason: 'FINAL_SESSION_STARTED' })
+    // 1분도 남지 않았으면 서버에 닿기 전에 지난다.
+    expect(planRecreate(NOW, new Date(NOW + 30_000).toISOString())).toEqual({ ok: false, reason: 'FINAL_SESSION_STARTED' })
   })
 })

@@ -10,6 +10,7 @@ import { ChevronLeftIcon } from '../AppShell/icons'
 import { DELIVERY_LABELS, parseZones, ZONE_MAX_COUNT, ZONE_MAX_LENGTH } from '../features/agents/agentConditions'
 import { withoutUnit } from '../features/common/withoutUnit'
 import { expiryCap, expiryProblem } from '../features/agents/agentExtension'
+import { afterRegistration } from '../features/agents/agentRegistered'
 import { IN_PROGRESS_STATUSES, ONE_PER_PERFORMANCE_CODE, ONE_PER_PERFORMANCE_MESSAGE } from '../features/agents/agentLimit'
 import Button from '../features/common/Button'
 import { buttonClass } from '../features/common/buttonStyles'
@@ -17,6 +18,7 @@ import { ErrorState, FieldErrors, LoadingState } from '../features/common/AsyncS
 import ChoiceChips from '../features/common/ChoiceChips'
 import { chipClass } from '../features/common/choiceChipStyles'
 import { formatSeoul, recordAt } from '../features/common/datetime'
+import { floorLabel } from '../features/common/floorLabel'
 import OptionPicker from '../features/common/OptionPicker'
 import PickerField from '../features/common/PickerField'
 import TextField from '../features/common/TextField'
@@ -95,9 +97,12 @@ function frontNumberSummary(min: string, max: string) {
 
 /** 같은 요약의 층 판. 하한·상한이 같으면 `2~2층`이 아니라 `2층`으로 적는다. */
 function floorRangeSummary(min: string, max: string) {
-  if (min && max) return min === max ? `${min}층` : `${min}~${max}층`
-  if (min) return `${min}층 이상`
-  if (max) return `${max}층 이하`
+  if (min && max) {
+    if (min === max) return floorLabel(min)
+    return Number(min) < 0 ? `${floorLabel(min)}~${floorLabel(max)}` : `${min}~${max}층`
+  }
+  if (min) return `${floorLabel(min)} 이상`
+  if (max) return `${floorLabel(max)} 이하`
   return ''
 }
 
@@ -117,7 +122,7 @@ function seatSummary(listing: ListingDetail) {
   return [
     sessionTime(listing.sessionStartsAt),
     listing.seatGrade,
-    listing.seatType === 'RESERVED' && listing.floor !== null ? `${listing.floor}층` : '',
+    listing.seatType === 'RESERVED' && listing.floor !== null ? floorLabel(listing.floor) : '',
     `${listing.quantity}매`,
   ].filter(Boolean).join(' · ')
 }
@@ -555,12 +560,19 @@ export default function ApiAgentCreatePage() {
       }
       // 결과를 모르는 재시도가 자동구매를 두 건 만들지 않도록 같은 본문엔 같은 키를 쓴다.
       // 대기 시간을 바꾸면 본문이 달라져 새 키가 나온다 — 다른 요청이니 그게 맞다.
-      await tradeApi.createAutomaticPurchase(token, body, mutationKey(createKey, body))
+      const created = await tradeApi.createAutomaticPurchase(token, body, mutationKey(createKey, body))
       saved.current = true
-      navigate('/agents', { replace: true, state: { notice: '자동구매를 등록했습니다.' } })
+      const { to, notice } = afterRegistration(created, '자동구매를 등록했습니다.')
+      navigate(to, { replace: true, state: { notice } })
     } catch (cause) {
       // 거절당했으면 접힌 칸을 연다. 422가 가리키는 필드가 접혀 있으면 무엇을 고치라는 건지
       // 알 방법이 없다 — 오류만 뜨고 고칠 칸은 안 보이는 화면이 된다.
+      // 4xx는 서버가 결과를 확정한 응답이고 그 응답이 키에 묶여 재생된다(trade-api §1.5). 키와 만료 기준 시각을
+      // 들고 있으면 다른 탭에서 진행 중 자동구매를 취소하거나 카드를 고치고 돌아와도 같은 거절만 돌아오고, 기준 시각이
+      // 낡아 빠른 선택이 과거가 된다. 처리 중 충돌만 같은 키로 다시 보낸다. 네트워크 끊김·5xx는 결과를 모르니 그대로 둔다.
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.code !== 'IDEMPOTENCY_REQUEST_IN_PROGRESS') {
+        createKey.current = null; expiryBase.current = null
+      }
       setError(cause); setErrors(serverFieldErrors(cause)); focusFirstError()
       // 공연당 하나(`AP-REG-010`)에 걸린 것은 조건 칸의 문제가 아니라 펼칠 이유가 없다.
       if (cause instanceof ApiError && cause.code === ONE_PER_PERFORMANCE_CODE) setAlreadyRunning(true)

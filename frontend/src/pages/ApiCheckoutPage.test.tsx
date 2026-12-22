@@ -31,7 +31,7 @@ const listing = {
 const card = { id: 7, issuerCode: '41', cardType: '신용', maskedNumber: '100576******8098', alias: '신한 자동결제', status: 'ACTIVE', version: 0, revocation: 'NONE' }
 
 type Call = { url: string; init?: RequestInit }
-function mockApi(options: { methods?: unknown[]; methodsFail?: boolean; purchase?: () => Response | Promise<Response>; listing?: Record<string, unknown> } = {}) {
+function mockApi(options: { methods?: unknown[]; methodsFail?: boolean; purchase?: () => Response | Promise<Response>; listing?: Record<string, unknown>; payment?: Record<string, unknown> } = {}) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push({ url, init })
@@ -39,6 +39,7 @@ function mockApi(options: { methods?: unknown[]; methodsFail?: boolean; purchase
       if (options.methodsFail) return new Response(JSON.stringify({ code: 'INTERNAL_ERROR', message: 'nope' }), { status: 500 })
       return new Response(JSON.stringify({ items: options.methods ?? [], nextCursor: null, hasNext: false }))
     }
+    if (url.includes('/api/payments/') && options.payment) return new Response(JSON.stringify(options.payment))
     if (url.includes('/purchase')) return options.purchase?.() ?? new Response(JSON.stringify({ paymentId: 1, orderId: 33, orderStatus: 'PAID' }))
     if (url.includes('/api/listings/')) return new Response(JSON.stringify(options.listing ?? listing))
     if (url.includes('/api/performances/')) return new Response(JSON.stringify(performance))
@@ -229,6 +230,25 @@ describe('ApiCheckoutPage 결제수단 선택', () => {
     const keys = calls.filter(({ url }) => url.includes('/purchase')).map(({ init }) => new Headers(init?.headers).get('Idempotency-Key'))
     expect(keys[0]).toBeTruthy()
     expect(keys[1]).toBe(keys[0])
+  })
+
+  it('같은 키의 앞 결제가 실패로 끝났다는 답이면 실패를 말하고 다음 결제는 새 멱등키를 쓴다', async () => {
+    // 5xx 뒤 같은 키로 다시 사면 서버는 앞 결제의 상태를 202로 돌려준다(trade-api §1.5). 그 상태가 실패면
+    // 같은 키를 지켜 봐야 같은 실패만 재생된다.
+    const calls = mockApi({
+      methods: [card],
+      purchase: () => new Response(JSON.stringify({ paymentId: 9, orderId: null, orderStatus: null }), { status: 202 }),
+      payment: { id: 9, state: 'FAILED', orderId: null, nextAction: '카드 승인이 거절되었습니다. 카드를 확인하고 다시 시도해 주세요.' },
+    })
+    renderCheckout()
+    await screen.findByText('신한 자동결제')
+    await userEvent.click(payButton())
+    expect(await screen.findByText('결제가 완료되지 않았어요')).toBeInTheDocument()
+    expect(screen.queryByText('결제 결과 확인 중')).not.toBeInTheDocument()
+    await userEvent.click(payButton())
+    await waitFor(() => expect(calls.filter(({ url }) => url.includes('/purchase'))).toHaveLength(2))
+    const keys = calls.filter(({ url }) => url.includes('/purchase')).map(({ init }) => new Headers(init?.headers).get('Idempotency-Key'))
+    expect(keys[1]).not.toBe(keys[0])
   })
 
   it('카드 금액이 0이면 선택 UI도 위젯도 없다', async () => {

@@ -8,12 +8,12 @@ import { useServiceWorkerNavigation } from './features/notifications/deviceNotif
 import {
   AdminDisputesRoute, AdminGate, AdminDisputePreview, ChatSearchPage,
   AgentHomePage, AgentChatPage, AgentCreatePage, ApiAgentCreatePage, AgentMatchPage,
-  ChatListPage, ChatRoomPage, CheckoutRoute, OffersPage, DisputePage,
+  ChatListPage, ChatRoomPage, CheckoutRoute, PaymentStatusPage, OffersPage, DisputePage,
   DisputeDetailPage, MarketPage, LastcallPage, RankingPage, DutchListingsPage,
   RecentListingsPage, SearchPage, ApiSearchPage, ApiSellCreatePage,
   MyListingsPage, TicketDetailPage, ApiTicketDetailPage, PerformanceDetailRoute,
   PerformanceSyncRunsPage, TradePage, AuthPage, PasswordResetPage, MyHomePage,
-  AdminSeatZonesPage,
+  AdminSeatZonesPage, AdminReviewsRoute,
   PointsPage, MyViolationsPage, PublicProfilePage, NotificationSettingsPage,
   NotificationsPage, SettlementAccountPage, NotFoundPage, PaymentMethodsPage,
   ProfileEditPage, PurchaseHistoryPage, ApiRecentViewedPage, RecentViewedPage,
@@ -50,6 +50,7 @@ export default function App() {
         <Route element={<AppShell />}>
         <Route path="/admin/disputes" element={<AdminDisputesRoute />} />
         <Route path="/admin/disputes/:disputeId" element={<AdminDisputesRoute />} />
+        <Route path="/admin/reviews" element={<AdminReviewsRoute />} />
         {!USE_REAL_API && <Route path="/design/admin-disputes" element={<AdminDisputePreview />} />}
         {!USE_REAL_API && <Route path="/design/admin-disputes/:disputeId" element={<AdminDisputePreview />} />}
         <Route path="/" element={<MarketEntry />} />
@@ -70,6 +71,8 @@ export default function App() {
         {USE_REAL_API && <Route path="/search/chat" element={<ChatSearchPage />} />}
         <Route element={<RequireAuth />}>
           <Route path="/checkout/:ticketId" element={<CheckoutRoute />} />
+          {/* 결제 확인 중 알림이 여는 결제 상태. 목업에는 결제가 없다. */}
+          {USE_REAL_API && <Route path="/payments/:paymentId" element={<PaymentStatusPage />} />}
           <Route path="/tickets/:ticketId/offers" element={<OffersPage />} />
           {/* 가격제안은 구매 관리 안으로 들어갔다. 옛 링크는 그 탭으로 보낸다. */}
           <Route path="/my/offers" element={<Navigate to="/my/purchases?tab=offers" replace />} />

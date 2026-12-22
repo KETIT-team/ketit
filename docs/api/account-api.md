@@ -1,7 +1,7 @@
 # 계정·프로필·리뷰·알림 API 명세
 
 > 파생 원본: `docs/superpowers/specs/2026-08-25-getit-design.md` (§7.7, §9.4, §10, §11.3)
-> 요구사항: `docs/requirements/account-requirements.md` (동결된 35개 `ACC-*` ID + 웹 푸시의 `ACC-PUSH-001~005` 5개 + MO 문자 인증의 `ACC-PHONE-005` 1개 + 비밀번호 재설정의 `ACC-AUTH-008` 1개 + 프로필 사진의 `ACC-PROF-006` 1개, 총 43개)
+> 요구사항: `docs/requirements/account-requirements.md` (`ACC-*` 47개. 목록의 정본은 그 문서의 매니페스트 표다)
 > ERD: `docs/erd/getit-erd.md` (`user`, `linked_account`, `notification`, `seller_violation`, `point_transaction` 컬럼의 정본)
 > 형식 정본: `docs/api/trade-api.md` §1 (공통 규약). 이 문서는 그 규약을 그대로 따르고 다시 정의하지 않는다.
 > 작성일: 2026-08-27 · 상태: 동결(freeze)
@@ -157,7 +157,7 @@
 | 필드 | 필수 | 검증 |
 |---|---|---|
 | `email` | Y | 이메일 형식, 최대 120자. 위반 시 422 `VALIDATION_FAILED` |
-| `password` | Y | 8–72자. **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`) |
+| `password` | Y | 8–72자이면서 UTF-8로 72바이트 이하(bcrypt가 72바이트까지만 본다. 한글은 한 자가 3바이트다). **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`) |
 | `nickname` | Y | 1–30자. 위반 시 422 `VALIDATION_FAILED` |
 | `phoneVerificationId` | Y | §3에서 발급받아 소유 확인을 마친 `purpose = SIGNUP` 인증 건의 `id`. 누락은 422 `VALIDATION_FAILED` |
 | `code` | Y | 그 인증 건의 발급 응답에 실려 있던 `code` 원문(접두사 포함). **인증 건의 소유 증표다** — id는 순차 정수라 그것만으로는 소유를 증명하지 못한다. 불일치는 403 `FORBIDDEN`(`ACC-PHONE-002`). 누락은 422 `VALIDATION_FAILED` |
@@ -204,7 +204,7 @@
 가입 트랜잭션이 **커밋된 뒤** 서버가 그 회원 명의의 수시입출금 계좌를 금융망에 열고 1원 인증까지 끝낸다. 데모에서 정산을 받아 보려면 연결계좌가 있어야 하는데, 사용자가 쓸 만한 계좌번호를 구할 방법이 없기 때문이다.
 
 - **새 규칙이 아니다.** 절차는 `POST /api/linked-accounts`와 `POST /api/linked-accounts/{id}/verify`가 하는 것과 글자 그대로 같고(`trade-api.md` §2), `ACC-BANK-001~004`와 `financial_operation` 마커 규율을 그대로 지나간다. 1원도 실제로 나간다. 서버가 대신하는 것은 **사람이 은행 앱에서 적요를 읽어 옮겨 적는 한 걸음**뿐이며, 그것이 가능한 이유는 그 계좌를 우리가 열어 거래내역 조회 권한이 있기 때문이다. 사용자 소유 계좌에는 통하지 않는다.
-- **실패는 응답을 바꾸지 않는다.** 금융망이 어떤 이유로든 실패해도 가입은 `201`이고 회원은 남는다. 계좌가 없는 회원은 마이페이지에서 기존 수동 연결 경로를 그대로 쓴다. 재시도하는 주체는 없다.
+- **실패는 응답을 바꾸지 않는다.** 금융망이 어떤 이유로든 실패해도 가입은 `201`이고 회원은 남는다. 재시도하는 주체는 없다. 수동 연결 경로는 열려 있지만 데모 회원은 쓸 만한 계좌번호를 구할 수 없으므로, 계좌 개설이 실패한 회원은 사실상 매물을 올리지 못한다(`ACC-BANK-005`).
 - 인증코드를 읽지 못하면 **인증 대기 상태의 연결계좌**가 남는다. 사용자가 그 화면에서 코드를 넣어 끝낼 수 있다.
 - 이미 인증된 연결계좌가 있는 회원에게는 아무 일도 하지 않는다.
 - 끄려면 `getit.ssafy.auto-open-account=false`. 상품 번호(`getit.ssafy.demand-deposit-product`)가 `apiKey`에 없으면 계좌 개설만 거절되고 가입은 정상이다.
@@ -287,12 +287,12 @@
 |---|---|---|
 | `MALFORMED_REQUEST` | 400 | 본문 파싱 실패, 스키마에 없는 필드 |
 | `AUTHENTICATION_FAILED` | 401 | **존재하지 않는 이메일과 틀린 비밀번호를 구분하지 않는 단일 응답.** 본문과 응답 시간 어느 쪽으로도 계정 존재 여부를 알 수 없다(`ACC-AUTH-003`) |
-| `RATE_LIMITED` | 429 | 로그인 시도 제한 초과 |
+| `RATE_LIMITED` | 429 | 로그인 시도 제한 초과(`ACC-AUTH-009`). 맞는 비밀번호도 거절하며 가입되지 않은 이메일도 같은 응답이다 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 
 계정 열거를 막기 위해 존재하지 않는 이메일에 대해서도 비밀번호 해시 비교와 같은 비용의 더미 연산을 수행한 뒤 같은 본문을 반환한다.
 
-- **요구사항**: ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006
+- **요구사항**: ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006, ACC-AUTH-009
 
 ### POST /api/auth/refresh
 
@@ -415,7 +415,7 @@
 |---|---|---|
 | `phoneVerificationId` | Y | §3에서 발급받아 소유 확인을 마친 `purpose = PASSWORD_RESET` 인증 건의 `id`. 누락은 422 `VALIDATION_FAILED` |
 | `code` | Y | 그 인증 건의 발급 응답에 실려 있던 `code` 원문(접두사 포함). **인증 건의 소유 증표다** — id는 순차 정수라 그것만으로는 소유를 증명하지 못한다. 불일치는 403 `FORBIDDEN`(`ACC-PHONE-002`). 누락은 422 `VALIDATION_FAILED` |
-| `newPassword` | Y | 8–72자. 위반은 422 `VALIDATION_FAILED`. **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`). 확인 입력(재입력) 필드는 받지 않는다 — 오타 방지는 화면의 장치이지 서버가 판정할 계약이 아니다 |
+| `newPassword` | Y | `password`와 같은 길이 규칙(§2 가입). 위반은 422 `VALIDATION_FAILED`. **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`). 확인 입력(재입력) 필드는 받지 않는다 — 오타 방지는 화면의 장치이지 서버가 판정할 계약이 아니다 |
 
 응답 `200 OK` — **본문 없음**
 
@@ -442,7 +442,9 @@
 1. 그 번호로 인증된 `user`의 `password_hash`를 새 비밀번호의 단방향 해시로 교체한다(`ACC-AUTH-002`). `email`·`nickname`·`phone_number`·`version`은 바뀌지 않는다.
 2. 같은 트랜잭션에서 그 `phone_verification` 행을 소진한다(`consumed_at = now`, `ACC-PHONE-005`).
 3. **같은 트랜잭션에서 그 회원의 살아 있는 `user_session`을 전부 폐기한다**(`revoked_at = now`, `ACC-AUTH-008`). 다른 회원의 세션은 한 건도 건드리지 않는다. 계정을 빼앗긴 회원이 되찾는 경로인데 공격자가 쥔 리프레시 토큰이 살아 있으면 되찾은 것이 아니다. **이미 발급된 액세스 토큰은 여기서도 무효화되지 않는다** — 그 토큰은 `ACC-AUTH-005`에 따라 자신의 24시간 만료까지 유효하고, 그 창을 닫는 경로는 설계상 존재하지 않는다.
-4. 토큰을 발급하지 않고 세션을 만들지 않는다. 알림·SMS·외부 호출도 없다 — 제공자 조회는 §3의 확인 요청에서 이미 끝났다.
+4. **같은 트랜잭션에서 그 회원의 `push_subscription`을 전부 지운다**(`ACC-AUTH-008`). 구독은 세션 없이도 그 기기로 알림을 보내므로 세션 폐기만으로는 공격자 브라우저의 알림이 멈추지 않는다. 회원 자신의 기기는 다음 로그인 뒤 다시 등록된다. `password_changed_at`을 적어 그 전에 발급된 액세스 토큰의 구독 등록을 401로 거절한다.
+5. **같은 트랜잭션에서 그 회원의 끝나지 않은 `CHANGE` 인증 건을 소진한다**(`ACC-AUTH-008`). 뒤이은 확인은 409 `PHONE_CODE_DISCARDED`다.
+6. 토큰을 발급하지 않고 세션을 만들지 않는다. 알림·SMS·외부 호출도 없다 — 제공자 조회는 §3의 확인 요청에서 이미 끝났다.
 
 오류
 
@@ -455,11 +457,11 @@
 | `PHONE_NOT_VERIFIED` | 409 | 아직 소유 확인이 성립하지 않은 인증 건 |
 | `PHONE_CODE_DISCARDED` | 409 | 이미 소진된 인증 건(재설정 완료 또는 새 발급으로 밀려남) |
 | `PHONE_CODE_EXPIRED` | 409 | 소유 확인 후 10분 경과 |
-| `VALIDATION_FAILED` | 422 | `newPassword` 8–72자 위반, `phoneVerificationId`·`code` 누락. 비밀번호 미변경 |
+| `VALIDATION_FAILED` | 422 | `newPassword` 길이 위반, `phoneVerificationId`·`code` 누락. 비밀번호 미변경 |
 | `RATE_LIMITED` | 429 | 그 인증 건의 확인 상한(10회) 초과. 코드 대조를 하지 않는다 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 
-- **요구사항**: ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005
+- **요구사항**: ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-AUTH-009, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005
 
 ---
 
@@ -492,6 +494,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `phoneNumber` | Y | **`010`으로 시작하는 11자리 숫자.** 위반 시 422 `VALIDATION_FAILED`. 제공자가 그 형식만 받으므로 서버에서 먼저 거른다 |
 | `purpose` | Y | `SIGNUP` \| `CHANGE` \| `PASSWORD_RESET`. 누락은 422 `VALIDATION_FAILED`이고, **목록에 없는 문자열은 400 `MALFORMED_REQUEST`다** — 역직렬화가 먼저 실패해 검증까지 가지 않는다 |
 | `channel` | N | `MOBILE`(기본) \| `PC`. **`PC`일 때만 QR을 발급한다** — QR도 제공자 호출 예산을 쓴다. 목록에 없는 문자열은 `purpose`와 같은 이유로 400 `MALFORMED_REQUEST`다 |
+| `currentPassword` | `CHANGE`만 Y | 회원의 현재 비밀번호(`ACC-PHONE-006`). 없으면 422 `CURRENT_PASSWORD_REQUIRED`, 틀리면 422 `CURRENT_PASSWORD_MISMATCH`(둘 다 `fieldErrors`의 `currentPassword`). 대조 전에 로그인 시도 상한을 세며 넘으면 429 `RATE_LIMITED`다(`ACC-AUTH-009`). `SIGNUP`·`PASSWORD_RESET`은 이 값을 보지 않는다 |
 
 응답 `201 Created`
 
@@ -517,6 +520,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 
 상태·`version` 선행조건
 
+- `CHANGE`는 **현재 비밀번호 대조가 가장 먼저다**(`ACC-PHONE-006`). 아래 번호 선점 검사보다 앞서야 비밀번호를 모르는 사람에게 그 번호의 가입 여부가 드러나지 않는다.
 - `SIGNUP`·`CHANGE`에서 **이미 다른 계정이 인증을 마친 번호**이면 409 `PHONE_NUMBER_TAKEN`이고 어떤 상태도 바꾸지 않는다(`ACC-PHONE-003`). 가입 화면에서 "이미 가입된 번호"를 알리는 것은 정상적인 안내다.
 - `PASSWORD_RESET`은 그 검사를 **하지 않는다.** 여기서 409를 내면 그 번호로 가입한 계정이 있는지가 로그인 전 화면에서 드러난다. 계정 존재 여부는 소유를 증명한 뒤에야 알려 준다(`ACC-PHONE-005`).
 - `CHANGE`에서 본인이 이미 인증한 번호와 같은 번호를 다시 제출하는 것은 허용한다. 확인이 성립할 때까지 기존 `phone_verified_at`은 그대로다.
@@ -538,12 +542,12 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `MALFORMED_REQUEST` | 400 | 본문 파싱 실패, 스키마에 없는 필드, `purpose`·`channel`에 목록에 없는 문자열 |
 | `UNAUTHENTICATED` | 401 | `purpose = CHANGE`인데 토큰 없음·만료 |
 | `PHONE_NUMBER_TAKEN` | 409 | 다른 계정이 이미 인증한 번호(`SIGNUP`·`CHANGE`만) |
-| `VALIDATION_FAILED` | 422 | `phoneNumber` 형식 위반, `purpose` 누락 |
-| `RATE_LIMITED` | 429 | 같은 번호로 3분에 3건 초과, 또는 제공자가 429로 거절(QR 발급) |
+| `VALIDATION_FAILED` | 422 | `phoneNumber` 형식 위반, `purpose` 누락, `CHANGE`의 `currentPassword` 누락·불일치 |
+| `RATE_LIMITED` | 429 | 같은 번호로 3분에 3건 초과, `CHANGE`의 비밀번호 시도 상한 초과(`ACC-AUTH-009`), 또는 제공자가 429로 거절(QR 발급) |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패. 제공자가 400을 준 경우도 여기다(우리가 잘못된 요청을 만든 것이다) |
 | `PROVIDER_UNAVAILABLE` | 503 | 제공자 키가 없거나(`GETIT_OCTOMO_API_KEY` 미설정) 제공자에 닿지 못함. `channel = PC`에서만 발생한다 |
 
-- **요구사항**: ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005
+- **요구사항**: ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005, ACC-PHONE-006
 
 ### POST /api/phone-verifications/{phoneVerificationId}/check
 
@@ -828,7 +832,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 
 부수 효과
 
-1. 업로드를 정사각 256×256 JPEG 한 장으로 변환해 `<root>/<key>.jpg`에 저장하고 원본은 버린다. 회원 번호가 경로에 없다(`ACC-PROF-006`).
+1. 업로드를 정사각 256×256 JPEG 한 장으로 변환해 `<root>/<key>.jpg`에 저장하고 원본은 버린다. 회원 번호가 경로에 없다(`ACC-PROF-006`). **변환은 트랜잭션을 열기 전에 끝낸다** — 짧은 변이 512px 이상 남을 만큼만 솎아 디코드하고, 동시 변환 수에 상한을 둔다. 트랜잭션은 파일 쓰기와 키 갱신만 감싼다.
 2. `user.profile_image_key`를 새로 발급한 키로 갱신하고 `version`을 1 증가시킨다.
 3. 이미 사진이 있었으면(교체) 트랜잭션 커밋 뒤 옛 파일을 지운다. 옛 파일을 먼저 지우지 않는다 — DB 커밋이 실패하면 사진이 사라지기 때문이다. 옛 키로의 조회는 이후 404다.
 4. 알림과 외부 호출이 없다.
@@ -845,6 +849,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `IMAGE_TOO_LARGE` | 422 | 5MB 초과, 또는 헤더상 총 픽셀 5천만 초과 |
 | `IMAGE_TYPE_NOT_ALLOWED` | 422 | 매직바이트가 JPEG·PNG가 아님, 또는 디코드 실패 |
 | `INTERNAL_ERROR` | 500 | 변환·저장 실패 |
+| `IMAGE_PROCESSING_BUSY` | 503 | 동시 변환 자리가 10초 안에 나지 않음. 파일과 DB는 그대로다 |
 
 - **요구사항**: ACC-PROF-006
 
@@ -1183,23 +1188,26 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `type` | 수신자 | 보조 채널 | 언제 | 근거 |
 |---|---|---|---|---|
 | `PURCHASE_DONE` | 구매자 | 켠 채널 | 수동·제안가 결제 승인 성공 | AP-NOTIFY-001 |
-| `PURCHASE_ABANDONED` | 구매자 | 켠 채널 | 멈춘 수동 결제를 정리(청구 없음, 매물 `AVAILABLE` 복귀) | AP-NOTIFY-001 |
-| `PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 수동 결제 결과 판별 불가로 확인 중 | AP-NOTIFY-003 |
+| `PURCHASE_ABANDONED` | 구매자 | 켠 채널 | 수동·제안가 결제가 청구 없이 끝남(거절되었거나 멈춘 결제를 정리, 매물 `AVAILABLE` 복귀) | AP-NOTIFY-001 |
+| `PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 수동·제안가 결제 결과 판별 불가로 확인 중. `refId`는 매물, 경로는 그 결제의 상태 화면(`/payments/{결제}`) — 매물 화면은 그 결제를 한 사람에게 "결제 진행 중"만 말한다. 경로가 없는 옛 알림은 매물을 연다 | AP-NOTIFY-003 |
 | `SALE_DONE` | 판매자 | 켠 채널 | 매물이 팔림(수동·제안가·자동구매 승인 성공) | AP-NOTIFY-004 |
 | `AUTO_PURCHASE_PAYMENT_FAILED` | 구매자 | 켠 채널 | 자동구매 카드 승인 거절 | AP-NOTIFY-003 |
 | `AUTO_PURCHASE_REVIEW_REQUIRED` | 구매자 | 켠 채널 | 자동구매 결제 결과 판별 불가 | AP-PAY-007, AP-NOTIFY-003 |
-| `AUTO_PURCHASE_COMPENSATED` | 구매자 | 켠 채널 | 승인 뒤 주문을 만들지 못해 승인을 취소함 | AP-PAY-008, AP-NOTIFY-003 |
+| `AUTO_PURCHASE_COMPENSATED` | 구매자 | 켠 채널 | 자동구매 승인 뒤 주문을 만들지 못해 승인을 취소함 | AP-PAY-008, AP-NOTIFY-003 |
+| `PURCHASE_COMPENSATED` | 구매자 | 켠 채널 | 수동·제안가 결제가 승인된 뒤 주문을 만들지 못해 승인을 취소함. `refId`는 매물, 경로는 `/tickets/{매물}` — 에이전트가 없어 자동구매 종류로는 갈 곳이 없다 | AP-PAY-008, AP-NOTIFY-003 |
 | `AUTO_PURCHASE_EXPIRED` | 구매자 | 켠 채널 | 조건에 맞는 매물 없이 만료 | AP-REG-003 |
 | `ORDER_TICKET_SENT` | 구매자 | 켠 채널 | 판매자가 티켓 전달을 표시 | ESCROW-STATE-001 |
 | `ORDER_TICKET_RECEIVED` | 판매자 | 켠 채널 | 구매자가 수령을 기록 | ESCROW-STATE-010 |
 | `ORDER_CONFIRMED` | 구매자·판매자 | 켠 채널 | 구매확정 또는 자동확정 | ESCROW-STATE-002, ESCROW-STATE-003 |
 | `ORDER_SELLER_CANCELLED` | 구매자 | 켠 채널 | 판매자 취소 | ESCROW-STATE-005 |
-| `PENALTY_COMPENSATION` | 구매자 | 켠 채널 | 판매자 취소 페널티 청구가 성공해 포인트 적립 | ESCROW-PT-003 |
+| `PENALTY_COMPENSATION` | 구매자 | 켠 채널 | 판매자 페널티 청구가 성공해 포인트 적립. 판매자 취소면 제목이 `취소 보상 포인트가 적립되었습니다`, 판매자 귀책 분쟁 환불이면 `분쟁 보상 포인트가 적립되었습니다`다(사유는 그 주문 `refund.cause`) | ESCROW-PT-003, ESCROW-PT-004 |
 | `REFUND_COMPLETED` | 구매자 | 켠 채널 | 환불(카드 취소) 완료 | ESCROW-PT-005 |
 | `DISPUTE_OPENED` | 구매자·판매자 | 켠 채널 | 분쟁 접수 | ESCROW-DISPUTE-001 |
 | `DISPUTE_RESOLVED` | 구매자·판매자 | 켠 채널 | 관리자 판정 | ESCROW-STATE-007 |
 | `SETTLEMENT_PAID` | 판매자 | 켠 채널 | 정산 이체 완료 | AP-NOTIFY-001 |
+| `SETTLEMENT_FAILED` | 판매자 | 켠 채널 | 받는 계좌 오류(`A1003`)로 정산 이체가 거절됨. `refId`는 주문, 경로는 정산 계좌 화면(`/my/accounts`). 다른 계좌를 연결하면 다시 보낸다 | AP-ORDER-004 |
 | `LINKED_ACCOUNT_VERIFIED` | 회원 | 켠 채널 | 1원 인증으로 정산 계좌 연결 완료 | AP-NOTIFY-001 |
+| `PAYMENT_METHOD_REVOKED` | 회원 | 켠 채널 | 카드 해지 확정(미뤄 둔 해지의 마무리 포함). `refId`는 결제수단, 경로는 카드 화면(`/my/payments`). 함께 종료한 자동구매는 개수만 적는다 | AP-REG-008, AP-NOTIFY-001 |
 | `OFFER_RECEIVED` | 판매자 | 웹 푸시만 | 가격제안 도착 | OFFER-OFFER-014 |
 | `OFFER_ACCEPTED` | 구매자 | 웹 푸시만 | 가격제안 수락 | OFFER-OFFER-014 |
 | `OFFER_REJECTED` | 구매자 | 웹 푸시만 | 가격제안 거절 | OFFER-OFFER-014 |
@@ -1405,6 +1413,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 
 - 각 객체의 필드 집합은 자동구매 API 문서 §2의 `linked_account` 표현과 정확히 같다. 필드를 더하지 않는다.
 - 인증 완료 계좌가 없으면 `"verified": null`이다. 인증 진행 중 계좌가 없으면 `"pending": null`이다.
+- **`pending`은 지금 코드를 넣을 수 있는 계좌다.** 인증되지 않은 행 중에서 가장 최근 `ACCOUNT_AUTH_OPEN`의 계좌 하나이고, 그 송금이 거절됐거나(`FAILED`), 시작한 지 10분이 지났거나, 그 코드에 5회 실패했거나, 이미 통과한 코드면 `null`이다(`ACC-BANK-003`). 교체로 인증이 풀린 옛 계좌와 만료된 계좌는 받을 코드가 없으므로 여기 나오지 않는다 — 같은 번호로 다시 연결하면 다시 나온다(자동구매 API 문서 §2). 10분은 표시 기준이고 실제 만료 판정은 제공자다(`A1087`).
 - `verified`와 `pending`이 동시에 non-null인 상태가 **계좌 교체 진행 중**이다(`ACC-BANK-004`). 이때도 정산 수취 계좌는 여전히 `verified` 쪽이다. 환불은 이 계좌와 무관하다(카드 결제 취소, `AP-PAY-011`).
 - 계좌번호 원문, `authText`, `authCode`, 기관 인증정보, 제공자 원문 payload는 이 응답에 없다.
 
@@ -1461,7 +1470,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 ```
 
 - 정렬은 `created_at` 내림차순, 최신 내역부터다.
-- `reason`은 `PENALTY_COMPENSATION`(취소 페널티 보상, `ESCROW-PT-003`)·`PURCHASE_REDEMPTION`(구매 시 사용)·`REDEMPTION_REVERSED`(환불로 사용분 복원, 둘 다 `ESCROW-PT-005`) 셋뿐이다.
+- `reason`은 `PENALTY_COMPENSATION`(판매자 페널티 보상 — 판매자 취소와 판매자 귀책 분쟁 환불 둘 다, `ESCROW-PT-003`·`ESCROW-PT-004`)·`PURCHASE_REDEMPTION`(구매 시 사용)·`REDEMPTION_REVERSED`(환불로 사용분 복원, 둘 다 `ESCROW-PT-005`) 셋뿐이다.
 - `refId`는 `reason`에 따라 `cancellation_penalty.id` 또는 `` `order`.id ``를 가리키는 논리 참조다. 어느 리소스를 가리키는지는 `reason`으로 판정한다 — 별도 타입 필드를 두지 않는다.
 - 원장 행은 수정·삭제되지 않는다. 이 API는 조회 전용이며 원장에 쓰기를 하는 경로가 아니다.
 
@@ -1552,6 +1561,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 ```
 
 - `endpoint`·`p256dh`·`auth`는 브라우저가 주는 이름을 그대로 쓴다.
+- `endpoint`는 브라우저 푸시 서비스의 주소여야 한다. 서버가 이 주소로 직접 요청을 보내기 때문이다(`ACC-PUSH-001`). 허용하는 호스트는 `docs/integrations/web-push-contract.md`가 정본이다.
 - `installationId`는 브라우저 설치에서 한 번 만들고 유지하는 16~64자 식별자다. endpoint가 갱신돼도 같은 설치의 이전 행을 교체하기 위해 사용한다.
 - `p256dh`·`auth`는 브라우저의 본문 암호화 재료다. **어떤 응답에도 되돌려주지 않는다.**
 
@@ -1572,8 +1582,8 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | `code` | HTTP | 발생 조건 |
 |---|---|---|
 | `MALFORMED_REQUEST` | 400 | 스키마에 없는 필드 포함 |
-| `UNAUTHENTICATED` | 401 | 토큰 없음·만료 |
-| `VALIDATION_FAILED` | 422 | `endpoint`가 절대 https URL이 아니거나 512자 초과, `p256dh`·`auth`가 base64url 문자열이 아니거나 `installationId` 형식이 잘못됨 |
+| `UNAUTHENTICATED` | 401 | 토큰 없음·만료, 또는 비밀번호를 재설정하기 전에 발급된 토큰(`ACC-AUTH-008`) |
+| `VALIDATION_FAILED` | 422 | `endpoint`가 절대 https URL이 아니거나 512자 초과이거나 허용하지 않는 푸시 서비스(`fieldErrors[].code` = `UNSUPPORTED_PUSH_SERVICE`), `p256dh`·`auth`가 base64url 문자열이 아니거나 `installationId` 형식이 잘못됨 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 
 - **요구사항**: ACC-PUSH-001, ACC-PUSH-005
@@ -1724,11 +1734,11 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | 엔드포인트 | 요구사항 |
 |---|---|
 | `POST /api/auth/signup` | ACC-AUTH-001, ACC-AUTH-002, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005, ACC-PROF-001 |
-| `POST /api/auth/login` | ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006 |
+| `POST /api/auth/login` | ACC-AUTH-002, ACC-AUTH-003, ACC-AUTH-004, ACC-AUTH-005, ACC-AUTH-006, ACC-AUTH-009 |
 | `POST /api/auth/refresh` | ACC-AUTH-005, ACC-AUTH-006 |
 | `POST /api/auth/logout` | ACC-AUTH-005, ACC-AUTH-007 |
-| `POST /api/auth/password-reset` | ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
-| `POST /api/phone-verifications` | ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
+| `POST /api/auth/password-reset` | ACC-AUTH-002, ACC-AUTH-005, ACC-AUTH-008, ACC-AUTH-009, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005 |
+| `POST /api/phone-verifications` | ACC-AUTH-009, ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-005, ACC-PHONE-006 |
 | `POST /api/phone-verifications/{phoneVerificationId}/check` | ACC-PHONE-001, ACC-PHONE-002, ACC-PHONE-003, ACC-PHONE-004, ACC-PHONE-005 |
 | `GET /api/users/me` | ACC-PROF-001, ACC-PROF-004, ACC-PROF-005, ACC-PROF-006, ACC-REV-006, ACC-VIBE-001, ACC-SANCT-001, ACC-SANCT-004 |
 | `PATCH /api/users/me` | ACC-PROF-002, ACC-PROF-003 |
@@ -1753,7 +1763,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | `GET /api/users/me/notification-settings` | ACC-PUSH-003 (추가 결정 D4) |
 | `PATCH /api/users/me/notification-settings` | ACC-PUSH-003 (추가 결정 D4) |
 
-### 11.2 요구사항 → 구현 지점 (45개 전수)
+### 11.2 요구사항 → 구현 지점 (47개 전수)
 
 | ID | 구현 지점 |
 |---|---|
@@ -1764,12 +1774,14 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | ACC-AUTH-005 | §1.4, `POST /api/auth/login`·`POST /api/auth/refresh`의 `expiresAt` = 발급 + 24시간. 액세스 토큰 개별 폐기 경로 부재(404), `POST /api/auth/logout`이 액세스 토큰을 무효화하지 않음 |
 | ACC-AUTH-006 | `POST /api/auth/login`(세션 생성), `POST /api/auth/refresh`(회전, 404/409) |
 | ACC-AUTH-007 | `POST /api/auth/logout`(세션 폐기, 자연 멱등) |
-| ACC-AUTH-008 | `POST /api/auth/password-reset` — 코드 대조(403, 상한 1 소모)와 상한 초과(429), 번호로 회원 조회(404 `ACCOUNT_NOT_FOUND`), 부수효과 1~4(비밀번호 교체·인증 건 소진·세션 일괄 폐기·토큰 0개) |
+| ACC-AUTH-008 | `POST /api/auth/password-reset` — 코드 대조(403, 상한 1 소모)와 상한 초과(429), 번호로 회원 조회(404 `ACCOUNT_NOT_FOUND`), 부수효과 1~5(비밀번호 교체·인증 건 소진·세션 일괄 폐기·푸시 구독 삭제·토큰 0개) |
+| ACC-AUTH-009 | `POST /api/auth/login` — 429 `RATE_LIMITED`. `POST /api/auth/password-reset` 성공은 그 계정의 기록을 지운다 |
 | ACC-PHONE-001 | `POST /api/phone-verifications`(발송 0회, 코드를 응답으로 내려줌), `POST .../check`(트랜잭션 밖 제공자 조회 1회, 도착이 확인될 때만 `verified_at` 기록) |
 | ACC-PHONE-002 | `phone_verification`(§1.7) — 접두사 + 6자리 원문, `expires_at = now + 5분`. 발급 상한(번호당 3분에 3건)과 조회 상한(`check_count` 10회) 모두 429 `RATE_LIMITED`. 조회 상한은 확인(§3)과 가입(§2) 두 경로가 함께 쓰고, 두 경로 모두 코드 불일치가 그 칸을 1 태운다. 409 `PHONE_CODE_EXPIRED`·`PHONE_CODE_DISCARDED` |
 | ACC-PHONE-003 | `POST /api/phone-verifications`의 409 `PHONE_NUMBER_TAKEN`(`SIGNUP`·`CHANGE`만), `POST .../check` 부수효과 4(교체는 확인 성립 시점에만), `POST /api/auth/signup` 부수효과 1 |
 | ACC-PHONE-004 | §3 도입부, `POST .../check` 부수효과 4. 발송 절차 자체는 `AP-NOTIFY-001~003`이 정본 |
 | ACC-PHONE-005 | `POST /api/phone-verifications`의 `purpose` 필드와 목적별 소유·열거 규칙, `POST .../check`의 403(`CHANGE` 타인)과 부수효과 4·5, `POST /api/auth/signup`의 선행조건 네 개와 부수효과 3, `POST /api/auth/password-reset`의 선행조건과 부수효과 2(`PASSWORD_RESET` 소진) |
+| ACC-PHONE-006 | `POST /api/phone-verifications`의 `currentPassword`(`CHANGE`만) — 422 `CURRENT_PASSWORD_REQUIRED`·`CURRENT_PASSWORD_MISMATCH`, 번호 선점 검사보다 앞선 대조, 로그인 시도 상한 공유(429) |
 | ACC-BANK-001 | `GET /api/linked-accounts`(`verified` 최대 1건), §8.1 |
 | ACC-BANK-002 | §8.1 — 정본은 `POST /api/linked-accounts/{linkedAccountId}/verify` |
 | ACC-BANK-003 | §8.1 — 10분 만료, 5회 실패 후 폐기, 기존 인증 계좌 불변 |

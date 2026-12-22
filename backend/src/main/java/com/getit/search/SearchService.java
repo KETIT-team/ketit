@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,7 +39,7 @@ public class SearchService {
 
     public SearchResponse.Page search(SearchFilters filters, String cursor, int limit) {
         PriceCursorCodec.Cursor decoded = cursors.decode(cursor);
-        Resolved resolved = resolve(filters, Instant.now());
+        Resolved resolved = resolve(filters, Instant.now(), repository::aggregateSelected);
         // 가격은 옵션 집계 시각이 아닌 실제 목록 조회 시각에 다시 계산한다.
         var hits = repository.search(resolved.filters(), decoded, limit, Instant.now());
         boolean hasNext = hits.size() > limit;
@@ -77,7 +78,7 @@ public class SearchService {
     }
 
     public SearchResponse.FilterOptions options(SearchFilters filters) {
-        Resolved resolved = resolve(filters, Instant.now());
+        Resolved resolved = resolve(filters, Instant.now(), repository::aggregateAll);
         var buckets = resolved.buckets();
         Map<String, List<?>> options = new LinkedHashMap<>();
         Map<LocalDate, Long> dates = new LinkedHashMap<>();
@@ -97,7 +98,7 @@ public class SearchService {
                 b.qualifier(), (String) b.value(), ("RESERVED".equals(b.qualifier()) ? "지정석 " : "") + b.value(), b.count())).toList());
         if (!resolved.filters().standingOnly()) {
             options.put("floors", buckets.get(Facet.FLOOR).stream()
-                    .map(b -> new Option(b.value(), b.value() + "층 (" + b.value() + "F)", b.count())).toList());
+                    .map(b -> floorOption((Integer) b.value(), b.count())).toList());
         }
         options.put("zones", buckets.get(Facet.ZONE).stream().map(b -> new Option(b.value(), b.value().toString(), b.count())).toList());
         options.put("quantities", buckets.get(Facet.QUANTITY).stream().map(b -> new Option(b.value(), b.value() + "매", b.count())).toList());
@@ -117,7 +118,9 @@ public class SearchService {
         return new SearchResponse.FilterOptions(total, options, resolved.cleared(), resolved.filters());
     }
 
-    private Resolved resolve(SearchFilters original, Instant now) {
+    /** {@code aggregate}는 적어도 고른 값이 있는 축을 세야 한다. 그 축만 보고 사라진 값을 가린다. */
+    private Resolved resolve(SearchFilters original, Instant now,
+            BiFunction<SearchFilters, Instant, Map<Facet, List<Bucket>>> aggregate) {
         List<ClearedSelection> cleared = new ArrayList<>();
         SearchFilters filters = original;
         // 스탠딩만 고른 조회에서 층은 조건으로 쓰지 않는다(§4.3). 유령 옵션이 아니라 구조적 제거이므로
@@ -127,7 +130,7 @@ public class SearchService {
             filters = filters.withoutFloors();
         }
         while (true) {
-            Map<Facet, List<Bucket>> buckets = repository.aggregate(filters, now);
+            Map<Facet, List<Bucket>> buckets = aggregate.apply(filters, now);
             List<ClearedSelection> round = new ArrayList<>();
             SearchFilters next = clearMissing(filters, buckets, round);
             // 한 회차에 두 축 이상이 동시에 사라지면 그것은 값이 사라진 것이 아니라 이 조합에 매물이
@@ -176,7 +179,7 @@ public class SearchService {
     }
 
     private static boolean contains(List<Bucket> buckets, Object value) {
-        return buckets != null && buckets.stream().anyMatch(b -> b.value().equals(value));
+        return buckets.stream().anyMatch(b -> b.value().equals(value));
     }
 
     private static <T> T keep(String field, T value, boolean exists, List<ClearedSelection> cleared) {
@@ -192,5 +195,14 @@ public class SearchService {
     }
 
     private record Resolved(SearchFilters filters, Map<Facet, List<Bucket>> buckets, List<ClearedSelection> cleared) {
+    }
+
+    private static Option floorOption(int floor, long count) {
+        return new Option(floor, floorLabel(floor) + (floor < 0 ? " (B" + -floor + ")" : " (" + floor + "F)"), count);
+    }
+
+    /** 지하는 음수로 저장한다({@code LIST-REG-008}). 화면에는 티켓에 적힌 대로 "지하 1층"으로 보인다. */
+    static String floorLabel(int floor) {
+        return floor < 0 ? "지하 " + -floor + "층" : floor + "층";
     }
 }

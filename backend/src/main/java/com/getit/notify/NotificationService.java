@@ -86,12 +86,9 @@ public class NotificationService {
         Long userId = currentUserProvider.requireUserId();
         Notification notification = notificationRepository.findById(notificationId)
                 .orElseThrow(NotificationErrors::notificationNotFound);
-        // 타인의 알림은 403이다. requireOwner를 쓰지 않는 이유는 그것이 ADMIN을 통과시키기
-        // 때문이다 — §7의 액터는 "그 알림의 수신자"뿐이고, 관리자가 남의 알림을 읽음으로
-        // 바꾸면 그 회원은 못 본 알림을 읽은 것으로 본다.
-        if (!notification.getUserId().equals(userId)) {
-            throw ApiException.of(ErrorCode.FORBIDDEN);
-        }
+        // 타인의 알림은 403이다. 관리자도 예외가 아니다 — 남의 알림을 읽음으로 바꾸면 그 회원은
+        // 못 본 알림을 읽은 것으로 본다.
+        currentUserProvider.requireOwner(notification.getUserId());
 
         Instant readAt = notification.getReadAt();
         if (readAt == null) {

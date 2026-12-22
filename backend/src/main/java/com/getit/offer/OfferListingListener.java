@@ -1,5 +1,6 @@
 package com.getit.offer;
 
+import com.getit.contract.ListingTermsChangedEvent;
 import com.getit.contract.ListingUnavailableEvent;
 import java.time.Instant;
 import org.springframework.context.event.EventListener;
@@ -19,5 +20,11 @@ class OfferListingListener {
     @EventListener
     public void on(ListingUnavailableEvent event) {
         offers.rejectPendingForListing(event.listingId(), Instant.now());
+    }
+
+    /** OFFER-OFFER-015 — 매물 수정으로 받을 수 없게 된 {@code PENDING}만 거절한다. */
+    @EventListener
+    public void on(ListingTermsChangedEvent event) {
+        offers.rejectPendingThatNoLongerFit(event.listingId(), Instant.now());
     }
 }

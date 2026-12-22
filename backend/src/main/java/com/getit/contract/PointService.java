@@ -11,7 +11,7 @@ package com.getit.contract;
 public interface PointService {
 
     /**
-     * 포인트를 적립한다({@code amount > 0}).
+     * 포인트를 적립한다. 0이면 아무것도 적지 않는다.
      *
      * <p>판매자 취소로 피해를 본 구매자에게 보상할 때 쓴다
      * ({@code PENALTY_COMPENSATION}, {@code ESCROW-PT-003}).
@@ -33,7 +33,7 @@ public interface PointService {
      * @param userId  사용자
      * @param amount  사용액(양수로 넘긴다. 원장에는 음수로 기록된다)
      * @param orderId 근거 주문
-     * @throws com.getit.common.error.ApiException 잔액이 모자라면 409
+     * @throws com.getit.common.error.ApiException 잔액이 모자라면 422 {@code POINTS_INSUFFICIENT}
      */
     void redeem(Long userId, int amount, Long orderId);
 
@@ -47,4 +47,13 @@ public interface PointService {
      * @param orderId 근거 주문
      */
     void reverseRedemption(Long userId, int amount, Long orderId);
+
+    /**
+     * 뒤에서 {@link #redeem}할 회원 행을 미리 잠근다.
+     *
+     * <p>{@code redeem}은 주문 id가 있어야 해서 주문 INSERT보다 뒤에 온다. 그런데 주문 INSERT가 외래 키
+     * 검사로 구매자 행에 공유 잠금을 걸기 때문에, 같은 구매자의 두 결제가 그 잠금을 쥔 채 서로의 차감을
+     * 기다리면 교착한다. <b>주문을 만들기 전에</b> 부르면 한쪽이 처음부터 기다린다.
+     */
+    void lockBalance(Long userId);
 }

@@ -45,4 +45,17 @@ describe('PurchaseHistoryPage 탭 기준', () => {
     expect(screen.getByText('공연 후 구매확정')).toBeInTheDocument()
     expect(screen.queryByText('공연 후 분쟁')).not.toBeInTheDocument()
   })
+
+  // 같은 주문을 구매 내역은 `양도 대기`·`분쟁 접수됨`·`취소됨`, 주문 채팅 요약은 `티켓 전달`·`문제 확인 중`·
+  // `판매자 취소`로 불렀다. 상태 문구는 한 표(orderStatusLabel)에서 온다.
+  it('주문 상태를 채팅 요약과 같은 말로 부른다', async () => {
+    vi.spyOn(tradeApi, 'orders').mockResolvedValue({ items: orders, nextCursor: null, hasNext: false })
+    const user = userEvent.setup()
+    render(<MemoryRouter initialEntries={['/my/purchases']}><PurchaseHistoryPage /></MemoryRouter>)
+
+    expect((await screen.findByText('공연 후 양도 대기')).closest('article')).toHaveTextContent('전달 대기')
+    expect(screen.getByText('공연 후 분쟁').closest('article')).toHaveTextContent('분쟁 처리 중')
+    await user.click(screen.getByRole('button', { name: '지난 거래' }))
+    expect(screen.getByText('공연 전 취소').closest('article')).toHaveTextContent('판매자 취소')
+  })
 })

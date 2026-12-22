@@ -90,7 +90,7 @@ public class IdempotencyRecord extends BaseCreatedAtEntity {
 
     /**
      * 처리 시작 표시. {@code response_status}가 NULL인 채로 커밋된다.
-     * {@code created_at}은 JPA Auditing이 채운다({@link BaseCreatedAtEntity}).
+     * {@code created_at}은 저장할 때 기록한다.
      */
     static IdempotencyRecord start(
             String id,

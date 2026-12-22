@@ -34,11 +34,13 @@ function guessedDestination(item: NotificationItem): string | null {
   // 아래는 백엔드가 알림을 만들 때 함께 넣는 푸시 경로와 같다. refId가 무엇인지는 docs/api/account-api.md §7.
   if (item.type === 'ORDER_TICKET_RECEIVED') return `/trade/${item.refId}`
   // refId는 매물이다. 결제가 끝나지 않았으니 갈 주문이 없다.
-  if (item.type === 'PURCHASE_ABANDONED' || item.type === 'PURCHASE_REVIEW_REQUIRED') return `/tickets/${item.refId}`
+  if (['PURCHASE_ABANDONED', 'PURCHASE_REVIEW_REQUIRED', 'PURCHASE_COMPENSATED'].includes(item.type)) return `/tickets/${item.refId}`
   // refId는 제안 번호라 경로에 쓰지 않는다. 구매자의 제안은 구매 관리의 가격제안 탭이 모아 보여 준다.
   if (item.type === 'OFFER_ACCEPTED' || item.type === 'OFFER_REJECTED') return '/my/purchases?tab=offers'
   // 연결 계좌 전용 화면이 없어 서버도 마이로 보낸다.
   if (item.type === 'LINKED_ACCOUNT_VERIFIED') return '/my'
+  // refId는 주문이지만 할 일은 받는 계좌를 다시 연결하는 것이다. 다시 인증하면 서버가 다시 보낸다.
+  if (item.type === 'SETTLEMENT_FAILED') return '/my/accounts'
   // 경로가 없는 옛 OFFER_RECEIVED는 매물별 제안 화면(/tickets/{매물}/offers)으로 가야 하는데 refId가
   // 제안 번호라 매물 번호를 알 수 없다. 추측해서 엉뚱한 매물로 보내느니 링크를 두지 않는다.
   return null
@@ -65,6 +67,7 @@ export default function NotificationsPage() {
   const [confirmingDeleteRead, setConfirmingDeleteRead] = useState(false)
   const [deletingRead, setDeletingRead] = useState(false)
   const [deleteReadError, setDeleteReadError] = useState<unknown>(null)
+  const [deleteError, setDeleteError] = useState<unknown>(null)
   // 서버 전체가 아니라 불러온 목록 기준이다. 안 읽음만 보기에서는 읽은 알림이 없으니 숨는다.
   const hasRead = items.some((item) => item.readAt)
 
@@ -137,7 +140,7 @@ export default function NotificationsPage() {
     if (!token || !pendingDelete) return
     const id = pendingDelete.id
     setDeletingId(id)
-    setError(null)
+    setDeleteError(null)
     try {
       const result = await inbox.deleteNotification(token, id)
       setUnreadCount(result.unreadCount)
@@ -149,7 +152,8 @@ export default function NotificationsPage() {
       setItems((current) => current.filter((item) => item.id !== id))
       setPendingDelete(null)
     } catch (cause) {
-      setError(cause)
+      // 확인 창 안에 보인다. 창 뒤 목록 위에 그리면 창이 가려 아무 반응이 없는 것처럼 보였다.
+      setDeleteError(cause)
     } finally {
       setDeletingId(null)
     }
@@ -169,6 +173,12 @@ export default function NotificationsPage() {
     } finally {
       setDeletingRead(false)
     }
+  }
+
+  function closeDelete() {
+    if (deletingId !== null) return
+    setPendingDelete(null)
+    setDeleteError(null)
   }
 
   function closeDeleteRead() {
@@ -213,9 +223,10 @@ export default function NotificationsPage() {
       )}
       {hasNext && <Button variant="secondary" disabled={loadingMore} onClick={() => nextCursor && void load(nextCursor)}>{loadingMore ? '불러오는 중…' : '알림 더 보기'}</Button>}
       <p className="text-center text-xs text-ink-secondary">삭제한 알림은 내 알림함에서 숨겨지며 되돌릴 수 없습니다.</p>
-      <Modal open={pendingDelete !== null} onClose={() => { if (deletingId === null) setPendingDelete(null) }} title="알림을 삭제할까요?" placement="bottom">
+      <Modal open={pendingDelete !== null} onClose={closeDelete} title="알림을 삭제할까요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">삭제한 알림은 내 알림함에서 숨겨지며 다시 확인할 수 없습니다.</p>
-        <div className="mt-5 grid grid-cols-2 gap-2"><Button variant="secondary" disabled={deletingId !== null} onClick={() => setPendingDelete(null)}>취소</Button><Button variant="danger" busy={deletingId !== null} onClick={() => void deleteNotification()}>삭제</Button></div>
+        {deleteError !== null && <div className="mt-4"><ErrorState error={deleteError} title="알림을 삭제하지 못했어요." /></div>}
+        <div className="mt-5 grid grid-cols-2 gap-2"><Button variant="secondary" disabled={deletingId !== null} onClick={closeDelete}>취소</Button><Button variant="danger" busy={deletingId !== null} onClick={() => void deleteNotification()}>삭제</Button></div>
       </Modal>
       <Modal open={confirmingDeleteRead} onClose={closeDeleteRead} title="읽은 알림을 모두 삭제할까요?" placement="bottom">
         <p className="text-sm leading-6 text-ink-secondary">거래·채팅의 읽은 알림이 모두 내 알림함에서 숨겨지며 다시 확인할 수 없습니다. 안 읽은 알림은 남아요.</p>

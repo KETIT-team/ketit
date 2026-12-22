@@ -24,10 +24,12 @@ const errorMessages: Record<string, string> = {
   RESERVATION_EXPIRED: '제안가 결제 예약 시간이 만료되었습니다.',
   PRICE_OFFER_NOT_PAYABLE: '현재 결제할 수 없는 가격제안입니다.',
   PAYMENT_DECLINED: '카드 승인이 거절되었습니다. 결제수단을 확인해주세요.',
-  POINTS_INSUFFICIENT: '사용 가능한 포인트가 변경되었습니다. 잔액을 다시 확인해주세요.',
+  POINTS_INSUFFICIENT: '쓸 수 있는 포인트가 모자랍니다. 결과를 확인 중인 결제에 쓴 포인트는 그 결제가 끝날 때까지 쓸 수 없습니다.',
   AMOUNT_MISMATCH: '결제 금액이 변경되었습니다. 결제 정보를 다시 확인해주세요.',
-  PROVIDER_RESULT_UNKNOWN: '결제 결과를 확인 중입니다. 중복 결제하지 말고 잠시 기다려주세요.',
-  ORDER_NOT_MUTABLE: '현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.',
+  // 이 503은 정산 계좌 1원 인증과 카드 등록에서만 나온다(구매는 미확정이면 202다). 화면마다 제 문구로 덮는다.
+  PROVIDER_RESULT_UNKNOWN: '처리 결과를 확인하고 있습니다. 같은 내용을 바꾸지 말고 잠시 후 다시 확인해주세요.',
+  // 수령·전달·구매확정·문제 신고 등 주문 상태를 바꾸는 모든 명령이 낸다. 문제 신고 화면은 제 문구를 쓴다.
+  ORDER_NOT_MUTABLE: '지금 주문 상태에서는 할 수 없는 작업입니다. 주문을 다시 불러와 확인해주세요.',
   AUTO_CONFIRM_PASSED: '문제 신고 가능 기한이 지났습니다.',
   SETTLEMENT_ALREADY_TRANSFERRED: '판매자 정산이 완료되어 문제 신고를 접수할 수 없습니다.',
   DISPUTE_ALREADY_OPEN: '이미 검토 중인 문제 신고가 있습니다.',
@@ -102,6 +104,25 @@ export function mutationKey(ref: { current: MutationKey }, value: object): strin
   const fingerprint = JSON.stringify(value)
   if (!ref.current || ref.current.fingerprint !== fingerprint) ref.current = { fingerprint, key: createIdempotencyKey() }
   return ref.current.key
+}
+
+/**
+ * 기존 리소스에 보내는 명령의 멱등키를 내용에서 만든다.
+ *
+ * 같은 리소스에 같은 명령을 같은 본문(버전 포함)으로 다시 보내면 같은 키다. 응답을 잃고 다시 누른 요청이
+ * 원 응답을 재생받는다 — 새 키면 서버에는 별개 요청이라, 첫 요청이 이미 버전을 올렸을 때 409
+ * VERSION_CONFLICT를 받는다. 성공한 변경은 버전을 올리므로 다음 명령은 저절로 새 키가 되고, 본문이 바뀌면
+ * (다른 사유) 키도 바뀌어 409 IDEMPOTENCY_KEY_REUSED가 나지 않는다. 컴포넌트가 키를 들고 있지 않아도 되고
+ * 새로고침해도 같은 키다. 서버 범위에 회원·경로·리소스가 들어가므로(trade-api §1.5) 그 셋은 키에 넣지 않아도 된다.
+ */
+export function commandKey(command: string, body: object): string {
+  const text = JSON.stringify(body)
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `${command}-${hash.toString(16).padStart(8, '0')}-${text.length}`
 }
 
 type RequestOptions = Omit<RequestInit, 'body'> & {

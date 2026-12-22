@@ -6,7 +6,7 @@ import ListingEditor from './ListingEditor'
 import { previewListingWorkspace } from './previewListingWorkspace'
 import type { SellerEligibility } from './listingWorkspace'
 
-const ready: SellerEligibility = { userId: 1, sellerStatus: 'ACTIVE', verifiedAccount: true, activeCard: true }
+const ready: SellerEligibility = { userId: 1, sellerStatus: 'ACTIVE', sellSuspendedUntil: null, verifiedAccount: true, activeCard: true }
 
 function renderEditor(eligibility: SellerEligibility, onReload = vi.fn()) {
   render(
@@ -73,4 +73,19 @@ it('조건을 갖추면 폼이 그려진다', () => {
 
   expect(sellForm()).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: /남았어요/ })).not.toBeInTheDocument()
+})
+
+it('일시 정지면 언제까지인지와 제재 내역으로 가는 길을 준다', () => {
+  // 예전 문구는 "제재 상태를 확인해주세요"였지만 확인할 곳으로 가는 링크도, 풀리는 때도 없었다.
+  renderEditor({ ...ready, sellerStatus: 'TEMPORARILY_SUSPENDED', sellSuspendedUntil: '2026-12-25T18:00:00+09:00' })
+
+  expect(screen.getByText('12월 25일 오후 06:00까지 판매가 정지됐어요.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '제재 내역 보기' })).toHaveAttribute('href', '/my/violations')
+})
+
+it('영구 정지면 기한 없이 그렇게 말한다', () => {
+  renderEditor({ ...ready, sellerStatus: 'PERMANENTLY_SUSPENDED', sellSuspendedUntil: null })
+
+  expect(screen.getByText('판매가 영구 정지된 계정이에요.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '제재 내역 보기' })).toHaveAttribute('href', '/my/violations')
 })

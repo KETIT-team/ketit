@@ -1,6 +1,7 @@
 package com.getit.offer;
 
 import com.getit.contract.PriceOfferService;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 /**
@@ -18,6 +19,11 @@ public class PriceOfferContract implements PriceOfferService {
     @Override
     public PayableOffer requirePayable(Long priceOfferId, Long buyerId) {
         return offers.requirePayable(priceOfferId, buyerId);
+    }
+
+    @Override
+    public Optional<Long> findAccepted(Long listingId, Long buyerId, int unitPrice) {
+        return offers.findAccepted(listingId, buyerId, unitPrice);
     }
 
     @Override

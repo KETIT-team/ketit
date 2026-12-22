@@ -37,10 +37,12 @@ final class SmsSubjectLabel {
             Map.entry("AUTO_PURCHASE_COMPENSATED", "자동구매"),
             // 자동구매 — AgentExpiryService: refId = agentId
             Map.entry("AUTO_PURCHASE_EXPIRED", "자동구매"),
-            // 매물 — PaymentFinalizer: refId = payment.getListingId()
+            // 매물 — PaymentFinalizer·ApprovalCompensationTransactions(수동·제안가): refId = payment.getListingId()
             Map.entry("PURCHASE_ABANDONED", "매물"),
+            Map.entry("PURCHASE_COMPENSATED", "매물"),
             Map.entry("PURCHASE_REVIEW_REQUIRED", "매물"));
-    // LINKED_ACCOUNT_VERIFIED(LinkedAccountTransactions)는 refId가 연결 계좌 id라 이름표가 없다.
+    // LINKED_ACCOUNT_VERIFIED(LinkedAccountTransactions)는 refId가 연결 계좌 id, PAYMENT_METHOD_REVOKED
+    // (PaymentMethodService)는 결제수단 id라 이름표가 없다.
 
     private SmsSubjectLabel() {
     }

@@ -88,8 +88,8 @@ GETIT의 거래 모델은 에스크로다. `카드 승인 → 판매자 발송·
 | ESCROW-PT-001 | A seller cancellation always charges the seller's registered card a penalty of 10% of the order's total amount, independent of and never blocking the buyer's refund. |
 | ESCROW-PT-002 | Penalty charge failure follows the same idempotency-key retry then REVIEW_REQUIRED ladder as billing approvals, and the refund is unaffected by the penalty outcome. |
 | ESCROW-PT-003 | A penalty charge that reaches SUCCEEDED credits its full amount to the buyer as points; a charge that never succeeds credits nothing. |
-| ESCROW-PT-004 | Dispute resolutions are never subject to this penalty. |
-| ESCROW-PT-005 | Manual and offer-price purchases accept optional points up to the lesser of the order total and the buyer's balance, reducing the card charge by that amount; a full refund of that order restores the points used. |
+| ESCROW-PT-004 | A dispute refund approved (BUYER_WON) for a seller-fault reason charges the same penalty as a seller cancellation; FALSE_ADJACENCY is punished by suspension instead and OTHER by nothing. |
+| ESCROW-PT-005 | Manual and offer-price purchases accept optional points up to the lesser of the order total and the buyer's usable points (balance minus points committed to the buyer's still-unsettled payments), reducing the card charge by that amount; a full refund of that order restores the points used. |
 
 ## 4. 수동구매·제안가 결제 주문 생성
 
@@ -112,7 +112,8 @@ GETIT의 거래 모델은 에스크로다. `카드 승인 → 판매자 발송·
   - 명확한 거절은 `payment FAILED`와 `listing AVAILABLE`로 끝나며 주문을 만들지 않는다. 다른 카드로 연속 승인 시도를 하지 않는다.
   - GETIT은 결제 화면에서 받은 카드번호 전체와 CVC를 저장하지 않는다.
 - **ESCROW-BUY-005** 수동·제안 결제의 불명확한 승인 응답은 주문을 만들지 않고 매물을 `PAYMENT_PENDING`으로 붙잡아 둔 채 관리자 대사를 기다린다.
-  - 응답 분류표와 경로별 대사 계약은 `docs/api/trade-api.md` §4.3이 정본이다. 이 경로에 스케줄러 폴링이 0회이고 `UNKNOWN` 기록과 `REVIEW_REQUIRED` 전이가 같은 트랜잭션에서 끝나는 것은 조회 API가 카드번호 원문과 CVC를 요구하는데 GETIT이 둘 다 저장하지 않아 **서버 측 조회 수단이 원천적으로 없기 때문**이다.
+  - 응답 분류표와 경로별 대사 계약은 `docs/api/trade-api.md` §4.3이 정본이다. 응답이 불명확하면 `UNKNOWN` 기록과 `REVIEW_REQUIRED` 전이를 같은 트랜잭션에서 끝낸다. 구매자가 응답을 기다리고 있어, 화면에 보여 줄 상태와 DB가 같은 것을 말해야 하기 때문이다.
+  - 서버가 꺼져 응답을 아예 적지 못한 결제는 대사 스케줄러가 집어 AP-PAY-006을 따른다. 위젯 결제는 다시 보낼 수 없어 주문 조회로만 판별한다.
   - 주문 측 결과는 하나다. 주문이 없으므로 판매자에게 아무 이행 의무가 생기지 않고, 매물이 재판매되지 않으며, 구매자는 확인 대기 안내를 받는다. 재승인은 하지 않는다.
 - **ESCROW-BUY-006** 승인 호출을 발행하기 전에 멈춘 수동·제안 결제는 정리해서 매물과 결제수단을 풀어 준다.
   - 대상은 `payment.status = REQUESTED`이면서 `provider_idempotency_key`가 NULL이고 `agent_id`가 NULL인 결제다. 그 NULL이 **제공자 호출이 한 번도 나가지 않았다는 확정**이다 — 마커를 커밋한 뒤에만 승인을 발행하기 때문이다(`AP-PAY-002`). 청구가 일어났을 가능성이 없으므로 조회 없이 실패로 끝낼 수 있다.
@@ -153,7 +154,7 @@ DISPUTED ──관리자 환불 거절(SELLER_WON)──> CONFIRMED
   - 자동확정의 규범 진술 — 공연 시작 24시간 후, 분쟁 발생 시 중단 — 은 AP-ORDER-003이 정본이다. 기준 시각이 거래방식이나 판매자의 `TICKET_SENT` 표시 시각과 무관하다는 것도 그 규칙에서 나온다.
   - 이 문서가 더하는 것은 둘이다. 그 판정을 수행하는 주체가 앱 서버 내 자동확정 스케줄러라는 것(§10의 가정 2가 주기를 확정한다)과, 그 결과 주문이 `CONFIRMED`가 되어 `ESCROW-STATE-008`의 종결 상태 규칙을 그대로 따른다는 것이다.
   - `DISPUTED` 주문은 스캔 대상에서 제외한다. 자동확정 중단 자체는 AP-ORDER-003이, 분쟁이 주문을 `DISPUTED`로 옮기는 것은 `ESCROW-STATE-006`이 규정한다.
-  - **최소 분쟁 기간은 자동확정 규칙이 아니라 구매 시점의 회차 검증이 보장한다.** AP-ORDER-003은 "공연 시작 +24시간"이라는 시한만 정할 뿐 그 시한이 주문 생성 시점보다 미래인지는 따지지 않으므로, 이미 시작한 공연의 매물로 주문이 만들어지면 생성 즉시 시한이 지난 주문 — 구매자가 분쟁을 제기할 시간이 0인 주문 — 이 나온다. 그 경우가 아예 생기지 않는 근거는 이 문서 밖에 있다. 지난 회차로는 매물을 새로 등록할 수 없고(`PERF-SESSION-007`), 등록 이후 회차가 지나간 `AVAILABLE` 매물은 스케줄러가 비활성 처리해(`LIST-STATE-008`) 수동 구매(`ESCROW-BUY-001`)와 매칭 후보에서 빠지기 때문이다. 따라서 자동확정 스케줄러는 시한 판정만 하면 되고, 여기서 별도의 최소 유예 규칙을 더하거나 AP-ORDER-003을 다시 쓰지 않는다.
+  - **최소 분쟁 기간은 자동확정 규칙이 아니라 구매 시점의 회차 검증이 보장한다.** AP-ORDER-003은 "공연 시작 +24시간"이라는 시한만 정할 뿐 그 시한이 주문 생성 시점보다 미래인지는 따지지 않으므로, 이미 시작한 공연의 매물로 주문이 만들어지면 생성 즉시 시한이 지난 주문 — 구매자가 분쟁을 제기할 시간이 0인 주문 — 이 나온다. 그 경우가 아예 생기지 않는 근거는 이 문서 밖에 있다. 지난 회차로는 매물을 새로 등록할 수 없고(`PERF-SESSION-007`), 등록 이후 회차가 지나간 `AVAILABLE` 매물은 스케줄러가 비활성 처리해(`LIST-STATE-008`) 수동 구매(`ESCROW-BUY-001`)와 매칭 후보에서 빠지기 때문이다. 스케줄러는 주기적으로 돌고 `RESERVED` 매물은 숨기지 않으므로, 선점(수동 구매·제안가 결제·자동구매)도 매물 잠금을 쥔 채 회차가 아직 시작하지 않았는지 다시 본다. 따라서 자동확정 스케줄러는 시한 판정만 하면 되고, 여기서 별도의 최소 유예 규칙을 더하거나 AP-ORDER-003을 다시 쓰지 않는다.
 - **ESCROW-STATE-004** 구매자는 결제 후 단순 변심으로 주문을 취소할 수 없으며, 이 규칙은 자동구매·수동구매·제안가 결제에 동일하게 적용한다.
   - 구매자 취소 기능 자체를 만들지 않는다. 요청은 없는 기능으로 응답한다.
   - 구매자가 결제 후 되돌릴 수 있는 경로는 분쟁 제기 하나뿐이며, 그것도 고정 사유와 증빙을 요구하는 관리자 중재형이다.
@@ -269,14 +270,21 @@ DISPUTED ──관리자 환불 거절(SELLER_WON)──> CONFIRMED
 - **ESCROW-PT-001** 판매자 취소는 환불과 별개로 판매자의 등록 카드에 주문 총액의 10%를 페널티로 청구하며, 이 청구의 성패는 환불 실행을 막지 않는다.
   - 환불(카드 결제 취소)이 항상 먼저·독립적으로 실행된다. 페널티 청구는 환불과 다른 트랜잭션이며, 청구가 실패해도 이미 실행된 환불은 되돌리지 않는다.
   - 페널티 금액은 `floor(order.total_amount × 0.1)`이며 매물 가격의 1,000원 단위 눈금과는 무관하다.
-  - 판매자가 취소 시점에 활성 결제수단을 갖고 있어야만 청구를 시도할 수 있는데, 매물 등록 자체가 활성 결제수단을 전제하므로(`LIST-REG-007`) 청구 대상 판매자에게 결제수단이 없는 경우는 생기지 않는다.
-- **ESCROW-PT-002** 페널티 청구가 불명확하거나 실패하면 자동구매 카드 승인과 같은 복구 절차(같은 `provider_idempotency_key` 재시도 → 판별 불가 시 `REVIEW_REQUIRED`)를 그대로 따르며, 이 과정 어디에서도 이미 확정된 환불에는 영향이 없다.
-  - 새 복구 메커니즘을 만들지 않는다. AP-PAY-003~007의 판별·에스컬레이션 규칙을 그대로 재사용한다.
+  - 판매자가 취소 시점에 활성 결제수단을 갖고 있어야만 청구를 시도할 수 있다. 매물 등록이 활성 결제수단을 전제하지만(`LIST-REG-007`), 등록한 뒤 카드를 지우면 페널티를 피할 수 있으므로 **판매가 끝나지 않은 판매자의 마지막 카드는 해지할 수 없다**(2026-12-22). 끝나지 않은 판매는 셋 중 하나다 — 판매 중이거나 결제가 진행 중인 매물(`AVAILABLE`·`RESERVED`·`PAYMENT_PENDING`, 숨긴 매물 제외), `PAID`·`TICKET_SENT`·`DISPUTED` 판매 주문, 아직 결과가 나지 않은 페널티(`REQUESTED`·`UNKNOWN`). 다른 활성 카드가 있거나 카드를 교체하는 것은 막지 않는다.
+  - 숨긴 매물만 있으면 해지할 수 있다. 대신 재공개할 때 활성 결제수단을 다시 확인한다(`LIST-STATE-006`).
+- **ESCROW-PT-002** 페널티 청구가 불명확하거나 실패하면 자동구매 카드 승인과 같은 복구 절차(같은 `provider_idempotency_key` 재시도 → 판별 불가 시 `REVIEW_REQUIRED`)를 그대로 따르며, 이 과정 어디에서도 이미 확정된 환불에는 영향이 없다. 응답을 잃은 청구는 다시 보내기 전에 주문 조회로 앞 청구의 결과부터 확인한다 — 그사이 판매자가 카드를 바꾸면 같은 키라도 다른 카드로 나가 두 번 청구될 수 있다.
+  - 새 복구 메커니즘을 만들지 않는다. AP-PAY-003~007의 판별·에스컬레이션 규칙을 그대로 재사용한다. 재시도 10분은 미확정이 된 시각부터 세고, 관리자 확인으로 넘기기 전에 주문번호로 결제를 한 번 조회해 승인·실패가 확인되면 그 결과로 확정한다.
+  - `REVIEW_REQUIRED`가 된 페널티는 관리자가 성공 또는 실패로 확정한다(2026-12-22, AP-REC-001과 같은 규칙). 성공이면 그 트랜잭션에서 `ESCROW-PT-003`대로 적립하고, 실패면 적립 없이 끝낸다. 어느 쪽도 판매자 카드를 새로 청구하지 않는다. 두 관리자가 동시에 판정하면 먼저 쓴 쪽만 적용되고 늦은 쪽은 409다.
 - **ESCROW-PT-003** 페널티 청구가 `SUCCEEDED`로 확정되는 순간에만 그 전액이 구매자에게 포인트로 적립되며, 청구가 끝내 성공하지 못하면 포인트도 적립되지 않는다.
   - 청구가 재시도 끝에 나중에 성공하면 그 시점에 적립한다. 환불이 이미 끝났다는 사실은 포인트 적립 여부와 무관하다 — 둘은 서로 다른 판매자 귀책의 결과일 뿐이다.
-- **ESCROW-PT-004** 분쟁 판정(`BUYER_WON`)으로 인한 환불에는 이 페널티를 적용하지 않는다.
-  - 허위연석을 포함한 분쟁 패소는 이미 누적 위반 횟수에 따른 판매 정지(7일·30일·영구)라는 별도 처벌 체계를 갖고 있다(`AP-ORDER-006`). 같은 사건에 금전 페널티까지 얹으면 이중 처벌이 된다.
-- **ESCROW-PT-005** 수동구매·제안가 결제는 보유 포인트와 주문 총액 중 작은 값까지를 결제에 사용할 수 있으며, 실제 카드 청구액은 총액에서 그만큼을 뺀 값이다. 그 주문이 전액 환불되면 사용한 포인트도 그대로 복원한다.
+- **ESCROW-PT-004** 분쟁 판정(`BUYER_WON`)으로 인한 환불은 사유가 판매자 귀책(`TICKET_NOT_DELIVERED`·`TICKET_INFO_MISMATCH`·`UNUSABLE_OR_DUPLICATE_TICKET`·`FALSE_FACE_VALUE`)이면 판매자 취소와 같은 페널티를 청구한다. `FALSE_ADJACENCY`와 `OTHER`에는 청구하지 않는다.
+  - 청구 금액·복구·포인트 적립은 판매자 취소와 같다(`ESCROW-PT-001`~`003`). 환불과 같은 판정 트랜잭션에서 `cancellation_penalty` 행을 만들고, 청구는 커밋 이후에 한다.
+  - 페널티가 없으면 티켓을 보내지 않고 분쟁에서 환불되는 쪽이 직접 취소(10%)보다 싸다. 판매자가 취소 대신 버티게 만드는 구조이고, 그 사이 구매자는 공연 직전까지 티켓 없이 기다린다.
+  - `FALSE_ADJACENCY`는 누적 위반 횟수에 따른 판매 정지(7일·30일·영구, `AP-ORDER-006`)로 처벌하므로 금전 페널티를 얹지 않는다 — 같은 사건에 두 처벌을 얹지 않는다.
+  - `OTHER`는 판매자 귀책을 특정하지 못한 사유라 청구하지 않는다.
+  - 2026-12-18 개정. 이전 문구는 "분쟁 판정에는 페널티를 적용하지 않는다"였고 근거를 "분쟁 패소는 이미 판매 정지 체계를 갖고 있다"고 적었으나, 판매 정지는 `FALSE_ADJACENCY`에만 걸려 나머지 사유의 패소에는 아무 처벌도 없었다.
+- **ESCROW-PT-005** 수동구매·제안가 결제는 쓸 수 있는 포인트와 주문 총액 중 작은 값까지를 결제에 사용할 수 있으며, 실제 카드 청구액은 총액에서 그만큼을 뺀 값이다. 그 주문이 전액 환불되면 사용한 포인트도 그대로 복원한다.
+  - 쓸 수 있는 포인트는 잔액에서 그 회원의 아직 끝나지 않은 결제(`REQUESTED`·`UNKNOWN`·`REVIEW_REQUIRED`)가 쓰기로 한 포인트를 뺀 값이다. 차감은 성공 확정 때 하므로, 빼지 않으면 같은 포인트로 두 주문을 내고 늦은 쪽은 카드가 승인된 뒤에 환불된다. 결제가 실패로 끝나면 따로 되돌릴 것 없이 다시 쓸 수 있다(2026-12-22 개정).
   - 카드 청구액이 총액과 포인트 사용액의 차이이므로, 포인트를 총액만큼 쓰면 카드 청구액이 0이 되어 그 결제에는 토스 승인 호출 자체가 없다.
   - 자동구매 에이전트는 포인트 사용 대상이 아니다. 에이전트는 사람이 없는 상태에서 체결되므로 그 순간 포인트 사용 여부·금액을 판단할 주체가 없다.
   - 포인트 복원은 카드 취소와 별개의 로컬 연산이다 — 카드 쪽은 애초에 차감된 금액만 결제됐으므로 그 금액만 취소하면 되고, 포인트와 카드 금액이 겹치지 않아 이중 계산이 생기지 않는다.
@@ -316,11 +324,11 @@ DISPUTED ──관리자 환불 거절(SELLER_WON)──> CONFIRMED
 | AC-ESCROW-FLOW-001 | 같은 공연·같은 금액의 자동구매 주문 1건과 수동구매 주문 1건 | 두 주문에 티켓 전송 표시, 분쟁 접수, 자동확정을 각각 동일하게 시도 | 두 주문이 같은 전이와 같은 시한을 따르고, 유일한 차이는 `order.agent_id`가 non-null / NULL이라는 점뿐 |
 | AC-ESCROW-FLOW-002 | `order REFUND_PENDING`과 `refund REQUESTED` 1건 | 외부 이체가 아직 확정되지 않은 상태에서 주문을 조회하고, 이후 이체가 성공 | 확정 전에는 `order REFUND_PENDING` 유지이고 종결 상태 표시 없음, 이체 성공 후에만 원인에 따라 `CANCELLED` 또는 `REFUNDED`로 종결 (종결 매핑은 AP-ORDER-007) |
 | AC-ESCROW-FLOW-003 | 티켓을 실제로 수령했지만 구매확정을 누르지 않은 구매자 | 공연 시작 +24시간까지 대기 | 플랫폼이 수령 사실을 자동 감지해 확정하는 동작이 0건이고, 주문은 자동확정 시각까지 `PAID` 또는 `TICKET_SENT`에 머무름 |
-| AC-ESCROW-PT-001 | 총액 100,000원 주문과 활성 결제수단을 가진 판매자 | 판매자가 티켓 전송 전 취소를 요청 | 환불(카드 취소) 100,000원이 즉시 실행되고, 별도로 페널티 청구 10,000원이 판매자 카드로 시도됨. 환불은 페널티 청구 결과를 기다리지 않고 먼저 완료됨 |
-| AC-ESCROW-PT-002 | 판매자 카드가 한도 초과로 페널티 청구가 실패하는 취소 건 | 청구 시도 후 재시도, 그래도 판별 불가 | 환불은 이미 완료된 채 불변, 페널티 청구는 같은 `provider_idempotency_key`로 재시도 후 `REVIEW_REQUIRED`로 전환. 구매자 포인트 적립 0건 |
+| AC-ESCROW-PT-001 | 총액 100,000원 주문과 활성 결제수단을 가진 판매자 | 판매자가 티켓 전송 전 취소를 요청 | 환불(카드 취소) 100,000원이 즉시 실행되고, 별도로 페널티 청구 10,000원이 판매자 카드로 시도됨. 환불은 페널티 청구 결과를 기다리지 않고 먼저 완료됨. 취소하기 전에 마지막 카드 해지를 요청했다면 409이고 카드는 `ACTIVE` 그대로 |
+| AC-ESCROW-PT-002 | 판매자 카드가 한도 초과로 페널티 청구가 실패하는 취소 건 | 청구 시도 후 재시도, 그래도 판별 불가 | 환불은 이미 완료된 채 불변, 페널티 청구는 같은 `provider_idempotency_key`로 재시도 후 `REVIEW_REQUIRED`로 전환. 구매자 포인트 적립 0건. 이후 관리자가 성공으로 확정하면 새 청구 없이 `SUCCEEDED`와 포인트 적립 1건, 실패로 확정하면 `FAILED`와 적립 0건 |
 | AC-ESCROW-PT-003 | 페널티 청구가 즉시 성공하는 건과, 재시도 끝에 나중에 성공하는 건 | 각 청구가 `SUCCEEDED`로 확정됨 | 두 건 모두 확정되는 그 트랜잭션에서 구매자에게 청구액 전액(10,000원)이 `point_transaction`(`PENALTY_COMPENSATION`)으로 적립되고 `user.point_balance`가 갱신됨 |
-| AC-ESCROW-PT-004 | 허위연석 분쟁에서 `BUYER_WON`으로 확정된 주문 | 관리자 판정 처리 | 판매자에게 판매 정지(위반 누적에 따른 7일·30일·영구)는 적용되지만 `cancellation_penalty` 행은 생성 0건, 구매자 포인트 적립 0건 |
-| AC-ESCROW-PT-005 | 보유 포인트 5,000원인 구매자와 총액 50,000원 매물, 그리고 보유 포인트 60,000원인 구매자와 총액 50,000원 매물 | 각각 `pointsUsed`로 5,000원과 50,000원을 실어 구매를 요청한 뒤, 두 주문 모두 판매자 취소로 환불됨 | 첫 요청은 카드 청구 45,000원(토스 승인 호출 있음), 둘째 요청은 카드 청구 0원(토스 승인 호출 없음, 포인트만으로 확정). 두 주문 모두 환불되면 사용한 포인트(5,000원·50,000원)가 각각 그대로 복원됨 |
+| AC-ESCROW-PT-004 | 총액 213,000원 주문의 분쟁 셋 — 사유 `TICKET_NOT_DELIVERED`, `FALSE_ADJACENCY`, `OTHER` | 각각 관리자가 `BUYER_WON`으로 판정 | `TICKET_NOT_DELIVERED`는 같은 트랜잭션에 `cancellation_penalty` 21,300원(`REQUESTED`)이 생기고 판정 응답 `penalty`와 판매자 판정 알림에 그 금액이 실림. `FALSE_ADJACENCY`는 판매 정지(위반 누적에 따른 7일·30일·영구)만 적용되고 `cancellation_penalty` 0건. `OTHER`는 둘 다 0건. `SELLER_WON`은 사유와 무관하게 0건 |
+| AC-ESCROW-PT-005 | 보유 포인트 5,000원인 구매자와 총액 50,000원 매물, 그리고 보유 포인트 60,000원인 구매자와 총액 50,000원 매물 | 각각 `pointsUsed`로 5,000원과 50,000원을 실어 구매를 요청한 뒤, 두 주문 모두 판매자 취소로 환불됨 | 첫 요청은 카드 청구 45,000원(토스 승인 호출 있음), 둘째 요청은 카드 청구 0원(토스 승인 호출 없음, 포인트만으로 확정). 두 주문 모두 환불되면 사용한 포인트(5,000원·50,000원)가 각각 그대로 복원됨. 첫 요청의 결제가 아직 확인 중이면 같은 5,000원을 실은 다른 매물 구매는 422 `POINTS_INSUFFICIENT`이고 토스 승인 호출 0회 |
 
 ## 11. 미결 사항
 

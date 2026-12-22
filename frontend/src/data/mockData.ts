@@ -84,15 +84,18 @@ export type Order = {
 
 /**
  * 고정 상태 어휘 → 화면 문구. 어휘 자체는 늘리지 않는다 — 매핑만 여기 둔다.
- * 원시 enum이 화면 글자로 새어나가지 않게 하는 유일한 통로다.
+ * 원시 enum이 화면 글자로 새어나가지 않게 하는 유일한 통로다. 구매 내역(목업·실제)과 주문 채팅 요약이 같이 쓴다 —
+ * 예전에는 표가 셋이라 같은 주문이 `양도 대기`·`티켓 전달을 기다리고 있어요`, `분쟁 접수됨`·`문제 확인 중`,
+ * `취소됨`·`판매자 취소`로 갈렸다. 전달은 앱 전체가 쓰는 말(`티켓 전달`)이고, 주문의 `CANCELLED`는 판매자 취소뿐이다
+ * (ERD `refund.cause`의 `SELLER_CANCEL`).
  */
 export const orderStatusLabel: Record<OrderStatus, string> = {
-  PAID: '양도 대기',
-  TICKET_SENT: '양도 확인 대기',
+  PAID: '전달 대기',
+  TICKET_SENT: '전달 완료',
   CONFIRMED: '구매확정',
-  DISPUTED: '분쟁 접수됨',
+  DISPUTED: '분쟁 처리 중',
   REFUND_PENDING: '환불 진행 중',
-  CANCELLED: '취소됨',
+  CANCELLED: '판매자 취소',
   REFUNDED: '환불 완료',
 }
 

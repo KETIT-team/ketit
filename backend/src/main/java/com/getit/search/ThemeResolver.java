@@ -120,6 +120,8 @@ public class ThemeResolver {
                 if (query == null) return Outcome.UNAVAILABLE;
                 themeVectors.put(theme, query);
             }
+            // 색인이 비었으면(임베딩 모델을 바꾼 직후, 색인을 읽지 못한 때) 맞는 공연이 없는 게 아니라 아직 모르는 것이다.
+            if (inScope(Set.copyOf(scope)).isEmpty()) return Outcome.UNAVAILABLE;
             candidates = nearest(query, Set.copyOf(scope), theme);
         }
         if (candidates.isEmpty()) return new Outcome(List.of(), false);

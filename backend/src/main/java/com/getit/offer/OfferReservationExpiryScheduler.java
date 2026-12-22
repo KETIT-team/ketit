@@ -46,7 +46,7 @@ public class OfferReservationExpiryScheduler {
                 log.warn("예약 만료 처리에 실패했다. listing={}", listingId, e);
             }
         }
-        for (Long priceOfferId : offers.orphanedAcceptedOffers(now, BATCH)) {
+        for (Long priceOfferId : offers.orphanedAcceptedOffers(BATCH)) {
             try {
                 expiry.expireOrphan(priceOfferId, now);
             } catch (RuntimeException e) {

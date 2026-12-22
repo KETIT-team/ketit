@@ -103,20 +103,71 @@ describe('SettlementAccountPanel', () => {
     expect(screen.getByText('조회 예금주')).toBeInTheDocument()
   })
 
-  it.each([
-    ['ACCOUNT_AUTH_EXPIRED', '인증 시간이 만료되었습니다'],
-    ['AUTH_CODE_MISMATCH', '일치하지 않습니다'],
-  ])('does not assume verification success for %s', async (code, message) => {
+  it('keeps the pending code form after a wrong code', async () => {
     vi.spyOn(tradeApi, 'linkedAccounts').mockResolvedValue({ verified, pending })
-    vi.spyOn(tradeApi, 'verifyLinkedAccount').mockRejectedValue(new ApiError(code === 'AUTH_CODE_MISMATCH' ? 422 : 409, code, 'failed'))
+    vi.spyOn(tradeApi, 'verifyLinkedAccount').mockRejectedValue(new ApiError(422, 'AUTH_CODE_MISMATCH', 'failed'))
     const user = userEvent.setup()
     renderPanel()
     const pendingCard = (await screen.findByText('조회 예금주')).closest('div.grid') as HTMLElement
     await user.type(within(pendingCard).getByLabelText('1원 인증 코드'), '0000')
     await user.click(within(pendingCard).getByRole('button', { name: '계좌 인증 완료' }))
 
-    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByRole('alert')).toHaveTextContent('일치하지 않습니다')
     expect(screen.getByText('기존 예금주')).toBeInTheDocument()
-    expect(screen.getByText('조회 예금주')).toBeInTheDocument()
+    expect(screen.getByLabelText('1원 인증 코드')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['ACCOUNT_AUTH_EXPIRED', 409, '10분이 지났어요'],
+    ['RATE_LIMITED', 429, '5번 틀려'],
+    ['ACCOUNT_AUTH_NOT_ISSUED', 409, '1원이 보내지지 않았어요'],
+  ])('drops a dead code (%s) and resends 1원 to the same account in one tap', async (code, httpStatus, message) => {
+    // 전에는 죽은 코드의 입력칸이 그대로 남고 연결 버튼은 숨어, 새로고침해도 같은 화면이었다.
+    vi.spyOn(tradeApi, 'linkedAccounts').mockResolvedValue({ verified, pending: null })
+    const create = vi.spyOn(tradeApi, 'createLinkedAccount').mockResolvedValue(pending)
+    vi.spyOn(tradeApi, 'verifyLinkedAccount').mockRejectedValue(new ApiError(httpStatus, code, 'failed'))
+    const user = userEvent.setup()
+    renderPanel()
+    await user.click(await screen.findByRole('button', { name: '정산 계좌 교체' }))
+    await fillAccount(user)
+    await user.click(screen.getByRole('button', { name: '1원 보내기' }))
+    await user.type(screen.getByLabelText('1원 인증 코드'), '0000')
+    await user.click(screen.getByRole('button', { name: '계좌 인증 완료' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    expect(screen.queryByLabelText('1원 인증 코드')).not.toBeInTheDocument()
+    expect(screen.getByText('기존 예금주')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '1원 다시 보내기' }))
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[1][1]).toEqual(create.mock.calls[0][1])
+    // 다시 보내기는 새 요청이다. 같은 키면 서버가 첫 응답을 재생할 뿐 1원이 나가지 않는다.
+    expect(create.mock.calls[1][2]).not.toBe(create.mock.calls[0][2])
+    expect(screen.getByLabelText('1원 인증 코드')).toBeInTheDocument()
+  })
+
+  it('opens the account form when a dead code was loaded from the server', async () => {
+    // 새로고침 뒤에는 계좌번호 원문을 모른다(응답은 마스킹뿐). 다시 적을 칸을 바로 연다.
+    vi.spyOn(tradeApi, 'linkedAccounts').mockResolvedValue({ verified: null, pending })
+    vi.spyOn(tradeApi, 'verifyLinkedAccount').mockRejectedValue(new ApiError(409, 'ACCOUNT_AUTH_EXPIRED', 'failed'))
+    const user = userEvent.setup()
+    renderPanel()
+    await user.type(await screen.findByLabelText('1원 인증 코드'), '0000')
+    await user.click(screen.getByRole('button', { name: '계좌 인증 완료' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('10분이 지났어요')
+    expect(screen.queryByRole('button', { name: '1원 다시 보내기' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('계좌번호')).toBeInTheDocument()
+  })
+
+  it('lets a seller with a pending code switch to another account', async () => {
+    // 번호를 잘못 적어 남의 예금주가 떠도 10분 동안 연결 버튼이 숨어 고칠 수 없었다.
+    vi.spyOn(tradeApi, 'linkedAccounts').mockResolvedValue({ verified: null, pending })
+    const user = userEvent.setup()
+    renderPanel()
+    await screen.findByText('조회 예금주')
+
+    await user.click(screen.getByRole('button', { name: '다른 계좌로 연결' }))
+    expect(screen.getByLabelText('계좌번호')).toBeInTheDocument()
   })
 })

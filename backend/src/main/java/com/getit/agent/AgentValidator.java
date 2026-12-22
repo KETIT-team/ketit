@@ -95,7 +95,17 @@ public class AgentValidator {
         if (c.sessionId() != null && !sessionBelongsToPerformance(c.sessionId(), c.performanceId())) {
             errors.add(new FieldErrorItem("sessionId", "SESSION_NOT_IN_PERFORMANCE",
                     "선택한 회차가 이 공연의 회차가 아닙니다."));
+        } else if (c.sessionId() != null && sessionStarted(c.sessionId())) {
+            // 시작한 회차의 매물은 팔리지 않으므로 이 자동구매는 아무것도 잡지 못한 채 만료까지
+            // 공연당 하나뿐인 자리(AP-REG-010)를 차지한다. 판매 등록의 회차 기준(PERF-SESSION-007)과 같다.
+            errors.add(new FieldErrorItem("sessionId", "SESSION_ALREADY_STARTED",
+                    "이미 시작한 회차예요. 다른 회차를 골라 주세요."));
         }
+    }
+
+    private boolean sessionStarted(Long sessionId) {
+        return jdbcClient.sql("SELECT 1 FROM performance_session WHERE id = :id AND starts_at <= UTC_TIMESTAMP(6)")
+                .param("id", sessionId).query(Integer.class).optional().isPresent();
     }
 
     private void validatePrices(Candidate c, List<FieldErrorItem> errors) {

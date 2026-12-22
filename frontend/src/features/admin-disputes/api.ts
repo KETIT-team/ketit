@@ -61,3 +61,15 @@ export const reasonLabels: Record<Dispute['reason'], string> = {
   FALSE_ADJACENCY: '허위 연석', UNUSABLE_OR_DUPLICATE_TICKET: '입장 불가·중복 티켓',
   FALSE_FACE_VALUE: '정가 허위', OTHER: '기타',
 }
+
+/**
+ * 환불 승인이 판매자에게 남기는 결과. 판정은 되돌릴 수 없어 확인창에서 미리 말한다.
+ *
+ * <p>판매자 귀책 사유는 판매자 취소와 같은 페널티(총액의 10%, 원 미만 버림, `ESCROW-PT-004`), 허위 연석은
+ * 판매 정지(`AP-ORDER-006`), 기타는 아무것도 없다. 정본은 서버의 `DisputeReason`이다.
+ */
+export function sellerOutcomeOfRefund(reason: Dispute['reason'], totalAmount: number): string | null {
+  if (reason === 'FALSE_ADJACENCY') return '판매자에게 판매 정지가 걸립니다.'
+  if (reason === 'OTHER') return null
+  return `판매자 카드에 페널티 ${Math.floor(totalAmount * 0.1).toLocaleString('ko-KR')}원(결제 총액의 10%)을 청구합니다.`
+}

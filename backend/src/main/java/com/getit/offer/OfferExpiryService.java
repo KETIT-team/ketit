@@ -3,6 +3,7 @@ package com.getit.offer;
 import com.getit.contract.ListingStateService;
 import java.time.Instant;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -42,8 +43,21 @@ public class OfferExpiryService {
     /** 매물이 이미 예약을 벗어났는데 남아 있는 {@code ACCEPTED} 제안(OFFER-RESV-007의 실패 결말). */
     @Transactional
     public void expireOrphan(long priceOfferId, Instant now) {
-        offers.lockListingForOffer(priceOfferId);
+        var listing = offers.lockListingForOffer(priceOfferId).orElse(null);
+        // 스캔한 뒤 매물이 다시 팔리는 중이 됐을 수 있다. 잠근 상태로 한 번 더 본다.
+        if (listing == null || "RESERVED".equals(listing.status()) || "PAYMENT_PENDING".equals(listing.status())) {
+            return;
+        }
         offers.find(priceOfferId).filter(row -> row.status() == OfferStatus.ACCEPTED).ifPresent(row -> expire(row, now));
+    }
+
+    /**
+     * 판매 중으로 돌아온 매물에 남은 {@code ACCEPTED} 제안을 끝낸다. 호출자가 매물을 잠그고 {@code AVAILABLE}인
+     * 것을 확인한 트랜잭션 안이다. 스캔을 기다리면 그 사이 새 제안이 수락돼 {@code ACCEPTED}가 둘이 된다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void expireLeftovers(long listingId, Instant now) {
+        offers.byStatus(listingId, OfferStatus.ACCEPTED).forEach(row -> expire(row, now));
     }
 
     private void expire(OfferRepository.Row row, Instant now) {

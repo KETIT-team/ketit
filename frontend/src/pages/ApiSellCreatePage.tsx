@@ -8,6 +8,20 @@ import ListingEditor from '../features/sell/ListingEditor'
 import { listingWorkspace } from '../features/sell/workspace'
 import type { SellerEligibility } from '../features/sell/listingWorkspace'
 
+/**
+ * 저장한 뒤 갈 곳과 그곳에서 띄울 말.
+ *
+ * <p>등록·수정 응답은 매칭과 카드 승인까지 끝난 상태를 싣는다(`listing-api.md` §3 부수 효과 4). 기다리던
+ * 자동구매가 그 자리에서 사 가면 `SOLD`로 오는데, 그 매물은 `판매 중`이 아니라 `판매 내역`에 있다.
+ * 이미 팔린 매물의 설명만 고친 경우도 `SOLD`지만 이번에 팔린 것이 아니므로 `수정했어요`라고 한다.
+ */
+function afterSave(saved: Listing, original?: Listing): [string, { replace: true; state: { notice: string } }] {
+  const sold = saved.status === 'SOLD'
+  const notice = sold && original?.status !== 'SOLD' ? `${original ? '수정' : '등록'}하자마자 자동구매로 팔렸어요.`
+    : original ? '매물을 수정했어요.' : '판매 중 목록에 올렸어요.'
+  return [sold ? '/my/listings?view=sold' : '/my/listings', { replace: true, state: { notice } }]
+}
+
 export default function ApiSellCreatePage() {
   const { listingId } = useParams()
   const { token } = useAuth()
@@ -38,6 +52,6 @@ export default function ApiSellCreatePage() {
         두 번 읽고 `h2 → h1` 순서가 되어 계층이 뒤집힌다. */}
     {loading ? <LoadingState message="판매자 정보를 확인하고 있어요." /> : error ? <ErrorState error={error} action={<Button onClick={() => setRetry((value) => value + 1)}>다시 불러오기</Button>} /> : data && token &&
       <ListingEditor key={`${listingId ?? 'new'}-${retry}`} api={listingWorkspace} token={token} eligibility={data.eligibility} original={data.original}
-        onReload={() => setRetry((value) => value + 1)} onSaved={() => navigate('/my/listings', { replace: true, state: { notice: listingId ? '매물을 수정했어요.' : '판매 중 목록에 올렸어요.' } })} />}
+        onReload={() => setRetry((value) => value + 1)} onSaved={(saved) => navigate(...afterSave(saved, data.original))} />}
   </div>
 }

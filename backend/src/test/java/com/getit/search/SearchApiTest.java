@@ -361,6 +361,18 @@ class SearchApiTest {
                 "sellerAttestedAdjacent", "delivery", "unitPrice", "faceValue", "negotiable", "status", "version", "createdAt");
     }
 
+    /** 매물은 지하(-10층)부터 등록된다(LIST-REG-008). 필터가 보여 준 층은 그대로 골라져야 한다. */
+    @Test
+    void basementFloorOfferedAsOptionCanBeSelected() throws Exception {
+        listing(1, 56002, 30000); listing(2, 56002, 30000);
+        jdbc.sql("UPDATE listing SET floor = -1 WHERE id = 1").update();
+        mvc.perform(get("/api/search/filter-options")).andExpect(status().isOk())
+                .andExpect(values("/options/floors", "value", -1, 1))
+                .andExpect(jsonPath("$.options.floors[0].label").value("지하 1층 (B1)"));
+        mvc.perform(get("/api/search/listings").param("floors", "-1")).andExpect(status().isOk())
+                .andExpect(values("/items", "listingId", 1));
+    }
+
     @ParameterizedTest
     @CsvSource({"price,100", "maxPrice,100", "rowNo,1", "performanceId,1", "cursor,invalid"})
     void malformedSearchIs400(String key, String value) throws Exception {
@@ -370,7 +382,7 @@ class SearchApiTest {
 
     @ParameterizedTest
     @CsvSource({"limit,101", "limit,0", "limit,abc", "sort,PRICE_DESC", "time,NIGHT", "seatTypes,OTHER", "deliveryMethods,DELIVERY",
-            "maxFrontNumber,0", "quantity,-1", "floors,0", "dateFrom,2026-02-30", "adjacentOnly,1",
+            "maxFrontNumber,0", "quantity,-1", "floors,-11", "floors,100", "dateFrom,2026-02-30", "adjacentOnly,1",
             // 스키마에 있는 필드의 정수 아닌 값. 같은 필드가 값에 따라 400/422로 갈리던 결함(BE1 #8)
             "quantity,abc", "floors,1.5", "maxFrontNumber,no"})
     void invalidValueIs422(String key, String value) throws Exception {
@@ -433,6 +445,80 @@ class SearchApiTest {
         clearInvocations(jdbc);
         mvc.perform(get("/api/search/filter-options").param("seatTypes", "STANDING")).andExpect(status().isOk());
         verify(jdbc, times(6)).sql(anyString());
+    }
+
+    /** 검색은 고른 값이 아직 있는지만 확인하면 된다. 고르지 않은 축까지 세면 조회마다 매물 전체를 일곱 번 더 읽는다. */
+    @Test
+    void searchCountsOnlyTheAxesThatHaveASelection() throws Exception {
+        listing(1, 56002, 30000);
+        clearInvocations(jdbc);
+        read("/api/search/listings");
+        verify(jdbc, times(1)).sql(anyString());
+
+        clearInvocations(jdbc);
+        mvc.perform(get("/api/search/listings").param("seatGrades", "VIP").param("quantity", "2"))
+                .andExpect(values("/items", "listingId", 1));
+        verify(jdbc, times(3)).sql(anyString());
+    }
+
+    /** 옵션 집계는 조건이나 축이 쓰는 표만 붙인다. 회차는 일시·장르, 공연은 장르에만 필요하다. */
+    @Test
+    void optionsJoinOnlyTheTablesTheyRead() throws Exception {
+        listing(1, 56002, 30000);
+        clearInvocations(jdbc);
+        read("/api/search/filter-options");
+        assertThat(executedSql()).hasSize(7)
+                .satisfies(all -> assertThat(all.stream().filter(sql -> sql.contains("JOIN performance_session "))).hasSize(2))
+                .satisfies(all -> assertThat(all.stream().filter(sql -> sql.contains("JOIN performance "))).hasSize(1))
+                .noneMatch(sql -> sql.contains("JOIN listing_dutch "));
+    }
+
+    /** SRCH-OPT-005: 축마다 혼자 사라졌을 때 두 API가 같은 값을 해제하고 나머지 조건으로 다시 찾는다. */
+    @ParameterizedTest
+    @CsvSource({"dateFrom,2026-09-20", "dateTo,2026-09-01", "time,MORNING", "seatTypes,STANDING", "seatGrades,없는등급",
+        "floors,9", "zones,없는구역", "quantity,4", "deliveryMethods,SHIPPING", "genres,없는장르"})
+    void eachAxisClearsTheSameWayInBothApis(String filter, String value) throws Exception {
+        listing(1, 56002, 30000);
+        for (String path : List.of("/api/search/listings", "/api/search/filter-options")) {
+            var result = mvc.perform(get(path).param(filter, value)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.clearedSelections", hasSize(1)))
+                    .andExpect(jsonPath("$.clearedSelections[0].filter").value(filter));
+            if (path.endsWith("listings")) {
+                result.andExpect(values("/items", "listingId", 1));
+            } else {
+                result.andExpect(jsonPath("$.totalCount").value(1));
+            }
+        }
+    }
+
+    /** 옵션이 아닌 조건도 공연·더치 표를 읽는다. 어느 조건에서도 건수가 실제 목록과 같아야 한다. */
+    @ParameterizedTest
+    @CsvSource({"maxUnitPrice,20000,2", "viewerAge,10,2 1", "keyword,다른 공연장,3", "dateFrom,2026-09-13,3",
+        "genres,뮤지컬,3", "quantity,2,2 1 3"})
+    void optionCountsMatchTheListForEveryKindOfCondition(String filter, String value, String expected) throws Exception {
+        listing(1, 56002, 30000); listing(2, 56002, 30000); listing(3, 56004, 30000);
+        jdbc.sql("UPDATE listing SET type = 'DUTCH', price = NULL WHERE id = 2").update();
+        jdbc.sql("""
+                INSERT INTO listing_dutch (listing_id,start_price,floor_price,step_amount,step_interval_sec,started_at)
+                VALUES (2,30000,10000,10000,60,TIMESTAMPADD(HOUR,-1,UTC_TIMESTAMP(6)))
+                """).update();
+        jdbc.sql("UPDATE performance SET min_age_months = 228 WHERE id = 56002").update();
+        // 더치 2번은 한 시간 전에 시작해 최저가 10,000원까지 내려왔다.
+        Object[] ids = expected.split(" ");
+        mvc.perform(get("/api/search/listings").param(filter, value))
+                .andExpect(status().isOk()).andExpect(values("/items", "listingId", ids));
+        mvc.perform(get("/api/search/filter-options").param(filter, value))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(ids.length));
+    }
+
+    /** 거래방식 배열에 같은 값이 두 번 들어 있어도 매물은 한 건이다. */
+    @Test
+    void duplicatedDeliveryValueCountsTheListingOnce() throws Exception {
+        listing(1, 56002, 30000);
+        jdbc.sql("UPDATE listing SET delivery = '[\"PIN\",\"PIN\"]' WHERE id = 1").update();
+        mvc.perform(get("/api/search/filter-options")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.options.deliveryMethods", hasSize(1)))
+                .andExpect(jsonPath("$.options.deliveryMethods[0].count").value(1));
     }
 
     @Test
@@ -515,6 +601,12 @@ class SearchApiTest {
                 .andExpect(values("/items", "listingId", 1));
         mvc.perform(get("/api/search/listings").param("genres", "가".repeat(51)))
                 .andExpect(status().isUnprocessableContent());
+    }
+
+    private List<String> executedSql() {
+        var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc, org.mockito.Mockito.atLeastOnce()).sql(sql.capture());
+        return sql.getAllValues();
     }
 
     private void listing(long id, long session, int price) {

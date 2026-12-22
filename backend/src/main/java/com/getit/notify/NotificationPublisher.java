@@ -168,6 +168,7 @@ public class NotificationPublisher implements com.getit.contract.NotificationSer
                     clip(title, TITLE_MAX), clip(body, BODY_MAX), clippedPath) == 1) {
                 return;
             }
+            // 대기 중인 줄이 없거나, 조회한 뒤 발송이 끝나 사라졌다. 새로 만든다.
         }
         // 합치기 키가 있는 줄은 창이 끝난 뒤에 나간다(§6.5). 갱신은 이 시각을 미루지 않는다.
         Instant firstAttemptAt = dedupKey == null ? now : now.plus(properties.chatCoalesceWindow());

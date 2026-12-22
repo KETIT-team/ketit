@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import { catalogApi } from '../api/catalog'
@@ -9,9 +9,11 @@ import ApiAgentListPage from './ApiAgentListPage'
 
 vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ token: 'access-token' }) }))
 
+// 진행 중인 자동구매의 만료는 언제나 앞으로 올 시각이다. 날짜를 박아 두면 그날이 지난 뒤로
+// 카드가 `만료됨`을 그려 탭 구분 테스트가 깨진다.
 const agent: AutomaticPurchase = {
   id: 41, performanceId: 214, sessionId: null, maxUnitPrice: 90000, quantity: 1, paymentMethodId: 9,
-  expiresAt: '2026-09-30T20:00:00+09:00', status: 'ACTIVE', version: 0, seatType: null, seatGrades: [],
+  expiresAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString(), status: 'ACTIVE', version: 0, seatType: null, seatGrades: [],
   minFloor: null, maxFloor: null, zones: [], minRowNo: null, maxRowNo: null, minFrontNumber: null, maxFrontNumber: null, adjacentOnly: false, deliveryMethods: [], minSellerReviewScore: null,
   createdAt: '2026-09-20T10:00:00+09:00', orderId: null, sourceAgentId: null,
 }
@@ -86,14 +88,23 @@ describe('ApiAgentListPage 1시간 연장', () => {
 
 describe('ApiAgentListPage 재등록 실패 안내', () => {
   it('재등록이 결제수단 때문에 거절되면 이유와 갈 곳을 보여준다', async () => {
-    vi.spyOn(tradeApi, 'recreateAutomaticPurchase')
-      .mockRejectedValue(new ApiError(409, 'PAYMENT_METHOD_INVALID', 'nope'))
-    await renderWith('PAYMENT_FAILED')
-    await userEvent.click(screen.getByRole('button', { name: /이전 기록/ }))
-    await userEvent.click(screen.getByRole('button', { name: '같은 조건으로 다시 등록' }))
+    const scrollIntoView = vi.fn()
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    try {
+      vi.spyOn(tradeApi, 'recreateAutomaticPurchase')
+        .mockRejectedValue(new ApiError(409, 'PAYMENT_METHOD_INVALID', 'nope'))
+      await renderWith('PAYMENT_FAILED')
+      await userEvent.click(screen.getByRole('button', { name: /이전 기록/ }))
+      await userEvent.click(screen.getByRole('button', { name: '같은 조건으로 다시 등록' }))
 
-    expect(await screen.findByText(/결제수단을 등록하거나 교체한 뒤/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '결제수단 관리로 가기' })).toHaveAttribute('href', '/my/payments')
+      expect(await screen.findByText(/결제수단을 등록하거나 교체한 뒤/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: '결제수단 관리로 가기' })).toHaveAttribute('href', '/my/payments')
+      expect(scrollIntoView.mock.contexts[0]).toContainElement(screen.getByRole('alert'))
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
   })
 
   // 원본이 끝났어도 같은 공연에 진행 중인 다른 자동구매가 있으면 409다(AP-REG-010).
@@ -126,6 +137,82 @@ describe('ApiAgentListPage 재등록 성공', () => {
       expect(screen.getByRole('button', { name: /진행 중/ })).toHaveAttribute('aria-pressed', 'true')
       expect(screen.getByRole('button', { name: /이전 기록/ })).toHaveAttribute('aria-pressed', 'false')
     })
+  })
+
+  it('다시 등록하자마자 결제됐으면 그 주문으로 옮긴다', async () => {
+    vi.spyOn(tradeApi, 'recreateAutomaticPurchase').mockResolvedValue({ ...agent, id: 99, status: 'DONE', orderId: 33 } as never)
+    vi.spyOn(tradeApi, 'automaticPurchases').mockResolvedValue({ items: [{ ...agent, status: 'EXPIRED' }], nextCursor: null, hasNext: false })
+    vi.spyOn(catalogApi, 'performance').mockResolvedValue({ id: 214, title: '레미제라블 내한공연' } as Awaited<ReturnType<typeof catalogApi.performance>>)
+    const router = createMemoryRouter([
+      { path: '/agents', element: <ApiAgentListPage /> },
+      { path: '/trade/:orderId', element: <p>주문 상세</p> },
+    ], { initialEntries: ['/agents?sub=ended'] })
+    render(<RouterProvider router={router} />)
+    await userEvent.click(await screen.findByRole('button', { name: '같은 조건으로 다시 등록' }))
+
+    expect(await screen.findByText('주문 상세')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/trade/33')
+    expect(router.state.location.state).toEqual({ notice: '조건에 맞는 티켓이 있어 바로 결제했어요.' })
+  })
+
+  it('다시 등록하자마자 결제가 실패했으면 이유가 있는 이전 기록에 남는다', async () => {
+    vi.spyOn(tradeApi, 'recreateAutomaticPurchase').mockResolvedValue({ ...agent, id: 99, status: 'PAYMENT_FAILED' } as never)
+    await renderWith('PAYMENT_FAILED')
+    await userEvent.click(screen.getByRole('button', { name: /이전 기록/ }))
+    await userEvent.click(screen.getByRole('button', { name: '같은 조건으로 다시 등록' }))
+
+    expect(await screen.findByText(/티켓을 찾았지만 구매하지 못했어요/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /이전 기록/ })).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+// 재등록도 만료를 `min(now + 24h, 마지막 회차 시작)` 안에서 요청 시각 기준으로 검증한다(trade-api.md recreate,
+// AP-REG-003). 지난 공연에서 `지금 + 1시간`을 보내면 몇 번을 눌러도 422라, 누르면 반드시 실패하는 버튼이 된다.
+describe('ApiAgentListPage 재등록 만료 상한', () => {
+  function renderEnded(item: Partial<AutomaticPurchase>, sessions: { id: number; startsAt: string }[]) {
+    vi.spyOn(catalogApi, 'sessions').mockResolvedValue({ items: sessions, nextCursor: null, hasNext: false } as never)
+    vi.spyOn(tradeApi, 'automaticPurchases').mockResolvedValue({ items: [{ ...agent, status: 'EXPIRED', ...item }], nextCursor: null, hasNext: false })
+    vi.spyOn(catalogApi, 'performance').mockResolvedValue({ id: 214, title: '레미제라블 내한공연' } as never)
+    render(<MemoryRouter initialEntries={['/agents?sub=ended']}><ApiAgentListPage /></MemoryRouter>)
+  }
+
+  it('마지막 회차가 시작한 공연은 재등록 버튼 대신 이유를 적는다', async () => {
+    renderEnded({}, [{ id: 1, startsAt: new Date(Date.now() - 60 * 60_000).toISOString() }])
+    expect(await screen.findByText('마지막 회차가 시작해 다시 등록할 수 없어요')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '같은 조건으로 다시 등록' })).not.toBeInTheDocument()
+  })
+
+  it('고른 회차가 시작했으면 뒤 회차가 남아도 재등록 버튼을 그리지 않는다', async () => {
+    renderEnded({ sessionId: 1 }, [
+      { id: 1, startsAt: new Date(Date.now() - 10 * 60_000).toISOString() },
+      { id: 2, startsAt: new Date(Date.now() + 26 * 60 * 60_000).toISOString() },
+    ])
+    expect(await screen.findByText('고른 회차가 시작해 다시 등록할 수 없어요')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '같은 조건으로 다시 등록' })).not.toBeInTheDocument()
+  })
+
+  it('마지막 회차가 한 시간 안이면 그 시각까지만 걸어 보낸다', async () => {
+    const final = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 30 * 60_000).toISOString()
+    const recreate = vi.spyOn(tradeApi, 'recreateAutomaticPurchase').mockResolvedValue({ ...agent, id: 99, status: 'ACTIVE' } as never)
+    renderEnded({}, [{ id: 1, startsAt: final }])
+    await userEvent.click(await screen.findByRole('button', { name: '같은 조건으로 다시 등록' }))
+    await waitFor(() => expect(recreate).toHaveBeenCalledOnce())
+    expect((recreate.mock.calls[0][2] as { expiresAt: string }).expiresAt).toBe(final)
+  })
+})
+
+// 목록은 최신 등록순 20건씩이다(trade-api.md). 첫 페이지만 받으면 오래전에 걸어 둔 진행 중 자동구매가 탭에서
+// 사라져 취소·연장할 길이 없다.
+describe('ApiAgentListPage 여러 페이지', () => {
+  it('다음 페이지에 있는 진행 중 자동구매도 진행 중 탭에 보인다', async () => {
+    const list = vi.spyOn(tradeApi, 'automaticPurchases')
+      .mockResolvedValueOnce({ items: [{ ...agent, id: 50, status: 'EXPIRED' }], nextCursor: 'c1', hasNext: true })
+      .mockResolvedValueOnce({ items: [{ ...agent, id: 41, status: 'ACTIVE' }], nextCursor: null, hasNext: false })
+    vi.spyOn(catalogApi, 'performance').mockResolvedValue({ id: 214, title: '레미제라블 내한공연' } as never)
+    render(<MemoryRouter><ApiAgentListPage /></MemoryRouter>)
+
+    expect(await screen.findByRole('button', { name: '레미제라블 내한공연 1시간 연장' })).toBeInTheDocument()
+    expect(list).toHaveBeenNthCalledWith(2, 'access-token', 'c1', { limit: 100 })
   })
 })
 

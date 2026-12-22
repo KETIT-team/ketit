@@ -1,6 +1,7 @@
 package com.getit.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -12,6 +13,15 @@ import com.getit.common.security.Role;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,7 +33,10 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 휴대전화 인증 두 엔드포인트의 계약. 정본은 docs/api/account-api.md §3이다.
@@ -47,6 +60,7 @@ class PhoneVerificationApiTest {
     private static final String DOMAIN = "@phonemo.test";
     private static final long OWNER = 7101L;
     private static final long OTHER = 7102L;
+    private static final String PASSWORD = "phone-owner-pw1";
 
     @Autowired
     private MockMvc mockMvc;
@@ -58,6 +72,10 @@ class PhoneVerificationApiTest {
     private JdbcClient jdbcClient;
     @Autowired
     private JwtTokenService tokenService;
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private String ownerToken;
     private String otherToken;
@@ -80,8 +98,9 @@ class PhoneVerificationApiTest {
     private void insertUser(long id, String email) {
         jdbcClient.sql("""
                 INSERT INTO `user` (id, email, password_hash, nickname, created_at, updated_at)
-                VALUES (:id, :email, '$2a$10$notusedinthistest', :nickname, NOW(6), NOW(6))
-                """).param("id", id).param("email", email).param("nickname", "인증" + id).update();
+                VALUES (:id, :email, :hash, :nickname, NOW(6), NOW(6))
+                """).param("id", id).param("email", email).param("hash", passwordEncoder.encode(PASSWORD))
+                .param("nickname", "인증" + id).update();
     }
 
     /** 그 회원이 그 번호를 인증한 상태로 만든다. */
@@ -113,14 +132,22 @@ class PhoneVerificationApiTest {
                 .andReturn().getResponse().getContentAsString();
     }
 
+    /** CHANGE는 현재 비밀번호를 함께 보낸다(ACC-PHONE-006). 다른 목적에는 싣지 않는다. */
     private MockHttpServletRequestBuilder issueRequest(String token, String phone,
             VerificationPurpose purpose, IssueChannel channel) {
+        return issueRequest(token, phone, purpose, channel,
+                purpose == VerificationPurpose.CHANGE ? PASSWORD : null);
+    }
+
+    private MockHttpServletRequestBuilder issueRequest(String token, String phone,
+            VerificationPurpose purpose, IssueChannel channel, String currentPassword) {
         String channelField = channel == null ? "" : ",\"channel\":\"%s\"".formatted(channel.name());
+        String passwordField = currentPassword == null ? "" : ",\"currentPassword\":\"%s\"".formatted(currentPassword);
         MockHttpServletRequestBuilder builder = post("/api/phone-verifications")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"phoneNumber":"%s","purpose":"%s"%s}"""
-                        .formatted(phone, purpose.name(), channelField));
+                        {"phoneNumber":"%s","purpose":"%s"%s%s}"""
+                        .formatted(phone, purpose.name(), channelField, passwordField));
         return token == null ? builder : builder.header("Authorization", "Bearer " + token);
     }
 
@@ -210,6 +237,21 @@ class PhoneVerificationApiTest {
     }
 
     @Test
+    @DisplayName("제공자가 답하지 않으면 503이고, 다시 누르면 같은 코드로 확인된다")
+    void checkCanBeRetriedAfterProviderFailure() throws Exception {
+        String issued = issue(PHONE, VerificationPurpose.SIGNUP, null);
+        long id = ((Number) JsonPath.read(issued, "$.id")).longValue();
+        String code = codeOf(issued);
+        stub().deliver(PHONE, code);
+        stub().failNextLookup();
+
+        mockMvc.perform(checkRequest(null, id, code)).andExpect(status().isServiceUnavailable());
+
+        mockMvc.perform(checkRequest(null, id, code))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.verified").value(true));
+    }
+
+    @Test
     @DisplayName("확인 상한을 넘기면 429다 — 제공자 호출 예산을 서버가 지킨다")
     void checkIsCapped() throws Exception {
         String body = issue(PHONE, VerificationPurpose.SIGNUP, null);
@@ -237,6 +279,31 @@ class PhoneVerificationApiTest {
                         .content("""
                                 {"phoneNumber":"%s","purpose":"SIGNUP"}""".formatted(PHONE)))
                 .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    @DisplayName("발급을 한꺼번에 보내도 3분에 3건까지만 나간다 (ACC-PHONE-002)")
+    void simultaneousIssuesAreRateLimited() throws Exception {
+        int requests = 10;
+        List<Integer> statuses = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(requests)) {
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<Integer>> sent = new ArrayList<>();
+            for (int i = 0; i < requests; i++) {
+                sent.add(pool.submit(() -> {
+                    go.await();
+                    return mockMvc.perform(issueRequest(null, PHONE, VerificationPurpose.SIGNUP, null))
+                            .andReturn().getResponse().getStatus();
+                }));
+            }
+            go.countDown();
+            for (Future<Integer> request : sent) {
+                statuses.add(request.get(20, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(statuses.stream().filter(status -> status == 201)).hasSize(3);
+        assertThat(statuses.stream().filter(status -> status == 429)).hasSize(requests - 3);
     }
 
     @Test
@@ -293,6 +360,43 @@ class PhoneVerificationApiTest {
                 .isEqualTo(JsonPath.<Object>read(free, "$.qrCode"));
     }
 
+    /**
+     * 상한은 티켓당 추측 10회다(ACC-PHONE-002). 읽고-더해-쓰기를 잠금 없이 하면 동시에 들어온 시도들이 같은
+     * check_count를 읽어 증가가 사라지고, 상한이 세는 수보다 더 많은 코드가 대조된다.
+     */
+    @Test
+    @DisplayName("동시에 들어온 틀린 코드도 티켓당 10번만 대조되고 check_count가 그 수와 같다")
+    void concurrentWrongCodesRespectCheckCap() throws Exception {
+        long id = idOf(issue(PHONE, VerificationPurpose.SIGNUP, null));
+        int attempts = 30;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(attempts);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < attempts; i++) {
+                String guess = "GETIT %06d".formatted(i);
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return mockMvc.perform(checkRequest(null, id, guess)).andReturn().getResponse().getStatus();
+                }));
+            }
+            start.countDown();
+            int forbidden = 0;
+            for (java.util.concurrent.Future<Integer> result : results) {
+                int status = result.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(status).isIn(403, 429);
+                if (status == 403) {
+                    forbidden++;
+                }
+            }
+            assertThat(forbidden).isEqualTo(PhoneVerificationService.MAX_CHECKS);
+            assertThat(verificationRepository.findById(id).orElseThrow().getCheckCount())
+                    .isEqualTo(PhoneVerificationService.MAX_CHECKS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     @Test
     @DisplayName("CHANGE 발급은 토큰이 없으면 401이다")
     void changeRequiresToken() throws Exception {
@@ -303,6 +407,40 @@ class PhoneVerificationApiTest {
                 .andExpect(status().isUnauthorized());
     }
     // ---- CHANGE — 회원 행을 쓰는 유일한 경로 ---------------------------------
+
+    /**
+     * 번호는 비밀번호를 되찾는 유일한 수단이다(ACC-AUTH-008). 액세스 토큰만으로 번호를 바꿀 수 있으면
+     * 훔친 토큰(만료까지 24시간, ACC-AUTH-005)이 번호 교체 → 재설정을 거쳐 영구 탈취가 된다.
+     */
+    @Test
+    @DisplayName("CHANGE 발급은 현재 비밀번호가 없거나 틀리면 422이고 인증 건을 만들지 않는다")
+    void changeRequiresCurrentPassword() throws Exception {
+        mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, null))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field=='currentPassword' && @.code=='CURRENT_PASSWORD_REQUIRED')]").exists());
+        mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, "not-my-password"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field=='currentPassword' && @.code=='CURRENT_PASSWORD_MISMATCH')]").exists());
+
+        assertThat(verificationRepository.findAll().stream()
+                .filter(v -> v.getPhoneNumber().equals(PHONE))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("CHANGE의 비밀번호 대조는 로그인과 같은 시도 상한을 쓴다 — 토큰으로 비밀번호를 무한정 맞혀 보지 못한다")
+    void changePasswordGuessesShareLoginLimit() throws Exception {
+        RequestPostProcessor attacker = request -> {
+            request.setRemoteAddr("203.0.113.77");
+            return request;
+        };
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, "guess-" + i).with(attacker))
+                    .andExpect(status().isUnprocessableEntity());
+        }
+        mockMvc.perform(issueRequest(ownerToken, PHONE, VerificationPurpose.CHANGE, null, PASSWORD).with(attacker))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+    }
 
     @Test
     @DisplayName("CHANGE 확인은 본인만 할 수 있다 — 남의 건이면 403이다")
@@ -348,6 +486,24 @@ class PhoneVerificationApiTest {
 
         assertThat(phoneNumberOf(OWNER)).isNull();
         assertThat(phoneVerifiedAtOf(OWNER)).isNull();
+        assertThat(verificationRepository.findById(id).orElseThrow().isVerified()).isFalse();
+    }
+
+    @Test
+    @DisplayName("다른 계정이 같은 번호를 동시에 인증하면 교체는 409이고 번호는 한 계정에만 남는다 (ACC-PHONE-003)")
+    void changeLosesToConcurrentPhoneVerification() throws Exception {
+        String body = issue(ownerToken, PHONE, VerificationPurpose.CHANGE, null);
+        long id = idOf(body);
+        stub().deliver(PHONE, JsonPath.read(body, "$.code"));
+
+        int status = statusWhileRivalVerifies(
+                () -> markVerified(OTHER, PHONE),
+                () -> mockMvc.perform(checkRequest(ownerToken, id, codeOf(body)))
+                        .andReturn().getResponse().getStatus());
+
+        assertThat(status).isEqualTo(409);
+        assertThat(verifiedAccountsWith(PHONE)).isEqualTo(1);
+        assertThat(phoneNumberOf(OWNER)).isNull();
         assertThat(verificationRepository.findById(id).orElseThrow().isVerified()).isFalse();
     }
 
@@ -418,5 +574,38 @@ class PhoneVerificationApiTest {
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
 
         assertThat(stub().existsCalls()).isZero();
+    }
+
+    /**
+     * 다른 계정이 같은 번호를 인증하고 <b>아직 커밋하지 않은 동안</b> 요청을 보낸다. 일반 조회로는 그 행이 보이지
+     * 않으므로 앞의 중복 검사는 지나가고, 유니크 인덱스에서 기다리다 커밋된 뒤 거절돼야 한다.
+     */
+    private int statusWhileRivalVerifies(Runnable rivalVerifies, Callable<Integer> request) throws Exception {
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<Integer> status = transactionTemplate.execute(tx -> {
+                rivalVerifies.run();
+                Future<Integer> sent = pool.submit(request);
+                await().atMost(Duration.ofSeconds(10)).until(() -> sent.isDone() || waitingOnUser() > 0);
+                return sent;
+            });
+            return status.get(20, TimeUnit.SECONDS);
+        }
+    }
+
+    private int waitingOnUser() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'user'
+                        """)
+                .query(Integer.class).single();
+    }
+
+    private long verifiedAccountsWith(String phone) {
+        return jdbcClient.sql(
+                        "SELECT COUNT(*) FROM `user` WHERE phone_number = :p AND phone_verified_at IS NOT NULL")
+                .param("p", phone).query(Long.class).single();
     }
 }

@@ -525,7 +525,7 @@ public class SearchChatService {
             chips.add(new Chip("seatGrades", f.seatGrades(), "등급 " + join(f.seatGrades(), g -> g), "slot"));
         }
         if (!f.floors().isEmpty()) {
-            chips.add(new Chip("floors", f.floors(), join(f.floors(), n -> n + "층"), "slot"));
+            chips.add(new Chip("floors", f.floors(), join(f.floors(), SearchService::floorLabel), "slot"));
         }
         if (!f.zones().isEmpty()) {
             chips.add(new Chip("zones", f.zones(), "구역 " + join(f.zones(), z -> z), "slot"));

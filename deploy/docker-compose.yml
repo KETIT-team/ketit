@@ -18,6 +18,7 @@
 #   HTTP_PORT    호스트 80  포트 (기본 80)
 #   HTTPS_PORT   호스트 443 포트 (기본 443)
 #   HTTPS_SUFFIX HTTP→HTTPS 리다이렉트에 붙일 포트 접미어 (운영 빈 값, 개발 ":8443")
+#   BACKUP_DIR   백업을 둘 호스트 폴더 (기본 ./backup-data)
 #
 # 프론트엔드는 이미지로 굽지 않는다. 빌드된 dist를 ./web에 두고 nginx가 그대로 서빙한다.
 services:
@@ -111,6 +112,35 @@ services:
       # 설계 §2를 기동에도 적용한다 — 브로커 없이 떠도 아웃박스에 쌓였다가 브로커가 오면 이어서 나간다.
       rabbitmq:
         condition: service_started
+
+  # 매일 한 번, 그리고 배포 직전마다 DB와 업로드 파일을 백업한다. 되돌리는 순서는 backup/README.md.
+  backup:
+    # mysql과 같은 버전이어야 한다. 이 안의 mysqldump로 뜨고 mysqld로 되살려 본다.
+    image: mysql:8.4
+    container_name: ${STACK:-getit}-backup
+    restart: unless-stopped
+    init: true
+    entrypoint: ["bash", "/backup/backup.sh"]
+    command: ["watch"]
+    environment:
+      DB_HOST: mysql
+      DB_NAME: ${DB_NAME}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      # 백업 이름과 새벽 4시의 기준. 이 이미지에는 시간대 자료가 없을 수 있어 숫자로 적는다.
+      TZ: KST-9
+    volumes:
+      - ./backup:/backup:ro
+      # 볼륨이 아니라 호스트 폴더에 둔다. 볼륨을 지우거나 프로젝트 이름을 잘못 줘도 백업은 남는다.
+      - ${BACKUP_DIR:-./backup-data}:/backups
+      - app-data:/data
+    healthcheck:
+      test: ["CMD", "bash", "/backup/backup.sh", "healthy"]
+      interval: 5m
+      start_period: 10m
+    depends_on:
+      mysql:
+        condition: service_healthy
 
   nginx:
     image: nginx:1.27-alpine

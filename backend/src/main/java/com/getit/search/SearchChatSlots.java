@@ -1,5 +1,8 @@
 package com.getit.search;
 
+import static com.getit.listing.ListingValidator.MAX_FLOOR;
+import static com.getit.listing.ListingValidator.MIN_FLOOR;
+
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,7 +34,7 @@ record SearchChatSlots(String performanceQuery, LocalDate dateFrom, LocalDate da
         if (!json.get("adjacentOnly").isBoolean()) throw invalid();
         return new SearchChatSlots(string(json.get("performanceQuery"), 100, null), from, to,
                 string(json.get("time"), 100, TIMES), strings(json.get("seatTypes"), 30, SEATS),
-                strings(json.get("seatGrades"), 30, null), integers(json.get("floors")),
+                strings(json.get("seatGrades"), 30, null), floors(json.get("floors")),
                 strings(json.get("zones"), 30, null), integer(json.get("maxFrontNumber")),
                 integer(json.get("quantity")), json.get("adjacentOnly").asBoolean(),
                 strings(json.get("deliveryMethods"), 30, DELIVERY),
@@ -67,14 +70,17 @@ record SearchChatSlots(String performanceQuery, LocalDate dateFrom, LocalDate da
     }
 
     private static Integer integer(JsonNode node) {
-        if (node.isNull()) return null;
-        if (!node.isIntegralNumber() || !node.canConvertToInt() || node.asInt() < 1) throw invalid();
+        return node.isNull() ? null : integer(node, 1, Integer.MAX_VALUE);
+    }
+
+    private static int integer(JsonNode node, int min, int max) {
+        if (!node.isIntegralNumber() || !node.canConvertToInt() || node.asInt() < min || node.asInt() > max) throw invalid();
         return node.asInt();
     }
 
-    private static List<Integer> integers(JsonNode node) {
-        if (!node.isArray() || node.valueStream().anyMatch(JsonNode::isNull)) throw invalid();
-        return node.valueStream().map(SearchChatSlots::integer).distinct().toList();
+    private static List<Integer> floors(JsonNode node) {
+        if (!node.isArray()) throw invalid();
+        return node.valueStream().map(v -> integer(v, MIN_FLOOR, MAX_FLOOR)).distinct().toList();
     }
 
     private static LocalDate date(JsonNode node) {
@@ -99,7 +105,7 @@ record SearchChatSlots(String performanceQuery, LocalDate dateFrom, LocalDate da
         p.put("time", Map.of("anyOf", List.of(Map.of("type", "string", "enum", TIMES.stream().sorted().toList()), Map.of("type", "null"))));
         p.put("seatTypes", array(Map.of("type", "string", "enum", SEATS.stream().sorted().toList())));
         p.put("seatGrades", array(Map.of("type", "string", "minLength", 1, "maxLength", 30)));
-        p.put("floors", array(Map.of("type", "integer", "minimum", 1)));
+        p.put("floors", array(Map.of("type", "integer", "minimum", MIN_FLOOR, "maximum", MAX_FLOOR)));
         p.put("zones", array(Map.of("type", "string", "minLength", 1, "maxLength", 30)));
         p.put("maxFrontNumber", Map.of("type", List.of("integer", "null"), "minimum", 1));
         p.put("quantity", Map.of("type", List.of("integer", "null"), "minimum", 1));

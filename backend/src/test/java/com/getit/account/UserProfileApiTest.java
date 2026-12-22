@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -61,6 +62,7 @@ class UserProfileApiTest {
         insertUser(ADMIN, "admin" + DOMAIN, "관리자");
         sellerToken = tokenService.issueAccessToken(SELLER, Role.USER);
         buyerToken = tokenService.issueAccessToken(BUYER, Role.USER);
+        TestAdmins.grant(jdbcClient, ADMIN);
         adminToken = tokenService.issueAccessToken(ADMIN, Role.ADMIN);
     }
 
@@ -191,6 +193,18 @@ class UserProfileApiTest {
                 .andExpect(jsonPath("$.version").value(0));
 
         assertThat(nicknameOf(SELLER)).isEqualTo("박판매");
+    }
+
+    @Test
+    @DisplayName("내 닉네임의 대소문자만 바꾸는 것은 중복이 아니다 (ACC-PROF-002)")
+    void changingOnlyLetterCaseOfOwnNicknameIsNotDuplicate() throws Exception {
+        // 닉네임 콜레이션은 대소문자를 구분하지 않아 자기 행이 "이미 쓰는 닉네임"으로 잡힌다.
+        jdbcClient.sql("UPDATE `user` SET nickname = 'EncoreFan' WHERE id = :id").param("id", SELLER).update();
+
+        mockMvc.perform(patchProfile(sellerToken, "{\"nickname\":\"encorefan\",\"version\":0}"))
+                .andExpect(status().isOk());
+
+        assertThat(nicknameOf(SELLER)).isEqualTo("encorefan");
     }
 
     @Test

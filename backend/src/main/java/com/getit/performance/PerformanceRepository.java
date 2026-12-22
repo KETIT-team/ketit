@@ -13,7 +13,7 @@ import org.springframework.data.repository.query.Param;
 /**
  * {@code performance} 저장소.
  *
- * <p>사용자 요청 경로에서는 읽기만 한다. 쓰기는 KOPIS 주간 적재 배치가 소유한다
+ * <p>사용자 요청 경로에서는 읽기만 한다. 쓰기는 KOPIS 야간 적재 배치가 소유한다
  * ({@code PERF-BATCH-001}).
  */
 public interface PerformanceRepository extends JpaRepository<Performance, Long> {
@@ -97,7 +97,7 @@ public interface PerformanceRepository extends JpaRepository<Performance, Long> 
     @Query("""
             SELECT p
             FROM Performance p
-            WHERE (:q IS NULL OR LOWER(p.title) LIKE LOWER(CONCAT('%', :q, '%')))
+            WHERE (:q IS NULL OR LOWER(p.title) LIKE LOWER(CONCAT('%', :q, '%')) ESCAPE '!')
               AND (:genre IS NULL OR p.genre = :genre)
               AND (:startsFrom IS NULL OR p.endsOn >= :startsFrom)
               AND (:startsTo IS NULL OR p.startsOn <= :startsTo)

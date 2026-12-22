@@ -2,7 +2,7 @@
 
 GETIT은 티켓 중고거래 플랫폼이다. 일반거래·더치옥션·조건 기반 자동결제(예약구매)·조건 검색 챗봇 네 가지를 6주 팀 프로젝트 범위에서 다루며, 거래 모델은 에스크로다(카드 승인 → 판매자 전달 → 구매자 인수 → 구매확정 → 판매자 계좌 정산). `docs/`의 문서 집합은 그 설계를 구현 가능한 수준까지 내린 결과물이다. 모든 문서는 `docs/superpowers/specs/2026-08-25-getit-design.md` 한 편에서 파생됐고, 기능 요구사항 정의서 → ERD → API 명세 → 시퀀스 다이어그램 순으로 서로를 참조한다.
 
-**오늘(2026-09-26) 기준 규모: 요구사항 문서 7개 / 요구사항 304개, API 엔드포인트 113개, ERD 엔터티 34개, 시퀀스 다이어그램 15개.**
+**2026-12-22 기준 규모: 요구사항 문서 7개 / 요구사항 314개, API 엔드포인트 122개, ERD 엔터티 37개, 시퀀스 다이어그램 15개.**
 
 ## 문서 지도
 
@@ -11,13 +11,13 @@ GETIT은 티켓 중고거래 플랫폼이다. 일반거래·더치옥션·조건
 | [`superpowers/specs/2026-08-25-getit-design.md`](superpowers/specs/2026-08-25-getit-design.md) | 전체 설계 원본. 전제·아키텍처·거래 모델·상태머신·수수료·테스트 전략 | 처음 합류했을 때, 그리고 "왜 이렇게 설계했나"를 알아야 할 때 |
 | [`requirements/automatic-purchase-requirements.md`](requirements/automatic-purchase-requirements.md) | 자동구매(예약구매) 요구사항 51개 `AP-*`. 상태 어휘, 매칭·카드결제·복구·알림·정산 연계 | 자동구매 관련 어떤 작업이든. 상태 어휘의 정본 |
 | [`requirements/escrow-order-requirements.md`](requirements/escrow-order-requirements.md) | 주문 생명주기와 수동구매·제안가 결제 요구사항 36개 `ESCROW-*`, 분쟁, 금액 계산, 취소 페널티·포인트 | 주문 상태 전이, 분쟁, 에스크로 금액, 판매자 취소 페널티. **HTTP 오류코드 관례(§1.2)도 여기** |
-| [`requirements/account-requirements.md`](requirements/account-requirements.md) | 회원·인증·프로필·리뷰·알림함·판매자 제재 요구사항 45개 `ACC-*` | 로그인, 휴대전화 인증, 신뢰점수, 제재 표시 |
+| [`requirements/account-requirements.md`](requirements/account-requirements.md) | 회원·인증·프로필·리뷰·알림함·판매자 제재 요구사항 47개 `ACC-*` | 로그인, 휴대전화 인증, 신뢰점수, 제재 표시 |
 | [`requirements/listing-requirements.md`](requirements/listing-requirements.md) | 매물 등록·수정·좌석·배송·더치옥션·홈 DUTCH·홈 최신 매물·티켓 OCR 자동 채움 요구사항 44개 `LIST-*`(등록에는 판매자 인증 계좌가 필요하다) | 매물 등록 폼, 매물 상태 전이, 더치 가격·홈 노출 규칙, OCR 자동 채움 |
-| [`requirements/offer-chat-requirements.md`](requirements/offer-chat-requirements.md) | 채팅방·가격제안·10분 예약 요구사항 31개 `OFFER-*`. 채팅방은 결제(주문 생성) 시점에만 만들어진다 — 결제 전 협상은 가격제안만으로 한다(2026-09-01 개정) | 채팅, 가격제안, 수락 후 결제 권한 |
+| [`requirements/offer-chat-requirements.md`](requirements/offer-chat-requirements.md) | 채팅방·가격제안·10분 예약 요구사항 32개 `OFFER-*`. 채팅방은 결제(주문 생성) 시점에만 만들어진다 — 결제 전 협상은 가격제안만으로 한다(2026-09-01 개정) | 채팅, 가격제안, 수락 후 결제 권한 |
 | [`requirements/search-requirements.md`](requirements/search-requirements.md) | 검색 필터·정렬·검색 챗봇 요구사항 44개 `SRCH-*`. 줄거리·분위기 주제를 공연 집합으로 해석하는 규칙 포함(2026-09-25) | 검색 화면, 필터 조합, 챗봇 |
 | [`requirements/performance-catalog-requirements.md`](requirements/performance-catalog-requirements.md) | 공연·회차 카탈로그, KOPIS 야간 적재, 정가 검증, 공연 탐색·공식 구역·포스터 이미지 전달·소개 이미지 줄거리 요구사항 60개 `PERF-*` | 공연 탐색·회차 선택·정가 상한 |
-| [`erd/getit-erd.md`](erd/getit-erd.md) | 플랫폼 스키마 전체. 엔터티 34개의 컬럼·제약·인덱스·상태 전이표(포인트·취소 페널티 포함) | 테이블/엔티티/마이그레이션을 만들 때. 컬럼 이름의 유일한 정본 |
-| [`api/trade-api.md`](api/trade-api.md) | 결제수단·연결계좌·에이전트·주문·관리자 엔드포인트 29개 + **공통 규약(§1)** | 자동구매 API. 인증·페이지네이션·`version`·`Idempotency-Key`·오류 형태의 정본 |
+| [`erd/getit-erd.md`](erd/getit-erd.md) | 플랫폼 스키마 전체. 엔터티 37개의 컬럼·제약·인덱스·상태 전이표(포인트·취소 페널티 포함) | 테이블/엔티티/마이그레이션을 만들 때. 컬럼 이름의 유일한 정본 |
+| [`api/trade-api.md`](api/trade-api.md) | 결제수단·연결계좌·에이전트·주문·관리자 엔드포인트 34개 + **공통 규약(§1)** | 자동구매 API. 인증·페이지네이션·`version`·`Idempotency-Key`·오류 형태의 정본 |
 | [`api/account-api.md`](api/account-api.md) | 계정·프로필·리뷰·알림·포인트 내역·웹 푸시 구독 엔드포인트 29개 | 회원 관련 API |
 | [`api/offer-chat-api.md`](api/offer-chat-api.md) | 채팅·가격제안 엔드포인트 13개(채팅방 개설 엔드포인트 없음 — 방은 결제 시 서버가 만든다) | 채팅/제안 API |
 | [`api/listing-api.md`](api/listing-api.md) | 매물 엔드포인트 10개(홈 DUTCH·홈 최신 매물·티켓 OCR 자동 채움 포함) + 매물 측 스케줄러 | 매물 API |
@@ -30,6 +30,7 @@ GETIT은 티켓 중고거래 플랫폼이다. 일반거래·더치옥션·조건
 | [`integrations/web-push-contract.md`](integrations/web-push-contract.md) | 웹 푸시(VAPID) 계약. 구독·발송·404/410 구독 정리 규칙과 설정 스위치 | 웹 푸시를 건드리기 전에 |
 | [`verification/kopis-openapi-2026-09-02.md`](verification/kopis-openapi-2026-09-02.md) | KOPIS OpenAPI 사전 검증 실측 기록. 기간 조회 동작·필드 위치·건수 | 적재 범위나 필드 매핑의 근거가 필요할 때 |
 | [`verification/kopis-synopsis-2026-09-25.md`](verification/kopis-synopsis-2026-09-25.md) | 줄거리 출처 실측. KOPIS 필드 채움률, 소개 이미지 내용, 대체 출처 5곳, 전사 비용, 주제 검색 정확도 비교 | 줄거리·주제 검색의 근거가 필요할 때 |
+| [`verification/money-and-login-checks.md`](verification/money-and-login-checks.md) | 돈·로그인·개인정보 기능 66개를 네 가지 질문(동시·응답 유실·중간 꺼짐·남의 것)으로 점검한 표. 칸마다 확인하는 테스트 이름과 막지 않는 것 | 결제·정산·환불·로그인을 바꾸기 전과 후에 |
 | [`integrations/solapi-sms-contract.md`](integrations/solapi-sms-contract.md) | **알림 SMS 발송 전용** 제공자(솔라피) 계약. 인증 헤더·발송 엔드포인트·실패 규율·설정 스위치·비용 | 거래 알림 SMS 발송을 건드리기 전에 |
 | [`integrations/octomo-contract.md`](integrations/octomo-contract.md) | 휴대전화 소유 확인 제공자(OCTOMO) MO 계약. 두 엔드포인트·`201` 성공·오류 매핑·호출 예산·대표번호 공유 | 휴대전화 인증이나 가입 흐름을 건드리기 전에 |
 | [`integrations/toss-payments-contract.md`](integrations/toss-payments-contract.md) | 카드결제 제공자(토스페이먼츠) 검증 판정(VERDICT: PASS, 2026-09-01). 빌링키·결제승인·카드취소 계약과 SSAFY 대비 무엇이 단순화되는지 | 카드결제·자동구매 승인·환불을 구현하기 전에 |
@@ -51,7 +52,8 @@ GETIT은 티켓 중고거래 플랫폼이다. 일반거래·더치옥션·조건
 | [`superpowers/specs/2026-09-20-home-shelf-design.md`](superpowers/specs/2026-09-20-home-shelf-design.md) | 마켓 홈을 가로 선반 네 구획으로 재구성한 설계. 구획별 축과 로딩·실패 분리 | 홈 화면 구성을 건드릴 때 |
 | [`superpowers/specs/2026-09-22-lastcall-endpoint-design.md`](superpowers/specs/2026-09-22-lastcall-endpoint-design.md) | 임박 공연 전용 엔드포인트(목록·달력)와 커서 설계 | 임박 공연 조회를 건드릴 때 |
 | [`superpowers/specs/2026-09-22-home-shelf-fullview-design.md`](superpowers/specs/2026-09-22-home-shelf-fullview-design.md) | 홈 구획마다 전체보기 목적지를 갖추는 설계. 홈 구획 엔드포인트에 커서를 더하고 검색은 건드리지 않는다 | 구획에서 "더 보러 갈 곳"을 만들 때, 검색에 정렬·필터를 늘리고 싶어질 때 |
-| `superpowers/plans/2026-09-*.md` (6개) | 위 설계들의 구현 계획 — 웹 푸시 아웃박스·구독, OCTOMO 백엔드, 비밀번호 재설정, 등록 카드 결제, KOPIS 동기화 | 그 기능이 어떤 순서로 만들어졌는지 확인할 때 |
+| [`superpowers/specs/2026-12-05-notification-mq-design.md`](superpowers/specs/2026-12-05-notification-mq-design.md) | 알림을 RabbitMQ로 보내는 설계. 왜 바꿨는지, 큐·재시도·문자 중복 방지, 버린 대안 | 알림 발송 경로를 건드릴 때 |
+| `superpowers/plans/2026-09-*.md` (11개), [`2026-12-05-notification-mq.md`](superpowers/plans/2026-12-05-notification-mq.md) | 위 설계들의 구현 계획 | 그 기능이 어떤 순서로 만들어졌는지 확인할 때 |
 | [`presentation/getit-deck.html`](presentation/getit-deck.html) | 중간 발표 덱. 단일 HTML이라 빌드 없이 브라우저로 연다 | 발표 자료가 필요할 때 |
 
 에이전트가 읽는 지침은 이 지도와 별개다. 리포 전체 공통 규칙은 루트 `CLAUDE.md`에, 영역별 규칙은 그 디렉터리의 `CLAUDE.md`에 있다(`backend/CLAUDE.md`, `frontend/CLAUDE.md`). 설계 내용은 지침에 두지 않고 여기 문서들이 정본이다.

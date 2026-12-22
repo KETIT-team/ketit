@@ -169,7 +169,7 @@ DUTCH 매물의 유효단가는 페이지마다 다시 계산되므로, 페이�
 | `time` | enum | N | `MORNING` \| `AFTERNOON` \| `EVENING` |
 | `seatTypes` | 콤마 목록 | N | `RESERVED` \| `STANDING` |
 | `seatGrades` | 콤마 목록 | N | 각 30자 이하 문자열. 값 존재 여부는 옵션 집계가 보장한다 |
-| `floors` | 콤마 목록(정수) | N | 1 이상 정수 |
+| `floors` | 콤마 목록(정수) | N | -10~99 정수. 지하는 음수다(`LIST-REG-008`) |
 | `zones` | 콤마 목록 | N | 각 30자 이하 문자열 |
 | `maxFrontNumber` | 정수 | N | 1 이상 |
 | `quantity` | 정수 | N | 1 이상 |
@@ -382,6 +382,7 @@ GET /api/search/filter-options?dateFrom=2026-09-12&dateTo=2026-09-13&time=EVENIN
 1. 요청에 담긴 옵션형 조건값 각각이 자기 자신을 뺀 집계 결과에 아직 존재하는지 확인한다. 대상은 `dateFrom`·`dateTo`·`time`·`seatTypes`·`seatGrades`·`floors`·`zones`·`quantity`·`deliveryMethods`·`genres`다.
    - `dateFrom`·`dateTo`는 개별 날짜의 정확 일치가 아니라 **범위 안 날짜 존재 여부**로 판단한다. 12~13일 범위에서 13일 회차가 없어도 12일 회차가 있으면 두 경계를 유지한다(`SRCH-OPT-005`, `AC-SRCH-FLT-001`). 범위 안 날짜가 전혀 없으면 두 경계를 해제한다.
    - `seatTypes = [STANDING]`일 때 전달된 `floors`는 조건에 쓰지 않고 해제 결과에 담는다.
+   - `GET /api/search/listings`는 **고른 값이 있는 축만** 집계한다. 옵션 목록을 돌려주지 않으므로 나머지 축은 세어도 쓸 곳이 없다. 조건이 없으면 집계 쿼리도 없다.
 2. 존재하지 않는 값은 조건에서 **자동으로 제거한다.** 복수 선택 필터는 사라진 원소만 빼고 남은 원소를 유지하며, 원소가 모두 사라지면 그 필터 전체가 해제된다.
 3. 해제된 항목을 `clearedSelections`에 `{ filter, value, reason }`으로 담는다. `reason`은 `OPTION_DISAPPEARED` 하나뿐이다. 클라이언트는 이 배열이 비어 있지 않으면 토스트를 띄운다.
 4. **한 회차에 한 축까지만 해제한다.** 사라진 값이 두 축 이상에 걸쳐 있으면 아무것도 해제하지 않고 현재 조건 그대로 0건을 반환한다(`clearedSelections`는 빈 배열이다). 자기 제외 집계는 교집합이 0이면 모든 축에서 비므로, 전부 제거하면 조건을 여러 개 건 요청이 조건과 무관한 전체 목록을 받게 된다. `dateFrom`·`dateTo`는 날짜 범위 하나이므로 함께 빠져도 한 축이다. 1번의 `seatTypes = [STANDING]` + `floors` 제거는 유령 옵션이 아니라 구조적 제거이므로 이 축 수에 세지 않는다.
@@ -486,7 +487,7 @@ Structured Outputs로 강제하는 스키마는 아래 열아홉 키로 **고정
 | `time` | `string` \| `null` | `MORNING` \| `AFTERNOON` \| `EVENING` | 공연 일시 |
 | `seatTypes` | `string[]` | `RESERVED` \| `STANDING` | 좌석유형+등급 |
 | `seatGrades` | `string[]` | 각 1–30자 | 좌석유형+등급 |
-| `floors` | `integer[]` | 각 1 이상 | 층 |
+| `floors` | `integer[]` | 각 -10~99 | 층. 지하는 음수 |
 | `zones` | `string[]` | 각 1–30자 | 구역 |
 | `maxFrontNumber` | `integer` \| `null` | 1 이상 | 앞번호 상한 |
 | `quantity` | `integer` \| `null` | 1 이상 | 수량 |
@@ -772,7 +773,7 @@ Structured Outputs로 강제하는 스키마는 아래 열아홉 키로 **고정
 
 **검색 응답에 `genre`를 담는다.** 담지 않으면 클라이언트가 목록에 나온 공연마다 `GET /api/performances/{id}`를 따로 불러야 장르를 알 수 있다. 이미 조인하는 `performance`의 공개 컬럼이라 쿼리도 노출 범위도 늘지 않는다.
 
-**`performance.genre`에 인덱스를 만들지 않으므로 ERD는 바뀌지 않는다.** 장르는 `performance`를 조인한 뒤의 술어이고 그 테이블의 행 수는 KOPIS 주간 적재분이라 작다. 값의 종류도 몇 개뿐이라 선택도가 낮아 옵티마이저가 인덱스를 쓰지 않을 가능성이 크다. 매물 규모가 커져 실측으로 느려지면 그때 ERD에 추가한다.
+**`performance.genre`에 인덱스를 만들지 않으므로 ERD는 바뀌지 않는다.** 장르는 `performance`를 조인한 뒤의 술어이고 그 테이블의 행 수는 KOPIS 야간 적재분이라 작다. 값의 종류도 몇 개뿐이라 선택도가 낮아 옵티마이저가 인덱스를 쓰지 않을 가능성이 크다. 매물 규모가 커져 실측으로 느려지면 그때 ERD에 추가한다.
 
 ### 기존 추가 결정
 

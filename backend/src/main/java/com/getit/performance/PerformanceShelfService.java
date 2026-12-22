@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -107,24 +106,11 @@ public class PerformanceShelfService {
         views.hideAll(userId, now);
     }
 
-    /**
-     * 찜한다({@code PERF-WISH-001}). 이미 찜한 상태여도 성공이고 행은 늘지 않는다.
-     *
-     * <p>존재 검사와 INSERT 사이에 같은 회원의 두 번째 요청이 들어올 수 있다. 그때 터지는
-     * 유일 제약 위반은 <b>이미 원하는 상태가 됐다는 뜻</b>이라 삼킨다 — 재시도하면 같은
-     * 경쟁을 다시 하게 된다.
-     */
+    /** 찜한다({@code PERF-WISH-001}). 존재 확인과 삽입을 DB 한 문장으로 처리해 동시 요청도 성공한다. */
     @Transactional
     public void wish(long userId, long performanceId, Instant now) {
         requirePerformance(performanceId);
-        if (wishes.existsByUserIdAndPerformanceId(userId, performanceId)) {
-            return;
-        }
-        try {
-            wishes.save(new PerformanceWish(userId, performanceId, now));
-        } catch (DataIntegrityViolationException e) {
-            // ux_wish_member가 잡았다. 결과는 요청과 같으므로 성공으로 끝낸다.
-        }
+        wishes.insertIfAbsent(userId, performanceId, now);
     }
 
     /** 내가 찜한 공연 식별자 전체. 목록 화면이 하트를 겹쳐 그리는 근거다. */

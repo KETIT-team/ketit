@@ -250,6 +250,30 @@ describe('listing registration and editing', () => {
     resolve(await previewListingWorkspace.get(7101))
     await screen.findByRole('heading', { name: '판매 관리' })
   })
+  it('기다리던 자동구매가 등록과 함께 사 가면 판매 중이 아니라 판매 내역으로 보내고 팔렸다고 말한다', async () => {
+    // 등록 응답은 매칭·승인까지 끝난 상태를 싣는다(listing-api.md §3 부수 효과 4). 예전에는 이 값을
+    // 보지 않고 늘 `판매 중 목록에 올렸어요`라고 했는데, 정작 그 매물은 판매 중 탭에 없었다.
+    vi.mocked(listingWorkspace.create).mockResolvedValue({ ...await previewListingWorkspace.get(7101), status: 'SOLD' })
+    const { router } = renderSell(); await fill()
+    fireEvent.click(screen.getByRole('button', { name: '판매 등록하기' }))
+    expect(await screen.findByText('등록하자마자 자동구매로 팔렸어요.', {}, slow)).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/my/listings')
+    expect(new URLSearchParams(router.state.location.search).get('view')).toBe('sold')
+    expect(screen.queryByText('판매 중 목록에 올렸어요.')).not.toBeInTheDocument()
+  })
+  it('수정한 매물이 그 자리에서 팔려도 판매 내역으로 보내고 팔렸다고 말한다', async () => {
+    // 수정도 매칭을 다시 돌린다(가격을 내리면 기다리던 자동구매가 사 간다).
+    vi.mocked(listingWorkspace.update).mockResolvedValue({ ...await previewListingWorkspace.get(7101), status: 'SOLD' })
+    const { router } = renderSell('/sell/7101/edit')
+    await seatStep()
+    next()
+    await screen.findByLabelText('판매가')
+    next()
+    fireEvent.change(await screen.findByLabelText('설명 (선택)'), { target: { value: '변경 설명' } })
+    fireEvent.click(screen.getByRole('button', { name: '변경 내용 저장' }))
+    expect(await screen.findByText('수정하자마자 자동구매로 팔렸어요.', {}, slow)).toBeInTheDocument()
+    expect(new URLSearchParams(router.state.location.search).get('view')).toBe('sold')
+  })
   /* 등급을 미리 골라 주면 손대지 않은 매물이 그 등급으로 등록된다. 등급은 가격 내림차순이라
      그 값은 늘 최고가이고(내한공연은 785,000원짜리 VIP 패키지가 첫 칸이다) 정가 상한까지
      같이 올라간다. 고를 것이 하나뿐일 때만 미리 채운다. */
@@ -304,11 +328,11 @@ describe('listing registration and editing', () => {
     expect(listingWorkspace.create).toHaveBeenCalledWith('mock-token', expect.objectContaining({ type: 'DUTCH', dutch: expect.objectContaining({ startPrice: 120000, floorPrice: 100000, stepAmount: 6000, stepIntervalSec: 3600 }) }), expect.any(String))
   })
   it('blocks registration when account, card or seller status is not eligible', async () => {
-    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 1, verifiedAccount: false, activeCard: false, sellerStatus: 'TEMPORARILY_SUSPENDED' })
+    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 1, verifiedAccount: false, activeCard: false, sellerStatus: 'TEMPORARILY_SUSPENDED', sellSuspendedUntil: null })
     renderSell()
     expect(await screen.findByRole('alert')).toHaveTextContent('정산 계좌 인증')
     expect(screen.getByRole('link', { name: '정산 계좌 인증하러 가기' })).toHaveAttribute('href', '/my/accounts?from=sell')
-    expect(screen.getByRole('alert')).toHaveTextContent('판매가 제한')
+    expect(screen.getByRole('alert')).toHaveTextContent('판매가 일시 정지된 계정이에요.')
     // 폼을 비활성으로 깔아 두는 대신 아예 그리지 않는다. `다음`을 disabled로 확인하던 자리다.
     expect(screen.queryByRole('button', { name: '다음' })).not.toBeInTheDocument()
     // 헤더 검색창도 `공연명` 자리표시자를 쓰므로 폼 고유의 컨트롤로 확인한다.
@@ -577,7 +601,7 @@ describe('listing registration and editing', () => {
     expect(screen.getByRole('radio', { name: /일반 판매/ })).toBeDisabled()
   })
   it('refuses another sellers direct edit route', async () => {
-    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 999, verifiedAccount: true, activeCard: true, sellerStatus: 'ACTIVE' })
+    vi.mocked(listingWorkspace.eligibility).mockResolvedValue({ userId: 999, verifiedAccount: true, activeCard: true, sellerStatus: 'ACTIVE', sellSuspendedUntil: null })
     renderSell('/sell/7101/edit')
     expect(await screen.findByRole('alert')).toHaveTextContent('권한')
     expect(screen.queryByRole('button', { name: '변경 내용 저장' })).not.toBeInTheDocument()

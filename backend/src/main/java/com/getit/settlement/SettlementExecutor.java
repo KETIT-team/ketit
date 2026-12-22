@@ -2,6 +2,7 @@ package com.getit.settlement;
 
 import com.getit.contract.BankTransferGateway;
 import com.getit.contract.ProviderOutcome;
+import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -72,22 +73,32 @@ public class SettlementExecutor {
             transactions.finalizeSuccess(
                     settlementId, marker.operationId(), result.providerTransactionId());
         } else if (result.outcome() == ProviderOutcome.FAILED) {
-            transactions.finalizeFailure(settlementId, marker.operationId());
-            // 상대방 개입이 필요 없는 실패만 자동 재시도한다. 계좌 오류처럼 판매자가
-            // 고쳐야 하는 실패는 그대로 두고 관리자·판매자 경로로 넘긴다(AP-ORDER-008).
-            if (result.retryable()) {
-                transactions.scheduleRetry(settlementId);
-            }
+            // 다시 보내는 것은 복구 스캔의 몫이다(retryIfDue). 실패 원인에 따라 백오프 뒤 또는 판매자가
+            // 계좌를 다시 인증한 뒤다(AP-ORDER-008).
+            transactions.finalizeFailure(settlementId, marker.operationId(), result.failureCode());
         } else {
             transactions.finalizeUnknown(settlementId, marker.operationId());
         }
     }
 
     /**
+     * 실패한 정산을 다시 보낼 때가 됐으면 대기로 되돌린다. 실제 이체는 다음 {@link #execute}가 새 작업으로
+     * 보낸다 — 여기서 보내지 않는 것은 공연 시각·분쟁 판단을 이체 스캔 한 곳에만 두기 위해서다.
+     */
+    public boolean retryIfDue(Long settlementId, Instant now) {
+        return transactions.reopenIfDue(settlementId, now);
+    }
+
+    /** 이체를 보낸 뒤 결과를 적지 못하고 끊긴 정산을 {@link #reconcile}이 집을 수 있게 옮긴다. */
+    public void markInterrupted(Long settlementId, Instant startedBefore) {
+        transactions.markInterrupted(settlementId, startedBefore);
+    }
+
+    /**
      * 유실 응답을 거래 내역으로 대사한다({@code AP-ORDER-008}).
      *
-     * <p>조회는 {@code HISTORY_LOOKUP} 자식 작업으로 남긴다. 판별되지 않으면
-     * {@code REVIEW_REQUIRED}이며 폴링을 이어 붙이지 않는다.
+     * <p>조회는 {@code HISTORY_LOOKUP} 자식 작업으로 남긴다. 원거래를 찾으면 성공이고, 찾지 못하면
+     * {@code REVIEW_REQUIRED}다. 폴링을 이어 붙이지 않는다.
      */
     public void reconcile(Long settlementId) {
         SettlementTransactions.Lookup lookup = transactions.prepareLookup(settlementId);
@@ -109,9 +120,8 @@ public class SettlementExecutor {
         if (result.outcome() == ProviderOutcome.SUCCEEDED) {
             transactions.finalizeSuccess(
                     settlementId, lookup.operationId(), result.providerTransactionId());
-        } else if (result.outcome() == ProviderOutcome.FAILED) {
-            transactions.finalizeFailure(settlementId, lookup.operationId());
         } else {
+            // 내역에서 찾지 못한 것은 이체가 안 나갔다는 증거가 아니다. 실패로 적지 않는다.
             transactions.escalate(settlementId, lookup.operationId());
         }
     }

@@ -15,7 +15,7 @@
 5. 같은 UUID를 `Idempotency-Key`로 보내 구매 API를 한 번 호출한다. `orderId`는 본문에 넣지 않는다.
    - 일반 구매: `POST /api/listings/{listingId}/purchase`, 본문에 `paymentKey`, `amount`, `deliveryMethod`, `expectedUnitPrice`, `pointsUsed`.
    - 제안가 구매: `POST /api/price-offers/{priceOfferId}/purchase`, 본문에 `paymentKey`, `amount`, `deliveryMethod`, `pointsUsed`.
-6. `orderId != null`, `orderStatus = PAID`인 서버 응답만 주문 성공으로 표시한다. 성공하면 `/trade/{orderId}`로 `replace` 이동하고 완료 안내는 주문 화면 토스트(`state.notice`)가 띄운다 — 콜백 주소가 히스토리에 남지 않아 새로고침·뒤로가기에 불일치 경고가 뜨지 않는다. `202 UNDER_REVIEW`는 성공으로 표시하지 않고 `GET /api/payments/{paymentId}`의 안전한 상태와 `nextAction`을 보여준다.
+6. `orderId != null`, `orderStatus = PAID`인 서버 응답만 주문 성공으로 표시한다. 성공하면 `/trade/{orderId}`로 `replace` 이동하고 완료 안내는 주문 화면 토스트(`state.notice`)가 띄운다 — 콜백 주소가 히스토리에 남지 않아 새로고침·뒤로가기에 불일치 경고가 뜨지 않는다. `202`는 성공으로 표시하지 않고 `GET /api/payments/{paymentId}`의 안전한 상태와 `nextAction`을 보여준다(`features/trade/PaymentStatusPanel`). 제목은 상태마다 다르고, 끝나지 않은 결제(`AWAITING_RESULT` 3초·열 번 뒤 15초, `UNDER_REVIEW` 30초)는 스스로 다시 물어 `PAID`가 되면 주문으로 간다. **`FAILED`·`OFFSET_BY_REFUND`면 시도 기록(멱등키)을 버린다** — 5xx 뒤 같은 키로 다시 산 요청은 앞 결제의 상태를 202로 돌려주므로(trade-api §1.5) 키를 지키면 같은 실패만 재생된다. 같은 패널이 결제 확인 중 알림의 목적지 `/payments/:paymentId`(`PaymentStatusPage`)에도 있다.
    - 결제 버튼은 매물이 `AVAILABLE`일 때만(제안가 결제는 `RESERVED`도) 그린다. 그 밖의 상태는 상세와 같은 `구매할 수 없어요` 안내와 상세 링크다.
 7. 포인트 전액 결제는 위젯을 열지 않고 `paymentKey`와 `amount`를 생략한 채 같은 구매 API를 호출한다.
 
@@ -24,7 +24,7 @@
 ## 2. 포인트 동시 사용과 최종 잔액
 
 - 화면의 `pointBalance`와 `maxPoints`는 입력 보조값일 뿐 승인값이 아니다.
-- 서버가 매물 선점 트랜잭션에서 `pointsUsed <= min(totalAmount, user.point_balance)`를 다시 확인한다.
+- 서버가 매물 선점 트랜잭션에서 `pointsUsed`가 `totalAmount`와 쓸 수 있는 포인트(잔액 − 끝나지 않은 결제가 쓰기로 한 포인트)를 넘지 않는지 다시 확인한다.
 - 다른 탭·주문이 먼저 포인트를 사용하면 서버의 `422 POINTS_INSUFFICIENT`를 표시하고 최신 프로필을 다시 조회한다. 프론트 계산만으로 재승인하거나 차액을 임의 조정하지 않는다.
 - 성공 결과 트랜잭션에서만 `PURCHASE_REDEMPTION`과 최종 `user.point_balance`가 갱신된다. 결제 실패·미확정 동안에는 차감 성공으로 표시하지 않는다.
 - 전액 환불 시 서버가 `REDEMPTION_REVERSED`로 사용 포인트 전액을 복원한다. 카드에는 실제 카드 청구분만 취소된다.
@@ -36,13 +36,10 @@
 - 매물 등록은 인증 정산계좌와 활성 결제수단을 모두 요구한다(`LIST-REG-007`).
 - 판매자 취소 환불은 구매자의 원 결제에 대한 카드 취소이며, 판매자 페널티 청구와 독립적으로 먼저 처리한다(`ESCROW-PT-001`).
 - 페널티는 주문 총액의 10%를 판매자의 등록 카드에 청구한다. 실패해도 구매자 환불을 되돌리지 않는다.
+- 판매자 귀책 사유(미전달·정보 불일치·입장 불가·정가 허위)의 분쟁에서 환불이 승인될 때도 같은 페널티를 청구한다(`ESCROW-PT-004`). 허위 연석은 판매 정지로, 기타는 처분 없이 끝난다.
 - 카드 해지는 연결된 `ACTIVE` 자동구매를 종료하고 `PAYMENT_PENDING` 자동구매가 있으면 `DEFERRED`로 보류한다(`AP-REG-008`).
 
-협업 블로커:
-
-- 현재 카드 해지 계약에는 판매자의 `AVAILABLE` 매물이나 아직 취소 가능한 판매 주문을 검사하는 규칙이 없다.
-- 따라서 등록 시 활성 카드가 있었더라도 판매자가 이후 모든 카드를 해지하면 취소 페널티 청구 시 활성 카드가 없을 수 있다. 이는 `ESCROW-PT-001`의 “판매자 등록 카드에 항상 청구” 및 “청구 대상에게 결제수단이 없는 경우는 생기지 않는다”는 설명과 충돌한다.
-- 프론트는 임의로 해지를 막거나 특정 카드를 페널티 카드로 고정하지 않는다. 정본 소유자가 해지 거부 조건, 매물·주문 자동 처리, 또는 페널티 대상 카드 스냅샷 중 하나를 확정해 API 오류와 AC에 반영해야 실연동할 수 있다.
+- 판매가 끝나지 않은 판매자의 마지막 카드는 해지할 수 없다(`409 PAYMENT_METHOD_REQUIRED_FOR_SALE`, `ESCROW-PT-001`). 카드를 지워 취소 페널티를 피하는 것을 막는다. 판정은 서버가 하고, 화면은 카드 교체를 안내한다.
 
 ## 4. 환불·정산 문구
 
@@ -66,14 +63,13 @@
 
 - 확정: `GET /api/admin/disputes`가 `dispute.version`과 `orderVersion`을 제공하고 상세·보호 증빙 조회로 이어진다.
 
-### 정산·환불
+### 정산·환불·페널티
 
-- 명령 계약만 확정: `POST /api/admin/settlements/{settlementId}/reconcile`, `POST /api/admin/refunds/{refundId}/reconcile`.
-- **조회 경로 미확정**: `REVIEW_REQUIRED` 정산·환불을 발견하고 `settlementId`·`refundId` 및 `orderVersion`을 얻을 관리자 목록 API가 문서와 서버 구현에 없다. 알려진 주문 ID를 전제로 한 주문 상세만으로는 전역 작업 큐를 만들 수 없다.
-- **식별자 설명 충돌**: `trade-api.md` §1.13은 `refund REVIEW_REQUIRED`에 `operationRef`를 적지만, 같은 문서 §1.7·§4.3은 환불이 토스 경계라 `financial_operation`을 사용하지 않는다고 확정한다. 환불 화면은 정본 수정 전까지 `operationRef`를 가정하지 않는다.
-- 정산은 SSAFY 경계이므로 관리자에게 안전한 내부 참조인 `operationRef`가 필요하다. 기관거래고유번호·제공자 거래 ID·내부 비밀값은 노출하지 않는다.
+- 확정: `GET /api/admin/{settlements,refunds,penalties}/review-required`가 판정에 필요한 번호와 `orderVersion`(주문이 없는 승인 보상 환불은 `listingVersion`)을 준다.
+- 확정: `POST /api/admin/{settlements,refunds,penalties}/{id}/reconcile`은 그 `version`, `outcome`, `note`와 `Idempotency-Key`를 받는다. 실패로 확정한 환불은 `POST /api/admin/refunds/{refundId}/retry`로 다시 연다.
+- 정산만 SSAFY 경계라 내부 참조인 `operationRef`를 준다. 환불과 페널티는 토스 경계라 없다. 기관거래고유번호·제공자 거래 ID·내부 비밀값은 노출하지 않는다.
 
-정본 소유자가 조회 경로와 응답 필드를 확정하기 전에는 관리자 정산·환불 큐를 구현하지 않는다.
+네 종류의 화면은 `/admin/reviews` 하나다(`src/features/admin-review/README.md`).
 
 ## 6. 실연동 체크리스트
 
@@ -81,13 +77,13 @@
 - [x] 일반 구매만 `expectedUnitPrice`를 보낸다.
 - [x] 카드 청구액 0원이면 위젯·`paymentKey`·`amount`를 생략한다.
 - [x] URL 콜백만으로 주문 성공을 표시하지 않는다.
-- [x] `202 UNDER_REVIEW`는 중복 결제 금지와 서버 조회 안내를 표시한다.
+- [x] `202`는 상태별 제목과 중복 결제 금지를 표시하고, 끝날 때까지 다시 묻는다. 청구 없이 끝나면 새 키로 다시 결제한다.
 - [x] 성공 후 프로필을 다시 읽어 포인트 잔액을 동기화한다.
 - [x] 인증 갱신 뒤 변경 요청을 자동 재전송하지 않는다.
 - [ ] 실제 토스 테스트 결제로 `paymentKey`·`orderId`·`amount` 왕복을 검증한다.
-- [ ] 동시 포인트 사용 두 요청의 `POINTS_INSUFFICIENT`와 최종 잔액을 서버 통합 테스트로 검증한다.
-- [ ] 판매자 카드 해지 정책 충돌을 정본 소유자가 해결한다.
-- [ ] 관리자 정산·환불 조회 경로와 식별자 계약을 정본 소유자가 확정한다.
+- [x] 동시 포인트 사용 두 요청의 `POINTS_INSUFFICIENT`와 최종 잔액을 서버 통합 테스트로 검증한다(`PointPurchaseFlowTest`).
+- [x] 판매자 카드 해지 정책을 정했다 — 판매가 끝나기 전에는 마지막 카드를 해지할 수 없다(`PaymentMethodApiTest`).
+- [x] 관리자 정산·환불·페널티 조회 경로와 식별자 계약을 정했다(`docs/api/trade-api.md` §5, `AdminReconciliationApiTest`).
 
 ## 7. 검증 기록
 

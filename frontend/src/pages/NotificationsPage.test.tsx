@@ -118,12 +118,16 @@ describe('NotificationsPage', () => {
       { id: 4, type: 'OFFER_ACCEPTED', refId: 77, title: '제안 수락', body: 'b', readAt: null, createdAt: at },
       { id: 5, type: 'OFFER_REJECTED', refId: 78, title: '제안 거절', body: 'b', readAt: null, createdAt: at },
       { id: 6, type: 'LINKED_ACCOUNT_VERIFIED', refId: 12, title: '계좌 인증', body: 'b', readAt: null, createdAt: at },
+      // refId는 주문이지만 할 일은 주문이 아니라 정산 계좌를 다시 연결하는 것이다.
+      { id: 7, type: 'SETTLEMENT_FAILED', refId: 9107, title: '정산금을 보내지 못했습니다', body: 'b', readAt: null, createdAt: at },
+      // 수동 결제의 보상 취소. 에이전트가 없어 refId는 매물이다.
+      { id: 8, type: 'PURCHASE_COMPENSATED', refId: 303, title: '결제가 취소되어 환불 처리 중입니다', body: 'b', readAt: null, createdAt: at },
     ]
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items, nextCursor: null, hasNext: false, unreadCount: 6 }))))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items, nextCursor: null, hasNext: false, unreadCount: 8 }))))
     render(<MemoryRouter><NotificationsPage /></MemoryRouter>)
 
     const hrefs = (await screen.findAllByRole('listitem')).map((item) => within(item).getByRole('link').getAttribute('href'))
-    expect(hrefs).toEqual(['/trade/9107', '/tickets/301', '/tickets/302', '/my/purchases?tab=offers', '/my/purchases?tab=offers', '/my'])
+    expect(hrefs).toEqual(['/trade/9107', '/tickets/301', '/tickets/302', '/my/purchases?tab=offers', '/my/purchases?tab=offers', '/my', '/my/accounts', '/tickets/303'])
   })
 
   it('판매 알림도 그 주문 상세로 이어진다', async () => {
@@ -247,6 +251,22 @@ describe('NotificationsPage', () => {
     render(<MemoryRouter><NotificationsPage /></MemoryRouter>)
     await screen.findByText('결제가 완료되었습니다')
     expect(screen.queryByRole('button', { name: '읽은 알림 삭제' })).not.toBeInTheDocument()
+  })
+
+  it('알림 하나 삭제가 실패하면 확인 창 안에 이유를 보여 주고 목록을 그대로 둔다', async () => {
+    // 전에는 확인 창이 열린 채 오류가 창 뒤 목록 위에 그려졌다.
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return new Response(JSON.stringify({ code: 'INTERNAL_ERROR', message: '서버 오류' }), { status: 500 })
+      return new Response(JSON.stringify({ items: [unread, read], nextCursor: null, hasNext: false, unreadCount: 1 }))
+    }))
+    const user = userEvent.setup()
+    render(<MemoryRouter><NotificationsPage /></MemoryRouter>)
+
+    await user.click((await screen.findAllByRole('button', { name: '알림 삭제' }))[0])
+    const dialog = screen.getByRole('dialog', { name: '알림을 삭제할까요?' })
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    expect(await within(dialog).findByText('알림을 삭제하지 못했어요.')).toBeInTheDocument()
+    expect(screen.getByText('결제가 완료되었습니다')).toBeInTheDocument()
   })
 
   it('읽은 알림 삭제가 실패하면 확인 창에 이유를 보여 주고 목록을 그대로 둔다', async () => {

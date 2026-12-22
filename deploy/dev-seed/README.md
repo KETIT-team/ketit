@@ -51,7 +51,7 @@ ORDER BY starts_at;
 `seed.sql`은 빈 DB 전용이라 이미 데이터가 있는 개발 서버에는 넣을 수 없다. 그 서버에서
 후기·포인트·진행 중 자동구매·채팅이 비어 있는 것을 메우는 것이 `demo-topup.sql`이다.
 
-들어가는 것(주요 계정 id 8 `dyddyd134@naver.com`, id 14 `tmdwn8775@gmail.com` 기준):
+들어가는 것(주요 계정 id 8, id 14 기준):
 
 | 대상 | 건수 | 내용 |
 |---|---|---|

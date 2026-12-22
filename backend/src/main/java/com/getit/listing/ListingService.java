@@ -1,5 +1,7 @@
 package com.getit.listing;
 
+import com.getit.contract.ListingTermsChangedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
 import com.getit.common.error.FieldErrorItem;
@@ -53,6 +55,7 @@ public class ListingService {
     private final MatchClaimService matchClaimService;
     private final CurrentUserProvider currentUserProvider;
     private final EntityManager entityManager;
+    private final ApplicationEventPublisher events;
 
     public ListingService(
             ListingRepository listingRepository,
@@ -64,7 +67,8 @@ public class ListingService {
             SessionAcquisition sessionAcquisition,
             MatchClaimService matchClaimService,
             CurrentUserProvider currentUserProvider,
-            EntityManager entityManager) {
+            EntityManager entityManager,
+            ApplicationEventPublisher events) {
 
         this.listingRepository = listingRepository;
         this.dutchRepository = dutchRepository;
@@ -76,6 +80,7 @@ public class ListingService {
         this.matchClaimService = matchClaimService;
         this.currentUserProvider = currentUserProvider;
         this.entityManager = entityManager;
+        this.events = events;
     }
 
     // ---- 등록 -------------------------------------------------------------
@@ -280,6 +285,9 @@ public class ListingService {
             dutchRepository.save(newDutch(listing.getId(), candidate.dutch()));
         }
         flushAndAdvanceVersion(listing, request.getVersion());
+        // 바뀐 조건으로 받을 수 없게 된 가격제안을 매칭보다 먼저 거절한다(OFFER-OFFER-015). 매칭이
+        // 매물을 선점하면 OFFER-OFFER-013이 남은 제안을 전부 거절하므로 순서가 결과를 바꾸지 않는다.
+        events.publishEvent(new ListingTermsChangedEvent(listing.getId()));
 
         return new Claimed(listing.getId(), runMatching(listing));
     }

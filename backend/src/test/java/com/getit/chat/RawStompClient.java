@@ -22,6 +22,7 @@ final class RawStompClient implements AutoCloseable, WebSocket.Listener {
     private final StringBuilder partial = new StringBuilder();
     private final HttpClient client = HttpClient.newHttpClient();
     private WebSocket socket;
+    private volatile boolean frozen;
 
     RawStompClient(int port) throws Exception {
         socket = client.newWebSocketBuilder().subprotocols("v12.stomp")
@@ -30,10 +31,15 @@ final class RawStompClient implements AutoCloseable, WebSocket.Listener {
     }
 
     void send(String frame) { socket.sendText(frame + "\0", true).join(); }
-    void connect(String token) {
-        send("CONNECT\naccept-version:1.2\nhost:localhost\n"
+    void connect(String token) { connect(token, 0); }
+    /** @param heartbeatMillis 이 간격으로 확인 신호를 주고받자고 요청한다. 0이면 쓰지 않는다 */
+    void connect(String token, long heartbeatMillis) {
+        send("CONNECT\naccept-version:1.2\nhost:localhost\nheart-beat:" + heartbeatMillis + "," + heartbeatMillis + "\n"
                 + (token == null ? "" : "Authorization:Bearer " + token + "\n") + "\n");
     }
+    void sendHeartbeat() { socket.sendText("\n", true).join(); }
+    /** 네트워크가 말없이 끊긴 상태. 보내지도 읽지도 않고, 서버가 닫자고 해도 대답하지 않는다. */
+    void freeze() { frozen = true; }
     String await(String prefix) throws Exception {
         List<String> seen = new ArrayList<>();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_TIMEOUT_SECONDS);
@@ -65,7 +71,7 @@ final class RawStompClient implements AutoCloseable, WebSocket.Listener {
                 if (!frame.isBlank()) { frames.add(frame.stripLeading()); }
             }
         }
-        ws.request(1);
+        if (!frozen) { ws.request(1); }
         return null;
     }
     @Override public CompletionStage<?> onClose(WebSocket ws, int status, String reason) {
