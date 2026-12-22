@@ -61,6 +61,7 @@ class PaymentRecoveryTest {
     @Autowired private PaymentFinalizer finalizer;
     @Autowired private PaymentOrchestrator orchestrator;
     @Autowired private ApprovalCompensationService compensation;
+    @Autowired private ApprovalCompensationTransactions compensationTransactions;
     @Autowired private AgentRepository agents;
     @Autowired private OrderRepository orders;
     @Autowired private RefundRepository refunds;
@@ -261,6 +262,26 @@ class PaymentRecoveryTest {
         assertThat(payments.findById(payment).orElseThrow().getStatus()).isEqualTo(PaymentStatus.REQUESTED);
     }
 
+    /**
+     * 확정이 커밋됐는데 DB의 응답만 끊기면 부른 쪽은 실패로 보고 보상으로 넘어온다. 그대로 환불을 만들면 표를 받은
+     * 구매자에게 돈까지 돌려준다.
+     */
+    @Test
+    @DisplayName("주문이 이미 만들어진 결제에는 보상 환불을 만들지 않는다")
+    void compensationLeavesCompletedOrderAlone() {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-commit-ack-lost");
+        finalizer.commitIdempotencyMarker(payment);
+        finalizer.finalizeSuccess(payment, "pk-done", Instant.now());
+
+        compensationTransactions.compensate(payment, "pk-done");
+
+        assertThat(refunds.findByPaymentId(payment)).isEmpty();
+        assertThat(listingStatus(listing)).isEqualTo("SOLD");
+        verify(notifications, never()).notify(
+                anyLong(), eq("PURCHASE_COMPENSATED"), any(), anyString(), anyString(), any());
+    }
+
     // ---- 가격제안 결제 -------------------------------------------------------
 
     @Test
@@ -435,6 +456,53 @@ class PaymentRecoveryTest {
         assertThat(after.getStatus()).isEqualTo(PaymentStatus.REQUESTED);
         assertThat(after.getProviderIdempotencyKey()).isEqualTo("key-issued");
         assertThat(listingStatus(listing)).isEqualTo("PAYMENT_PENDING");
+    }
+
+    @Test
+    @DisplayName("같은 결제의 보상이 두 번 겹쳐도 환불은 하나다 (AP-PAY-008)")
+    void concurrentCompensationsCreateOneRefund() throws Exception {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-compensate-race");
+        interruptAfterApproval(payment);
+
+        com.getit.Contention.collide(jdbc, transactionManager, "payment", payment,
+                () -> compensateQuietly(payment), () -> compensateQuietly(payment));
+
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM refund").query(Integer.class).single()).isEqualTo(1);
+        assertThat(listingStatus(listing)).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    @DisplayName("주문 확정과 보상이 겹치면 주문이나 환불 가운데 하나만 생긴다 (AP-PAY-008)")
+    void confirmationAndCompensationHaveOneWinner() throws Exception {
+        long listing = listing("PAYMENT_PENDING");
+        long payment = humanPayment(listing, PRICE, "order-confirm-compensate");
+        interruptAfterApproval(payment);
+
+        com.getit.Contention.collide(jdbc, transactionManager, "payment", payment,
+                () -> compensateQuietly(payment),
+                () -> {
+                    try {
+                        finalizer.finalizeSuccess(payment, "pk-charged", Instant.now());
+                    } catch (RuntimeException e) {
+                        // 진 쪽은 물러난다.
+                    }
+                    return null;
+                });
+
+        int orders = jdbc.sql("SELECT COUNT(*) FROM `order`").query(Integer.class).single();
+        int refundRows = jdbc.sql("SELECT COUNT(*) FROM refund").query(Integer.class).single();
+        assertThat(orders + refundRows).isEqualTo(1);
+        assertThat(listingStatus(listing)).isEqualTo(orders == 1 ? "SOLD" : "AVAILABLE");
+    }
+
+    private Void compensateQuietly(long payment) {
+        try {
+            compensationTransactions.compensate(payment, "pk-charged");
+        } catch (org.springframework.dao.ConcurrencyFailureException e) {
+            // 진 쪽은 되돌아가고 다음 대사가 다시 본다.
+        }
+        return null;
     }
 
     /** 결제 행에 쓰기를 쥔 채 {@code contender}를 띄우고, 그것이 행 잠금을 기다리는 것을 본 뒤 커밋한다. */

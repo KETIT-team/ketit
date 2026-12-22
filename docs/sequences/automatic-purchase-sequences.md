@@ -634,6 +634,7 @@ sequenceDiagram
 - 트랜잭션 경계는 다섯 개다. 실패한 결과 트랜잭션, 확정 재시도, 환불 생성(+`provider_idempotency_key` 커밋), 상쇄 확정. 유실 경로에서는 미확정 기록과 판별 결과 트랜잭션이 더해진다. `linked_account` 바인딩 트랜잭션과 `financial_operation` 마커는 없다.
 - 외부 호출 횟수: 승인 1회(성공 상태 유지), 확정 재시도에 **0회**, 카드 취소 1회. 유실 시 `Idempotency-Key` 재시도 1회(1차)와 `GET /v1/payments/{paymentKey}` 조회(2차, 극히 드문 경우만)가 추가된다.
 - 상태 소유자: `refund (신규) → REQUESTED`와 `REQUESTED → SUCCEEDED`는 환불 서비스, `payment SUCCEEDED → CANCELLED`도 환불 서비스, `listing PAYMENT_PENDING → AVAILABLE`과 `agent PAYMENT_PENDING → PAYMENT_FAILED`는 보상 환불 복구 서비스다(ERD §5.1·§5.2).
+- 환불을 만들기 전에 그 결제의 주문이 이미 있는지 본다. 확정이 커밋됐는데 DB의 응답만 끊긴 경우라, 있으면 환불도 알림도 만들지 않는다.
 - 상쇄 트랜잭션이 에이전트를 `PAYMENT_FAILED`로 종결하므로 이 결제수단에 걸려 있던 **지연 해지도 그 시점에 마무리된다**(API `DELETE /api/payment-methods/{id}` 부수 효과 3, SEQ-12).
 
 > SEQ-09는 세 경로가 같은 매물 행 잠금을 두고 경쟁할 때 누가 이기고 진 쪽이 금융망을 호출하지 않은 채 어떻게 끝나는지를 보인다. 요구사항: AP-MATCH-008, AP-PAY-009, AP-PAY-010, AP-TEST-001.

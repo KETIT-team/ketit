@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.getit.contract.NotificationService;
 import com.getit.matching.MatchingRepository;
+import com.getit.order.OrderRepository;
 import com.getit.refund.Refund;
 import com.getit.refund.RefundRepository;
 import java.util.Optional;
@@ -31,7 +32,7 @@ class ApprovalCompensationTransactionsTest {
         when(refundRepository.save(any(Refund.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         new ApprovalCompensationTransactions(
-                paymentRepository, refundRepository, matchingRepository, notificationService)
+                paymentRepository, mock(OrderRepository.class), refundRepository, matchingRepository, notificationService)
                 .compensate(1L, "pk-approved");
 
         verify(matchingRepository).finishAgent(eq(7L), eq("PAYMENT_FAILED"));
@@ -55,7 +56,7 @@ class ApprovalCompensationTransactionsTest {
         when(refundRepository.save(any(Refund.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         new ApprovalCompensationTransactions(
-                paymentRepository, refundRepository, matchingRepository, notificationService)
+                paymentRepository, mock(OrderRepository.class), refundRepository, matchingRepository, notificationService)
                 .compensate(2L, "pk-approved");
 
         verify(notificationService).notify(

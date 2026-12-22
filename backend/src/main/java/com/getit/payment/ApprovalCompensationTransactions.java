@@ -2,9 +2,12 @@ package com.getit.payment;
 
 import com.getit.contract.NotificationService;
 import com.getit.matching.MatchingRepository;
+import com.getit.order.OrderRepository;
 import com.getit.refund.Refund;
 import com.getit.refund.RefundCause;
 import com.getit.refund.RefundRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,18 +23,23 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ApprovalCompensationTransactions {
 
+    private static final Logger log = LoggerFactory.getLogger(ApprovalCompensationTransactions.class);
+
     private final PaymentRepository paymentRepository;
+    private final OrderRepository orderRepository;
     private final RefundRepository refundRepository;
     private final MatchingRepository matchingRepository;
     private final NotificationService notificationService;
 
     public ApprovalCompensationTransactions(
             PaymentRepository paymentRepository,
+            OrderRepository orderRepository,
             RefundRepository refundRepository,
             MatchingRepository matchingRepository,
             NotificationService notificationService) {
 
         this.paymentRepository = paymentRepository;
+        this.orderRepository = orderRepository;
         this.refundRepository = refundRepository;
         this.matchingRepository = matchingRepository;
         this.notificationService = notificationService;
@@ -46,6 +54,12 @@ public class ApprovalCompensationTransactions {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void compensate(Long paymentId, String providerPaymentKey) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
+        if (orderRepository.findByPaymentId(paymentId).isPresent()) {
+            // 확정이 사실은 커밋됐다 — DB의 커밋 응답만 끊기면 부른 쪽은 실패로 보고 여기까지 온다. 환불을 만들면
+            // 표를 받은 구매자에게 돈까지 돌려준다.
+            log.info("주문이 이미 있어 보상하지 않는다. payment={}", paymentId);
+            return;
+        }
 
         // 승인은 실제로 성공했다. 그런데 그 사실을 적은 트랜잭션이 롤백되면서 상태와 승인 키가
         // 함께 사라졌으므로 여기서 다시 적는다. 이 키가 없으면 RefundExecutor가 취소할 대상을
