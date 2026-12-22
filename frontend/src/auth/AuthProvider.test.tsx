@@ -134,6 +134,110 @@ describe('AuthProvider refresh policy', () => {
   )
 })
 
+/**
+ * 리프레시 토큰은 한 번 쓰면 폐기된다(ACC-AUTH-006). 탭 여러 개가 같은 토큰을 쥐고 있고 저장소는 함께 쓰므로,
+ * 한 탭의 갱신·로그아웃·로그인을 다른 탭이 모르면 로그인이 풀리거나 끝낸 로그인이 되살아난다.
+ */
+describe('sessions shared by several tabs', () => {
+  const rotated: LoginResponse = { ...session, accessToken: 'other-tab-access', refreshToken: 'other-tab-refresh' }
+  function Token() {
+    const { token, signedOut } = useAuth()
+    return <p>{token ?? (signedOut ? '로그아웃됨' : '세션 만료')}</p>
+  }
+  function store(next: LoginResponse) {
+    localStorage.setItem('ketit.auth', JSON.stringify(next))
+  }
+
+  it('uses the session another tab already refreshed instead of sending the used token again', async () => {
+    const refresh = vi.spyOn(accountApi, 'refresh').mockRejectedValue(new ApiError(409, 'REFRESH_TOKEN_REVOKED', '세션 종료'))
+    render(<AuthProvider><Token /></AuthProvider>)
+    store(rotated)
+
+    await act(async () => { await expect(refreshAuthSession()).resolves.toBe('other-tab-access') })
+
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.getByText('other-tab-access')).toBeInTheDocument()
+  })
+
+  it('refreshes one tab at a time where the browser supports locks', async () => {
+    const request = vi.fn((_name: string, run: () => Promise<unknown>) => run())
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: { request } }))
+    vi.spyOn(accountApi, 'refresh').mockResolvedValue(rotated)
+    render(<AuthProvider><Token /></AuthProvider>)
+
+    await act(async () => { await refreshAuthSession() })
+
+    expect(request).toHaveBeenCalledWith('ketit.auth', expect.any(Function))
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the newer session when another tab wins the race', async () => {
+    // 잠금을 쓸 수 없는 브라우저에서 두 탭이 같은 토큰을 동시에 보냈다. 진 쪽이 이긴 쪽의 로그인을 지우면 안 된다.
+    vi.spyOn(accountApi, 'refresh').mockImplementation(async () => {
+      store(rotated)
+      throw new ApiError(409, 'REFRESH_TOKEN_REVOKED', '세션 종료')
+    })
+    render(<AuthProvider><Token /></AuthProvider>)
+
+    await act(async () => { await expect(refreshAuthSession()).resolves.toBe('other-tab-access') })
+
+    expect(localStorage.getItem('ketit.auth')).toContain('other-tab-refresh')
+  })
+
+  it('never continues a request as a different member who logged in on another tab', async () => {
+    const refresh = vi.spyOn(accountApi, 'refresh')
+    render(<AuthProvider><Token /></AuthProvider>)
+    store({ ...rotated, userId: 2 })
+
+    await act(async () => { await expect(refreshAuthSession()).resolves.toBeNull() })
+
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.getByText('로그아웃됨')).toBeInTheDocument()
+    // 뒷사람의 로그인은 그대로다.
+    expect(localStorage.getItem('ketit.auth')).toContain('"userId":2')
+  })
+
+  it('does not refresh after another tab logged out', async () => {
+    const refresh = vi.spyOn(accountApi, 'refresh')
+    render(<AuthProvider><Token /></AuthProvider>)
+    localStorage.clear()
+
+    await act(async () => { await expect(refreshAuthSession()).resolves.toBeNull() })
+
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.getByText('로그아웃됨')).toBeInTheDocument()
+  })
+
+  it('stays logged out when a refresh finishes after the logout', async () => {
+    let finish: (next: LoginResponse) => void = () => undefined
+    vi.spyOn(accountApi, 'refresh').mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const logout = vi.spyOn(accountApi, 'logout').mockResolvedValue({ loggedOut: true })
+    render(<AuthProvider><LogoutButton /></AuthProvider>)
+    const refreshed = refreshAuthSession()
+    await userEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+
+    await act(async () => {
+      finish(rotated)
+      await expect(refreshed).resolves.toBeNull()
+    })
+
+    expect(localStorage.getItem('ketit.auth')).toBeNull()
+    // 서버에는 방금 만든 세션이 살아 있다. 그것도 끝낸다.
+    expect(logout).toHaveBeenCalledWith('other-tab-refresh')
+  })
+
+  it('logs out the session that is alive on the server, not the one this tab remembers', async () => {
+    const logout = vi.spyOn(accountApi, 'logout').mockResolvedValue({ loggedOut: true })
+    render(<AuthProvider><LogoutButton /></AuthProvider>)
+    store(rotated)
+
+    await userEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+
+    expect(logout).toHaveBeenCalledWith('other-tab-refresh')
+    expect(localStorage.getItem('ketit.auth')).toBeNull()
+  })
+})
+
 describe('where a protected screen goes when the session ends', () => {
   function LoginPage() {
     const from = (useLocation().state as { from?: string } | null)?.from

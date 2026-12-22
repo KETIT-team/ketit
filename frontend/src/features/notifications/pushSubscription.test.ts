@@ -191,6 +191,22 @@ it('detachPushDevice는 서버 행만 지우고 브라우저 구독은 남긴다
   expect(subscription.unsubscribe).not.toHaveBeenCalled()
 })
 
+it('서버에서 떼지 못하면 브라우저 구독을 끊는다 — 다음 사람이 앞 사람 알림을 받지 않게', async () => {
+  const subscription = fakeSubscription()
+  stubBrowser({ getSubscription: async () => subscription })
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline') }))
+  await push.detachPushDevice('token')
+  expect(subscription.unsubscribe).toHaveBeenCalled()
+})
+
+it('이미 다른 회원의 구독이면(403) 끊지 않는다 — 그 회원의 알림이다', async () => {
+  const subscription = fakeSubscription()
+  stubBrowser({ getSubscription: async () => subscription })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ code: 'FORBIDDEN', message: '권한 없음' }), { status: 403 })))
+  await push.detachPushDevice('token')
+  expect(subscription.unsubscribe).not.toHaveBeenCalled()
+})
+
 it('reattachPushDevice는 남은 구독을 새 회원에게 다시 등록하고 새로 구독하지 않는다', async () => {
   const subscribe = vi.fn()
   stubBrowser({ getSubscription: async () => fakeSubscription('https://push.example/kept'), subscribe })

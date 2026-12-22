@@ -1,4 +1,5 @@
 import { accountApi } from '../../api/account'
+import { ApiError } from '../../api/client'
 
 export type PushSupport = 'SUPPORTED' | 'NEEDS_INSTALL' | 'UNSUPPORTED'
 export type PushEnableResult = 'ENABLED' | 'DENIED' | 'UNCONFIGURED'
@@ -83,7 +84,7 @@ export async function enablePush(token: string): Promise<PushEnableResult> {
   await navigator.serviceWorker.ready
   // 같은 키로 다시 subscribe해도 브라우저는 같은 구독을 주지만, 한 번 더 묻지 않는 편이
   // 빠르고 권한 대화가 뜨지 않는다.
-  // ponytail: 기존 구독의 applicationServerKey가 지금 공개키와 같은지 보지 않는다. 개발↔운영
+  // 기존 구독의 applicationServerKey가 지금 공개키와 같은지 보지 않는다. 개발↔운영
   // 전환이나 키 교체 뒤에는 옛 키로 만든 구독을 그대로 재등록해 푸시가 조용히 실패한다.
   // 그때는 subscription.options.applicationServerKey 바이트를 비교해 다르면
   // unsubscribe() 후 다시 subscribe하도록 올린다.
@@ -121,6 +122,8 @@ export async function disablePush(token: string): Promise<void> {
 
 /**
  * 로그아웃 때 이 브라우저를 그 회원에게서 뗀다. 서버 행만 지우고 브라우저 구독은 남긴다.
+ * 서버에서 떼지 못했으면(오프라인·토큰 만료) 브라우저 구독을 끊는다. 알림을 다시 켜는 번거로움보다 다음 사람이
+ * 앞 사람의 알림을 받는 쪽이 나쁘다. 남은 서버 행은 푸시 서비스가 410을 주면 정리된다.
  *
  * <p>남기는 이유: 구독은 기기의 것이고, 지우면 다시 켤 때 권한 대화와 사용자 클릭이 필요하다
  * (사파리는 클릭 없이 구독을 만들지 못한다). 떼지 않으면 같은 브라우저로 다음에 로그인한 사람이
@@ -129,7 +132,13 @@ export async function disablePush(token: string): Promise<void> {
 export async function detachPushDevice(token: string): Promise<void> {
   const subscription = await currentSubscription()
   if (!subscription) return
-  await accountApi.unregisterPushSubscription(token, subscription.endpoint)
+  try {
+    await accountApi.unregisterPushSubscription(token, subscription.endpoint)
+  } catch (error) {
+    // 403은 이미 다른 회원의 구독이라는 뜻이다(다른 탭에서 로그인). 끊으면 그 회원의 알림이 멈춘다.
+    if (error instanceof ApiError && error.status === 403) return
+    await subscription.unsubscribe()
+  }
 }
 
 /**

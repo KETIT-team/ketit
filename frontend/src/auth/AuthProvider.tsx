@@ -64,6 +64,14 @@ function readStoredAuth(): StoredAuth | null {
   }
 }
 
+/**
+ * 탭끼리 한 번에 하나만 갱신한다. 리프레시 토큰은 한 번 쓰면 폐기되므로 두 탭이 같은 토큰을 보내면 늦은 쪽이
+ * 거절된다. 잠금이 없는 브라우저에서는 그냥 부르고, 진 쪽은 아래에서 이긴 쪽의 세션을 이어받는다.
+ */
+function oneTabAtATime<T>(run: () => Promise<T>): Promise<T> {
+  return 'locks' in navigator ? navigator.locks.request(STORAGE_KEY, run) : run()
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   if (USE_MOCK_API) return <AuthContext.Provider value={previewAuth}>{children}</AuthContext.Provider>
   return <SessionAuthProvider>{children}</SessionAuthProvider>
@@ -89,25 +97,34 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
     sessionRef.current = session
   }, [session])
 
-  const clearSession = useCallback(() => {
-    localStorage.removeItem(STORAGE_KEY)
+  /**
+   * 이 탭의 세션만 끝낸다. 저장소는 다른 탭과 함께 쓰므로 여기서 지우지 않는다. `sessionRef`를 바로 비워야
+   * 나가 있던 갱신이 돌아왔을 때 이미 끝난 세션인 줄 안다 — 상태가 다시 그려지기를 기다리면 늦는다.
+   */
+  const dropSession = useCallback(() => {
+    sessionRef.current = null
     setSession(null)
     setUser(null)
     setLoading(false)
   }, [])
 
   const endSession = useCallback(async (byUser: boolean) => {
-    const refreshToken = session?.refreshToken
-    const accessToken = session?.accessToken
+    const current = sessionRef.current
+    if (!current) return
+    // 다른 탭이 이미 갱신했으면 서버에 살아 있는 것은 저장된 쪽이다. 이 탭이 쥔 옛 토큰으로는 그것을 끝낼 수 없다.
+    // 저장된 것이 다른 회원의 로그인이면 건드리지 않는다.
+    const stored = readStoredAuth()
+    const { accessToken, refreshToken } = stored?.userId === current.userId ? stored : current
+    if (!stored || stored.userId === current.userId) localStorage.removeItem(STORAGE_KEY)
     setSignedOut(byUser)
-    clearSession()
+    dropSession()
     await Promise.all([
       // 사용자가 나간 것이면 이 브라우저를 그 회원에게서 뗀다 — 다음 사람이 앞 사람 알림을 받지 않게.
       // 서버가 끝낸 세션(401)은 토큰이 이미 죽어 부를 수 없고, 다음 로그인의 재등록이 소유자를 바꾼다.
-      byUser && accessToken ? detachPushDevice(accessToken).catch(() => undefined) : undefined,
-      refreshToken ? accountApi.logout(refreshToken).catch(() => undefined) : undefined,
+      byUser ? detachPushDevice(accessToken).catch(() => undefined) : undefined,
+      accountApi.logout(refreshToken).catch(() => undefined),
     ])
-  }, [clearSession, session?.accessToken, session?.refreshToken])
+  }, [dropSession])
   const logout = useCallback(() => endSession(true), [endSession])
   /** 서버가 401로 세션을 끝냈다. 사용자의 로그아웃이 아니다. */
   const expire = useCallback(() => endSession(false), [endSession])
@@ -121,25 +138,51 @@ function SessionAuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    configureAuthRefresh(async () => {
+    /**
+     * 다른 탭이 저장소를 바꿨으면 그 결과를 따른다. 바뀌지 않았으면 `undefined`다.
+     * 같은 회원의 새 세션이면 이어받고, 로그아웃했거나 다른 회원이 로그인했으면 이 탭의 세션을 끝낸다 —
+     * 그 세션을 이어받으면 이 화면의 요청이 다른 회원 이름으로 나간다.
+     */
+    const followOtherTab = (current: StoredAuth): string | null | undefined => {
+      const stored = readStoredAuth()
+      if (stored?.refreshToken === current.refreshToken) return undefined
+      if (stored?.userId === current.userId) {
+        saveSession(stored)
+        return stored.accessToken
+      }
+      setSignedOut(true)
+      dropSession()
+      return null
+    }
+    configureAuthRefresh(() => oneTabAtATime(async () => {
       const current = sessionRef.current
       if (!current) return null
+      const changed = followOtherTab(current)
+      if (changed !== undefined) return changed
       try {
         const next = await accountApi.refresh(current.refreshToken)
-        sessionRef.current = next
+        const stillMine = sessionRef.current === current && readStoredAuth()?.refreshToken === current.refreshToken
+        if (!stillMine) {
+          // 갱신이 나가 있는 동안 로그아웃했다. 저장하면 끝낸 로그인이 되살아나고, 버리기만 하면 서버에 세션이 남는다.
+          void accountApi.logout(next.refreshToken).catch(() => undefined)
+          return sessionRef.current === current ? followOtherTab(current) ?? null : null
+        }
         saveSession(next)
         return next.accessToken
       } catch (error) {
         if (error instanceof ApiError && terminalRefreshCodes.has(error.code)) {
-          sessionRef.current = null
-          clearSession()
+          // 다른 탭이 같은 토큰으로 먼저 갱신해 이쪽이 거절됐을 수 있다. 그 로그인을 지우지 않는다.
+          const winner = sessionRef.current === current ? followOtherTab(current) : null
+          if (winner !== undefined) return winner
+          localStorage.removeItem(STORAGE_KEY)
+          dropSession()
           return null
         }
         throw error
       }
-    })
+    }))
     return () => configureAuthRefresh(null)
-  }, [clearSession, saveSession])
+  }, [dropSession, saveSession])
 
   const refreshUser = useCallback(async () => {
     if (!session) return
