@@ -24,9 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 스케줄도 따로다 — 한 흐름에 묶으면 페널티가 실패했을 때 환불이 함께 멈추는 코드가 언젠가
  * 생긴다.
  *
- * <p>복구 사다리는 자동구매 카드 승인과 <b>똑같다</b>({@code ESCROW-PT-002}). 같은
+ * <p>복구 사다리는 자동구매 카드 승인과 같다({@code ESCROW-PT-002}). 같은
  * {@code provider_idempotency_key}로 재시도하고, 판별이 안 되면 {@code REVIEW_REQUIRED}다.
- * 새 메커니즘을 만들지 않는다.
+ * 하나만 다르다 — 청구할 카드를 그때그때 고르므로, 응답을 잃은 청구는 다시 보내기 전에 주문 조회부터 한다.
  *
  * <h2>적립은 확정된 뒤에만</h2>
  * 청구가 {@code SUCCEEDED}로 확정되는 순간 그 전액을 구매자에게 포인트로 적립한다
@@ -63,6 +63,14 @@ public class PenaltyExecutor {
         CancellationPenalty penalty = penaltyRepository.findById(penaltyId).orElse(null);
         if (penalty == null || penalty.getStatus().isTerminal()) {
             return;
+        }
+        if (penalty.getStatus() == PaymentStatus.UNKNOWN) {
+            // 앞서 보낸 청구가 승인됐는지부터 본다. 그사이 판매자가 카드를 바꿨으면 같은 키라도 다른 카드로 나가,
+            // 승인된 청구를 거절로 덮거나 두 번 청구할 수 있다.
+            ProviderOutcome earlier = resolveByLookup(penalty);
+            if (earlier != ProviderOutcome.FAILED) {
+                return;
+            }
         }
         String billingKey = findSellerBillingKey(penalty.getSellerId()).orElse(null);
         if (billingKey == null) {
@@ -116,6 +124,18 @@ public class PenaltyExecutor {
             transactions.escalate(penaltyId);
             return;
         }
+        switch (resolveByLookup(penalty)) {
+            case SUCCEEDED -> { }
+            case FAILED -> transactions.finalizeFailure(penaltyId);
+            case UNKNOWN -> transactions.escalate(penaltyId);
+        }
+    }
+
+    /**
+     * 응답을 잃은 청구를 주문 조회로 판별한다. 승인됐으면 여기서 확정하고, 나머지는 호출자가 정한다. 조회는 결제를
+     * 만들지 않는다.
+     */
+    private ProviderOutcome resolveByLookup(CancellationPenalty penalty) {
         CardPaymentGateway.CardApproval looked;
         try {
             // ---- 외부 호출 구간. 트랜잭션 밖이다. 청구할 때 주문번호로도 멱등키를 썼다 ----
@@ -124,15 +144,13 @@ public class PenaltyExecutor {
         } catch (UnsupportedOperationException e) {
             throw e;
         } catch (RuntimeException e) {
-            log.warn("페널티 주문 조회도 실패했다. 관리자 확인으로 넘긴다. penalty={}", penaltyId, e);
-            transactions.escalate(penaltyId);
-            return;
+            log.warn("페널티 주문 조회가 실패했다. penalty={}", penalty.getId(), e);
+            return ProviderOutcome.UNKNOWN;
         }
-        switch (looked.outcome()) {
-            case SUCCEEDED -> transactions.finalizeSuccessAndAward(penaltyId, looked.providerPaymentKey());
-            case FAILED -> transactions.finalizeFailure(penaltyId);
-            case UNKNOWN -> transactions.escalate(penaltyId);
+        if (looked.outcome() == ProviderOutcome.SUCCEEDED) {
+            transactions.finalizeSuccessAndAward(penalty.getId(), looked.providerPaymentKey());
         }
+        return looked.outcome();
     }
 
     /**
@@ -221,9 +239,11 @@ public class PenaltyExecutor {
          * <p>행을 잠근 뒤 확인 대기인지 다시 본다. 두 관리자가 동시에 반대로 판정하면 늦은 "청구 안 됨"이
          * {@code SUCCEEDED}를 덮어, 구매자는 포인트를 받았는데 장부에는 걷지 못한 페널티로 남는다.
          *
+         * <p>자기 트랜잭션을 열지 않고 {@code AdminDecisionTransactions}에 얹힌다. 따로 커밋하면 판정 기록과 갈라진다.
+         *
          * @return 이 판정을 적었으면 {@code true}, 이미 다른 판정이 끝났으면 {@code false}
          */
-        @Transactional(propagation = Propagation.REQUIRES_NEW)
+        @Transactional
         public boolean decideByAdmin(Long penaltyId, boolean charged) {
             CancellationPenalty penalty = penaltyRepository.findByIdForUpdate(penaltyId).orElseThrow();
             if (penalty.getStatus() != PaymentStatus.REVIEW_REQUIRED) {
@@ -239,9 +259,7 @@ public class PenaltyExecutor {
             return true;
         }
 
-         * <p>자기 트랜잭션을 열지 않고 {@code AdminDecisionTransactions}에 얹힌다. 따로 커밋하면 판정 기록과 갈라진다.
-         *
-        @Transactional
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
         public void markUnknown(Long penaltyId) {
             penaltyRepository.findById(penaltyId)
                     .filter(p -> !p.getStatus().isTerminal())

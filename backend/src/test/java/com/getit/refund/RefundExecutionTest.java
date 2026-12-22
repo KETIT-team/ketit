@@ -1,6 +1,7 @@
 package com.getit.refund;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,6 +15,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.Contention;
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -38,10 +41,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * 환불 카드 취소·페널티 청구·승인 보상. 정본은 trade-api.md §6.2와 {@code AP-ORDER-007}·
@@ -95,6 +100,9 @@ class RefundExecutionTest {
 
     @MockitoBean
     private CardPaymentGateway cardPaymentGateway;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @MockitoBean
     private PointService pointService;
@@ -340,6 +348,9 @@ class RefundExecutionTest {
         given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
                 .willThrow(new IllegalStateException("timeout"));
 
+        // 앞의 청구는 토스에 남아 있지 않다. 조회로 그것을 확인한 뒤에만 다시 청구한다.
+        noSuchChargeAtProvider();
+
         penaltyExecutor.execute(penaltyId);
         penaltyExecutor.execute(penaltyId);
 
@@ -410,6 +421,7 @@ class RefundExecutionTest {
         given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
                 .willThrow(new IllegalStateException("timeout"))
                 .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-penalty"));
+        noSuchChargeAtProvider();
         penaltyExecutor.execute(penaltyId);
         // 서버가 오래 멈췄다 켜진 상황. 만든 지는 한 시간이지만 청구는 이제 처음 시도했다.
         jdbcClient.sql("UPDATE cancellation_penalty SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR)").update();
@@ -520,6 +532,7 @@ class RefundExecutionTest {
                         .header("Authorization", "Bearer " + tokenService.issueAccessToken(SELLER, Role.USER)))
                 .andExpect(status().isForbidden());
 
+        TestAdmins.grant(jdbcClient, 9999L);
         mockMvc.perform(get("/api/payments/" + paymentId)
                         .header("Authorization", "Bearer " + tokenService.issueAccessToken(9999L, Role.ADMIN)))
                 .andExpect(status().isOk())
@@ -531,7 +544,136 @@ class RefundExecutionTest {
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }
 
+    // ---- 겹침과 중간 꺼짐 ---------------------------------------------------
+
+    @Test
+    @DisplayName("같은 환불을 두 번 실행해도 같은 키로만 취소하고 한 번만 확정한다 (AP-ORDER-008)")
+    void concurrentExecutionsCancelWithOneKeyAndFinalizeOnce() throws Exception {
+        long refundId = newRefund(RefundCause.SELLER_CANCEL);
+        markOrderRefundPending();
+        cancelSucceeds();
+
+        // 둘 다 토스에 취소를 보낸 뒤 결제 행 앞에 선다.
+        Contention.collide(jdbcClient, transactionManager, "payment", paymentId,
+                () -> executeQuietly(refundId), () -> executeQuietly(refundId));
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(cardPaymentGateway, times(2)).cancel(keys.capture(), anyString(), any());
+        // 같은 키라 토스가 두 번째 요청에는 첫 결과를 돌려준다. 돈은 한 번 돌아간다.
+        assertThat(keys.getAllValues().get(1)).isEqualTo(keys.getAllValues().get(0));
+        assertThat(refundRepository.findById(refundId).orElseThrow().getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM notification WHERE type = 'REFUND_COMPLETED'")
+                .query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("토스가 취소한 직후 서버가 꺼져도 같은 키로 다시 보내 끝낸다 (AP-ORDER-008)")
+    void crashAfterProviderCancelIsFinishedWithTheSameKey() {
+        long refundId = newRefund(RefundCause.SELLER_CANCEL);
+        markOrderRefundPending();
+        // 취소는 됐지만 결과를 적기 전에 죽었다. Error는 실행기가 잡지 않아 프로세스가 죽은 것과 같은 상태가 남는다.
+        given(cardPaymentGateway.cancel(anyString(), anyString(), any()))
+                .willThrow(new Error("서버가 꺼졌다"))
+                .willReturn(new CardPaymentGateway.CardCancellation(ProviderOutcome.SUCCEEDED, "ck-1"));
+        assertThatThrownBy(() -> refundExecutor.execute(refundId)).isInstanceOf(Error.class);
+        assertThat(refundRepository.findById(refundId).orElseThrow().getStatus()).isEqualTo(RefundStatus.REQUESTED);
+        jdbcClient.sql("UPDATE refund SET created_at = created_at - INTERVAL 1 HOUR, updated_at = updated_at - INTERVAL 1 HOUR")
+                .update();
+
+        scheduler().executeRequested();
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(cardPaymentGateway, times(2)).cancel(keys.capture(), anyString(), any());
+        assertThat(keys.getAllValues().get(1)).isEqualTo(keys.getAllValues().get(0));
+        assertThat(refundRepository.findById(refundId).orElseThrow().getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+    }
+
+    /** 진 쪽은 주문의 낙관적 잠금에서 밀려난다. 스케줄러도 이 예외를 적고 다음 주기로 넘어간다. */
+    private Void executeQuietly(long refundId) {
+        try {
+            refundExecutor.execute(refundId);
+        } catch (ConcurrencyFailureException e) {
+            // 이미 확정된 뒤다.
+        }
+        return null;
+    }
+
+    // ---- 스케줄러의 순서 ----------------------------------------------------
+
+    @Test
+    @DisplayName("서버가 오래 꺼져 있었어도 미확정 페널티는 끝내기 전에 한 번 더 청구한다 (ESCROW-PT-002)")
+    void longUnknownPenaltyIsRetriedBeforeGivingUp() {
+        long penaltyId = newPenalty();
+        leaveUnknownSinceLongAgo("cancellation_penalty", penaltyId);
+        noSuchChargeAtProvider();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-penalty"));
+
+        scheduler().chargePenalties();
+
+        assertThat(penaltyRepository.findById(penaltyId).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.SUCCEEDED);
+        verify(pointService).award(eq(BUYER), eq(21_300), eq(penaltyId));
+    }
+
+    @Test
+    @DisplayName("서버가 오래 꺼져 있었어도 미확정 환불은 사람에게 넘기기 전에 한 번 더 보낸다 (AP-ORDER-008)")
+    void longUnknownRefundIsResentBeforeEscalation() {
+        long refundId = newRefund(RefundCause.SELLER_CANCEL);
+        markOrderRefundPending();
+        leaveUnknownSinceLongAgo("refund", refundId);
+        cancelSucceeds();
+
+        scheduler().reconcileUnknown();
+
+        assertThat(refundRepository.findById(refundId).orElseThrow().getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+    }
+
+    @Test
+    @DisplayName("응답을 잃은 페널티는 카드가 바뀌었어도 조회부터 해 두 번 청구하지 않는다 (ESCROW-PT-002)")
+    void unknownPenaltyIsLookedUpBeforeChargingAnotherCard() {
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new IllegalStateException("timeout"));
+        penaltyExecutor.execute(penaltyId);
+        jdbcClient.sql("""
+                INSERT INTO payment_method
+                    (id, user_id, billing_key, issuer_code, masked_number, alias, status, created_at, updated_at)
+                VALUES (:id, :userId, 'bk-new-card', 'KB', '100576******1111', '새 카드', 'ACTIVE', NOW(6), NOW(6))
+                """).param("id", SELLER_CARD + 1).param("userId", SELLER).update();
+        given(cardPaymentGateway.lookupByOrderId(anyString(), eq(CardPaymentGateway.Merchant.BILLING)))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-penalty"));
+
+        penaltyExecutor.execute(penaltyId);
+
+        assertThat(penaltyRepository.findById(penaltyId).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.SUCCEEDED);
+        verify(cardPaymentGateway, times(1)).approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+        verify(cardPaymentGateway, never()).approve(anyString(), anyString(), eq("bk-new-card"), anyString(), anyInt());
+    }
+
     // ---- 도우미 -----------------------------------------------------------
+
+    /** 앞서 보낸 페널티 청구가 토스에 닿지 못했다. */
+    private void noSuchChargeAtProvider() {
+        given(cardPaymentGateway.lookupByOrderId(anyString(), eq(CardPaymentGateway.Merchant.BILLING)))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.FAILED, null));
+    }
+
+    /** 테스트에서는 스케줄러 빈이 뜨지 않아 직접 만든다. */
+    private RefundScheduler scheduler() {
+        return new RefundScheduler(refundRepository, penaltyRepository, refundExecutor, penaltyExecutor);
+    }
+
+    /** 미확정으로 적힌 직후 서버가 꺼졌다가 한참 뒤에 켜진 모양이다. */
+    private void leaveUnknownSinceLongAgo(String table, long id) {
+        jdbcClient.sql("""
+                        UPDATE %s SET status = 'UNKNOWN', created_at = UTC_TIMESTAMP(6) - INTERVAL 1 HOUR,
+                                      updated_at = UTC_TIMESTAMP(6) - INTERVAL 1 HOUR
+                        WHERE id = :id
+                        """.formatted(table)).param("id", id).update();
+    }
 
     private void cancelSucceeds() {
         given(cardPaymentGateway.cancel(anyString(), anyString(), any()))
