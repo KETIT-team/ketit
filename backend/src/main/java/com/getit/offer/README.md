@@ -15,4 +15,4 @@ Jira: S15P21B105-59. 근거: OFFER-OFFER-001~013, OFFER-RESV-001~007, offer-chat
 
 `OfferReservationExpiryScheduler`가 30초마다 `RESERVED AND reserved_until <= now`를 스캔하고 매물마다 자기 트랜잭션에서 매물 행을 잠근 뒤 `ACCEPTED → EXPIRED`, `releaseReservation`(판매자 제재 가드 포함)을 수행한다. 매물이 `AVAILABLE`로 복귀한 경우에만 커밋 뒤 `ListingMatchingService.matchForListing`을 부른다. 스캔 대상이 `RESERVED`뿐이므로 결제로 `PAYMENT_PENDING`이 된 건은 잡히지 않는다.
 
-같은 틱이 `ACCEPTED`인데 `expires_at`이 지났고 매물이 `RESERVED`·`PAYMENT_PENDING` 어느 쪽도 아닌 제안을 `EXPIRED`로 정리한다. 제안가 결제가 실패로 확정돼 BE-2가 매물을 `AVAILABLE`로 되돌린 뒤 남는 제안이 여기 해당한다. `PriceOfferService`에 실패 통지 메서드를 더하지 않은 이유는 접점 시그니처 변경이 협의 대상이기 때문이며, 이 정리는 최대 한 주기 늦게 같은 결과에 도달한다.
+같은 틱이 `ACCEPTED`인데 매물이 `RESERVED`·`PAYMENT_PENDING` 어느 쪽도 아닌 제안을 `EXPIRED`로 정리한다. 예약 시각이 남았어도 기다리지 않는다. 그 전에 다른 제안을 수락하면 수락 트랜잭션이 먼저 정리한다 — 두면 `ACCEPTED`가 둘이 되고, 같은 구매자가 옛 제안가로 결제할 수 있다. 제안가 결제가 실패로 확정돼 BE-2가 매물을 `AVAILABLE`로 되돌린 뒤 남는 제안이 여기 해당한다. `PriceOfferService`에 실패 통지 메서드를 더하지 않은 이유는 접점 시그니처 변경이 협의 대상이기 때문이며, 이 정리는 최대 한 주기 늦게 같은 결과에 도달한다.

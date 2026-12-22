@@ -329,9 +329,8 @@ class OfferApiTest {
         mvc.perform(accept(SELLER, b, 0)).andExpect(status().isOk());
         jdbc.sql("UPDATE listing SET status = 'AVAILABLE', reserved_buyer_id = NULL, reserved_until = NULL WHERE id = :id").param("id", NEGOTIABLE).update();
 
+        // 예약 시각(10분)이 남았어도 기다리지 않는다. 결제가 실패로 확정된 순간 끝난 제안이다.
         scheduler.tick(Instant.now());
-        assertThat(offerStatus(b)).isEqualTo("ACCEPTED");
-        scheduler.tick(Instant.now().plus(Duration.ofMinutes(11)));
         assertThat(offerStatus(b)).isEqualTo("EXPIRED");
         verify(matching, never()).matchForListing(anyLong());
     }

@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
@@ -45,14 +46,16 @@ public class OfferService {
     private final OfferEventPublisher events;
     private final OfferCursorCodec cursors;
     private final com.getit.contract.NotificationService notifications;
+    private final OfferExpiryService expiry;
 
     OfferService(OfferRepository offers, ListingStateService states, OfferEventPublisher events, OfferCursorCodec cursors,
-            com.getit.contract.NotificationService notifications) {
+            com.getit.contract.NotificationService notifications, OfferExpiryService expiry) {
         this.offers = offers;
         this.states = states;
         this.events = events;
         this.cursors = cursors;
         this.notifications = notifications;
+        this.expiry = expiry;
     }
 
     // ---- POST /api/price-offers ------------------------------------------------------------
@@ -143,7 +146,14 @@ public class OfferService {
 
     // ---- accept / reject / withdraw --------------------------------------------------------
 
-    @Transactional
+    /**
+     * 수락. 나머지 {@code PENDING}을 같은 트랜잭션에서 모두 거절한다(OFFER-OFFER-009).
+     *
+     * <p><b>{@code READ_COMMITTED}인 이유가 있다.</b> 매물 잠금을 기다리는 동안 커밋된 제안도 거절해야 하는데, 기본
+     * 격리 수준에서는 첫 조회의 스냅숏에 없어 보이지 않는다. 그 제안은 팔린 매물에 {@code PENDING}으로 남는다. 제안을
+     * 잠금 읽기로 다시 읽는 방법은 쓰지 않았다 — 옆 매물의 제안 구간까지 갭 잠금이 걸려 서로 교착할 수 있다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OfferResponses.Accepted accept(long sellerId, long priceOfferId, JsonNode body, Instant now) {
         int version = AcceptRequest.parse(body);
         OfferRepository.Listing listing = offers.lockListingForOffer(priceOfferId).orElseThrow(OfferErrors::notFound);
@@ -165,6 +175,7 @@ public class OfferService {
             // 공개가 이상의 제안가나 제안을 끈 매물의 예약은 만들지 않는다.
             throw OfferErrors.conflict("OFFER_NOT_ALLOWED");
         }
+        expiry.expireLeftovers(listing.id(), now);
         Instant expires = now.plus(RESERVATION);
         if (offers.transition(priceOfferId, OfferStatus.PENDING, OfferStatus.ACCEPTED, expires, now) == 0) {
             throw OfferErrors.notTransitionable();
