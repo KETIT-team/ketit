@@ -711,8 +711,9 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 4. `version` 일치 확인. 아니면 409 `VERSION_CONFLICT`.
 5. 회차 시각 확인. `performance_session.starts_at`이 이미 지났으면 409 `SESSION_ALREADY_STARTED`. 지난 회차 매물을 되살려도 §4의 비활성 스케줄러가 1분 안에 다시 내리므로 그 왕복을 여기서 끊는다.
 6. **판매자 상태 가드**(`LIST-STATE-007`): `user.seller_status`를 읽는다. `ACTIVE`가 아니면 409 `SELLER_SUSPENDED`이며 `listing.status`는 그대로다. `LIST-STATE-007`이 규정하는 "`AVAILABLE` 대신 `SUSPENDED_BY_POLICY`를 쓴다"는 규칙과 충돌하지 않는다 — 이 경로에서는 현재 값이 이미 `SUSPENDED_BY_POLICY`이므로 대체 기록이 무변경이고, 그 사실을 판매자에게 알려야 하므로 성공이 아니라 409로 응답한다. **아직 제재 중인 판매자의 재활성화 요청은 이 단계에서 실패한다.**
-7. `deleted_at`을 NULL로 되돌리고 `status`가 `SUSPENDED_BY_POLICY`였다면 `AVAILABLE`로 쓴 뒤 `version`을 1 증가시킨다.
-8. **같은 트랜잭션에서 매칭을 1회 실행한다.** 이 실행은 `AP-MATCH-001`의 "매물이 거래 가능 상태로 등록·수정된 순간" 트리거 계열에 속하며 새 트리거를 만드는 것이 아니다.
+7. 활성 결제수단 확인. 없으면 409 `PAYMENT_METHOD_NOT_REGISTERED`이며 매물은 그대로다.
+8. `deleted_at`을 NULL로 되돌리고 `status`가 `SUSPENDED_BY_POLICY`였다면 `AVAILABLE`로 쓴 뒤 `version`을 1 증가시킨다.
+9. **같은 트랜잭션에서 매칭을 1회 실행한다.** 이 실행은 `AP-MATCH-001`의 "매물이 거래 가능 상태로 등록·수정된 순간" 트리거 계열에 속하며 새 트리거를 만드는 것이 아니다.
 
 시간 경과나 스케줄러는 이 전이를 절대 기록하지 않는다. 제재 기간이 끝나 `seller_status`가 `ACTIVE`로 돌아와도(`ACC-SANCT-006`) `listing.status`는 그대로이며, 판매자 본인의 이 요청만이 매물을 되살린다. `seller_status`를 되돌리는 만료 스케줄러는 `trade-api.md` §6.2의 `판매 정지 만료`이며 매물을 자동 재활성화하지 않는다.
 
@@ -727,6 +728,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 | 409 | `VERSION_CONFLICT` | `version` 불일치 |
 | 409 | `SELLER_SUSPENDED` | `seller_status`가 `ACTIVE`가 아님. 본문에 `sellerStatus`·`sellSuspendedUntil`을 더한다(`account-api.md` §1.5) |
 | 409 | `SESSION_ALREADY_STARTED` | 지목한 회차가 이미 시작함 |
+| 409 | `PAYMENT_METHOD_NOT_REGISTERED` | 판매자에게 활성 결제수단이 없음 |
 | 422 | `VALIDATION_FAILED` | `version` 누락 |
 
 - **요구사항**: LIST-STATE-006, LIST-STATE-007, LIST-STATE-009

@@ -1206,6 +1206,7 @@ SMS 보조 알림은 `phone_verified_at`이 기록된 번호로만 발송한다(
 | `SETTLEMENT_PAID` | 판매자 | 켠 채널 | 정산 이체 완료 | AP-NOTIFY-001 |
 | `SETTLEMENT_FAILED` | 판매자 | 켠 채널 | 받는 계좌 오류(`A1003`)로 정산 이체가 거절됨. `refId`는 주문, 경로는 정산 계좌 화면(`/my/accounts`). 계좌를 다시 인증하면 다시 보낸다 | AP-ORDER-004 |
 | `LINKED_ACCOUNT_VERIFIED` | 회원 | 켠 채널 | 1원 인증으로 정산 계좌 연결 완료 | AP-NOTIFY-001 |
+| `PAYMENT_METHOD_REVOKED` | 회원 | 켠 채널 | 카드 해지 확정(미뤄 둔 해지의 마무리 포함). `refId`는 결제수단, 경로는 카드 화면(`/my/payments`). 함께 종료한 자동구매는 개수만 적는다 | AP-REG-008, AP-NOTIFY-001 |
 | `OFFER_RECEIVED` | 판매자 | 웹 푸시만 | 가격제안 도착 | OFFER-OFFER-014 |
 | `OFFER_ACCEPTED` | 구매자 | 웹 푸시만 | 가격제안 수락 | OFFER-OFFER-014 |
 | `OFFER_REJECTED` | 구매자 | 웹 푸시만 | 가격제안 거절 | OFFER-OFFER-014 |

@@ -40,6 +40,9 @@ public class PaymentMethodReader {
      * 행이 사라졌을 때 검증을 통과한 뒤에 예외가 나고, 값이 바뀌었을 때는 검증한 것과 다른
      * 카드로 청구한다. 필요 없는 쪽은 반환값을 버리면 된다.
      *
+     * <p>공유 잠금으로 읽는다. 해지는 카드 행을 잠그고 그 카드를 쓰는 자동구매를 끝내는데, 여기서 그냥 읽으면 해지가
+     * 끝나기 직전의 "사용 가능"을 보고 해지된 카드를 새로 물린다. 잠가 두면 한쪽이 끝난 뒤의 상태를 본다.
+     *
      * @param paymentMethodId 확인할 결제수단
      * @return {@code payment_method.billing_key}. <b>응답·로그에 절대 싣지 않는다</b>
      *         (trade-api.md §1.8)
@@ -54,6 +57,7 @@ public class PaymentMethodReader {
                                revocation_requested_at IS NOT NULL AS revocation_pending
                         FROM payment_method
                         WHERE id = :id
+                        FOR SHARE
                         """)
                 .param("id", paymentMethodId)
                 .query((rs, n) -> new Row(

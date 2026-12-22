@@ -129,7 +129,10 @@ public class MatchClaimService {
      * 그 보상 경로는 실패할 수 있다. 잠금이 그 경로 자체를 없앤다.
      */
     private Optional<Long> claim(ListingRow listing, Agent agent, Instant now) {
-        matchingRepository.lockPaymentMethodForClaim(agent.getPaymentMethodId());
+        if (!matchingRepository.lockUsablePaymentMethod(agent.getPaymentMethodId())) {
+            log.warn("쓸 수 없는 카드를 물고 있는 자동구매를 건너뛴다. agent={}", agent.getId());
+            return Optional.empty();
+        }
         if (matchingRepository.claimAgent(agent.getId(), agent.getVersion()) == 0) {
             // 다른 매물이 먼저 가져갔거나 그 사이 만료·취소·수정됐다(SEQ-10·SEQ-11). 수정된 것은 수정
             // 커밋 뒤의 탐색이나 복구 스캔이 새 조건으로 다시 본다.

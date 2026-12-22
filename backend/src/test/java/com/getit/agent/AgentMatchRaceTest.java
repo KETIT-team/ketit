@@ -264,6 +264,52 @@ class AgentMatchRaceTest {
                 .approve(anyString(), anyString(), anyString(), anyString(), anyInt());
     }
 
+    @Test
+    @DisplayName("쓸 수 없게 된 카드를 물고 있는 자동구매는 선점하지 않는다 (AP-REG-008)")
+    void claimSkipsAgentWhoseCardIsRevoked() {
+        long listing = insertListing();
+        long agent = insertAgent();
+        jdbc.sql("UPDATE payment_method SET status = 'REVOKED', revocation_requested_at = UTC_TIMESTAMP(6) WHERE id = :id")
+                .param("id", CARD).update();
+
+        matching.matchForListing(listing);
+
+        assertThat(paymentCount(agent)).isZero();
+        assertThat(listingStatus(listing)).isEqualTo("AVAILABLE");
+        verify(cardPaymentGateway, never())
+                .approve(anyString(), anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("해지 중인 카드로 바꾸려는 수정은 해지를 기다렸다가 409다 (AP-REG-008)")
+    void editWaitsForRevocationOfTheNewCard() throws Exception {
+        long agent = insertAgent();
+        long other = CARD + 1;
+        jdbc.sql("""
+                INSERT INTO payment_method
+                    (id, user_id, billing_key, issuer_code, masked_number, alias, status, created_at, updated_at)
+                VALUES (:id, :user, 'bk-race-2', 'SHINHAN', '100576******8099', '둘째', 'ACTIVE', NOW(6), NOW(6))
+                """).param("id", other).param("user", BUYER).update();
+
+        CompletableFuture<Integer> edit = new TransactionTemplate(transactionManager).execute(tx -> {
+            // 해지가 카드를 잠그고 이 카드를 쓰는 자동구매가 없음을 확인한 뒤, 아직 커밋하지 않았다.
+            jdbc.sql("SELECT id FROM payment_method WHERE id = :id FOR UPDATE").param("id", other).query(Long.class).single();
+            assertThat(terminationService.terminateFor(other).terminatedAgentIds()).isEmpty();
+            jdbc.sql("UPDATE payment_method SET status = 'REVOKED', revocation_requested_at = UTC_TIMESTAMP(6) WHERE id = :id")
+                    .param("id", other).update();
+            CompletableFuture<Integer> started = CompletableFuture.supplyAsync(() -> send(
+                    patch("/api/automatic-purchases/{id}", agent)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"version\": 0, \"paymentMethodId\": %d}".formatted(other))));
+            await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnCard() == 1);
+            return started;
+        });
+
+        assertThat(edit.get(20, TimeUnit.SECONDS)).isEqualTo(409);
+        assertThat(jdbc.sql("SELECT payment_method_id FROM agent WHERE id = :id").param("id", agent)
+                .query(Long.class).single()).isEqualTo(CARD);
+    }
+
     // ---- 도우미 ----------------------------------------------------------------
 
     /** 요청이 자동구매를 읽은 뒤 {@code winner}가 먼저 커밋했을 때 그 요청이 받는 상태 코드. */

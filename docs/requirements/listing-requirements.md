@@ -293,6 +293,7 @@ void tick() {
 - **LIST-STATE-006** `SUSPENDED_BY_POLICY → AVAILABLE` 전이는 그 매물의 판매자 본인이 보낸 명시적 재활성화 요청으로만 기록되며, 성공하면 그 즉시 매칭이 실행된다. 이때의 매칭 실행은 `AP-MATCH-001`의 **"매물이 거래 가능 상태로 등록·수정된 순간"** 트리거 계열에 속하며, 여섯 번째 트리거를 새로 만드는 것이 아니다.
   - 시간 경과나 스케줄러가 이 전이를 기록하지 않는다. 제재 기간이 끝나 `seller_status`가 `ACTIVE`로 돌아와도(`ACC-SANCT-006`) `listing.status`는 그대로다.
   - 판매자 본인이 아닌 요청은 403, 매물이 `SUSPENDED_BY_POLICY`가 아니거나 판매자가 아직 제재 중이면 409다.
+  - 재활성화도 등록과 같이 활성 결제수단을 요구한다(`LIST-REG-007`). 숨긴 동안에는 카드를 해지할 수 있어서, 확인하지 않으면 페널티를 청구할 카드 없이 판매가 열린다(`ESCROW-PT-001`).
   - 재활성화 쓰기도 `LIST-STATE-007`의 판매자 상태 확인을 지난다. 판매자가 아직 제재 중이면 그 확인 이전에 409로 걸리므로 두 규칙이 충돌하지 않는다.
 
 - **LIST-STATE-007** `listing.status`를 `AVAILABLE`로 되돌리는 **모든 경로**는 쓰기 직전에 그 매물 판매자의 `seller_status`를 읽고, 값이 `ACTIVE`가 아니면 `AVAILABLE` 대신 `SUSPENDED_BY_POLICY`를 기록한다.

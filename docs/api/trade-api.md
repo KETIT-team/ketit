@@ -639,20 +639,21 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 - `status = 'ACTIVE'`여야 한다. 이미 `REVOKED`면 409 `PAYMENT_METHOD_REVOKED`다.
 - `version` 불일치는 409 `VERSION_CONFLICT`다.
 - `revocation = 'DEFERRED'` 상태에서의 재요청은 같은 키·같은 지문이면 원 응답 재생, 다른 키면 409 `PAYMENT_METHOD_REVOCATION_PENDING`이다.
+- 쓸 수 있는 마지막 카드이고 판매가 아직 끝나지 않았으면 409 `PAYMENT_METHOD_REQUIRED_FOR_SALE`이다. 무엇을 "끝나지 않은 판매"로 보는지는 `ESCROW-PT-001`이 정본이다. 카드 교체(PATCH)는 이 조건과 무관하게 된다.
 
 부수 효과와 순서
 
-1. 트랜잭션 1: `payment_method` 행을 잠그고 `ix_agent_payment_method`로 참조 에이전트를 찾는다.
+1. 트랜잭션 1: 요청자의 활성 카드를 `id` 순서로 모두 잠그고(두 장을 동시에 해지해도 마지막 한 장은 남는다) `ix_agent_payment_method`로 참조 에이전트를 찾는다.
    - `ACTIVE` 에이전트는 **즉시** `PAYMENT_METHOD_INVALID`로 종료하고 각각 `version`을 1 증가시킨다(AP-REG-008).
    - `PAYMENT_PENDING` 에이전트가 하나라도 있으면 `revocation_requested_at = now`를 기록하고 `payment_method.status`는 `ACTIVE`로 유지한 채 `version`을 1 증가시킨다. **이 시점부터 `revocation = DEFERRED`이므로 새 에이전트가 이 결제수단을 선택할 수 없다.** 제공자 해지 호출은 하지 않는다.
 2. 지연이 아닌 경우: **`payment_method.status`를 먼저 `REVOKED`로 커밋한다.** 토스페이먼츠 빌링키 삭제 API의 재호출(이미 삭제된 빌링키 재삭제) 안전성은 확인되지 않았으므로(`docs/integrations/toss-payments-contract.md` — 원문 미확인), GETIT 쪽 상태를 먼저 확정해 그 호출의 성패와 무관하게 사용자 관점의 해지가 항상 성립하게 한다. 그 뒤 새 `provider_idempotency_key`로 빌링키 삭제 API를 한 번 호출한다.
-3. 지연된 경우의 마무리는 **내부 트리거**다(§6.2). `PAYMENT_PENDING` 결제가 `SUCCEEDED`/`FAILED`로 확정되어 에이전트가 `DONE` 또는 `PAYMENT_FAILED`로 종결한 직후, `ix_payment_method_revocation`으로 찾은 행에 대해 2번 절차를 수행한다. `revocation_requested_at`이 영속되므로 서버 재시작 후에도 이어진다.
+3. 지연된 경우의 마무리는 **내부 트리거**다(§6.2). 30초마다 `ix_payment_method_revocation`을 훑어, `PAYMENT_PENDING` 에이전트가 모두 `DONE` 또는 `PAYMENT_FAILED`로 종결한 결제수단에 대해 2번 절차를 수행한다. `revocation_requested_at`이 영속되므로 서버 재시작 후에도 이어진다.
    - **승인 후 확정 불가로 보상 환불이 끝난 건도 이 조건을 만족시킨다.** 보상 환불이 `SUCCEEDED`가 되는 상쇄 트랜잭션이 에이전트를 `PAYMENT_PENDING → PAYMENT_FAILED`로 종결하므로(ERD §5.2 `보상 환불 복구 서비스` 행), 그 에이전트 때문에 지연되어 있던 해지도 같은 트리거로 마무리된다. 이 전이가 없으면 지연 해지는 영구히 완료되지 않는다.
 4. 해지 확정 시 알림과 발송 대기 항목을 저장하고, 발송은 커밋 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 수행한다(AP-NOTIFY-001). 종료된 에이전트는 알림 본문에 개수로만 표기하고 제공자 식별자를 넣지 않는다.
 
 유실 응답 복구(mutation 재전송 없음)
 
-- **GETIT 쪽 `REVOKED`는 이미 확정되어 있으므로 사용자 응답은 영향받지 않는다.** 빌링키 삭제 호출이 실패하거나 응답이 유실되어도 같은 `provider_idempotency_key`로 재시도하며, 그래도 판별 불가하면 감사 로그 수준으로 남기고 관리자가 별도 정리한다(제공자 쪽 빌링키 잔존 가능성 — 원문 미확인).
+- **GETIT 쪽 `REVOKED`는 이미 확정되어 있으므로 사용자 응답은 영향받지 않는다.** 빌링키 삭제 호출이 실패하거나 응답이 유실되면 재시도하지 않고 로그로 남긴다(SEQ-12). 제공자 쪽에 빌링키가 남을 수 있지만 GETIT은 해지된 결제수단으로 승인을 내지 않는다.
 
 오류
 
@@ -665,11 +666,12 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 409 | `VERSION_CONFLICT` | `version` 불일치 |
 | 409 | `PAYMENT_METHOD_REVOKED` | 이미 해지됨 |
 | 409 | `PAYMENT_METHOD_REVOCATION_PENDING` | 다른 키로 지연 해지 재요청 |
+| 409 | `PAYMENT_METHOD_REQUIRED_FOR_SALE` | 끝나지 않은 판매가 있는 판매자의 마지막 카드 |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키·다른 지문 |
 
 빌링키 삭제 호출의 실패·미확정은 이 엔드포인트의 HTTP 응답에 영향을 주지 않는다 — `payment_method.status`가 이미 `REVOKED`로 커밋된 뒤에 호출하기 때문이다(감사 로그 수준으로만 남긴다).
 
-- **요구사항**: AP-REG-008, AP-REG-005(진행 중 결제 보호), AP-NOTIFY-001
+- **요구사항**: AP-REG-008, AP-REG-005(진행 중 결제 보호), AP-NOTIFY-001, ESCROW-PT-001(마지막 카드)
 
 ### POST /api/linked-accounts
 
@@ -2452,7 +2454,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 실패 이체 재시도(상대 계좌측 원인, 정산 전용) | 판매자의 계좌 수정·재연결 이후. 실패(`failure_code = A1003`) 뒤에 계좌를 다시 인증하면 1분 주기 복구 스캔이 정산을 `REQUESTED`로 되돌리고, 실패를 적는 트랜잭션은 판매자에게 `SETTLEMENT_FAILED`를 알린다 | 원 실패 작업을 부모로 하는 **새 `PREPARED` `ACCOUNT_TRANSFER`** 와 새 기관거래고유번호로만 재시도. 원 작업 재전송 0회. **환불은 카드 취소이므로 이 경로가 없다**(관리자가 재시도를 승인) | AP-ORDER-008 |
 | 실패 이체 재시도(플랫폼측 원인, 정산 전용) | `ix_settlement_recovery`로 `FAILED` 스캔, 지수 백오프(실패 시각부터 5·10·20·40분). 실패를 적는 트랜잭션과 다시 여는 트랜잭션이 나뉘어 있어도 행이 `FAILED`로 남으므로 그 사이 서버가 죽어도 스캔이 다시 집는다 | `A1014` 잔액 부족·`A1016`/`A1017` 한도 초과처럼 **상대방 개입이 필요 없는 실패**를 정산 복구 서비스가 자동 재시도한다. 새 `PREPARED` `ACCOUNT_TRANSFER`(부모 = 실패한 원 작업), 새 기관거래고유번호. **최대 5회이며 연속 5회 실패로 한도에 도달하면 `settlement`를 `REVIEW_REQUIRED`로 에스컬레이션**해 관리자 대사 경로(25)로 넘긴다. 무한 재시도를 두지 않기 위한 상한이다 | AP-ORDER-008, AP-ORDER-004 |
 | 지연 승인 재개 | 주기 스캔 | 직렬화 불변식(AP-PAY-002) 때문에 승인을 미룬 결제를 재개한다. 대상은 `payment.status = 'REQUESTED' AND provider_idempotency_key IS NULL`(`ix_payment_recovery`)이며, 같은 결제수단에 `REQUESTED`/`UNKNOWN` 선행 결제가 없어진 건부터(에이전트 결제끼리는 먼저 만든 것이 선행이다) `provider_idempotency_key`를 커밋하고 승인을 1회 발행한다. 이 트리거가 없으면 지연된 승인은 서버 재시작 전까지 스스로 깨어나지 못한다 | AP-PAY-002, AP-REC-002 |
-| 지연 해지 마무리 | `PAYMENT_PENDING` 결제 확정 직후, `ix_payment_method_revocation` 스캔 | `revocation_requested_at`이 남은 결제수단을 새 `provider_idempotency_key`로 빌링키 삭제 API를 호출해 `REVOKED`로 확정(GETIT 쪽 `REVOKED`는 이미 커밋되어 있다) | AP-REG-008 |
+| 지연 해지 마무리 | 30초 주기, `ix_payment_method_revocation` 스캔 | `revocation_requested_at`이 남았고 `PAYMENT_PENDING` 에이전트가 없는 결제수단을 `REVOKED`로 확정하고 해지 알림을 저장한 뒤, 커밋 밖에서 빌링키 삭제 API를 한 번 호출 | AP-REG-008 |
 | 판매 정지 만료 | `ix_user_suspension` 스캔 | `sell_suspended_until` 경과 시 `seller_status`를 `ACTIVE`로, `sell_suspended_until`을 NULL로 되돌린다. **매물은 자동 재활성화하지 않는다** | AP-ORDER-006 |
 | 알림 저장과 발송 | 결과 트랜잭션 안 저장 + 커밋 뒤 발송. 기본 전송 방식 `getit.notification.transport=rabbit`에서는 아웃박스 릴레이(`getit.notification.relay-tick` 기본 1초, `relay-batch` 기본 20건)가 대기 항목을 RabbitMQ로 옮기고 소비자가 발송한다. `db`에서는 예전 `NotificationDeliveryWorker`가 `getit.scheduling.notification-delivery-interval`(기본 5초)마다 발송한다 | 알림과 발송 대기 항목은 트랜잭션 안에 저장, 발송은 트랜잭션 밖에서 회원이 켠 채널로 수행. 발송 실패는 롤백·상태 변경을 유발하지 않는다 | AP-NOTIFY-001, AP-NOTIFY-002, AP-NOTIFY-003 |
 | 멱등 레코드 정리 | `ix_idempotency_created` 스캔 | 보관 기간 경과분 삭제. `payment.idempotency_key`는 FK 없는 논리 참조이므로 정리를 막지 않는다 | AP-PAY-009 |

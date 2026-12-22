@@ -33,6 +33,14 @@ public class SellerEligibilityReader {
         if (!hasVerifiedAccount(sellerId)) {
             throw ListingErrors.linkedAccountNotVerified();
         }
+        requireActivePaymentMethod(sellerId);
+    }
+
+    /**
+     * 활성 결제수단이 없으면 409를 던진다. 숨긴 매물을 다시 팔 때도 본다 — 숨긴 동안에는 카드를 해지할 수 있어서,
+     * 안 보면 페널티를 청구할 카드 없이 판매가 열린다({@code ESCROW-PT-001}).
+     */
+    public void requireActivePaymentMethod(Long sellerId) {
         if (!hasActivePaymentMethod(sellerId)) {
             throw ListingErrors.paymentMethodNotRegistered();
         }
@@ -79,6 +87,7 @@ public class SellerEligibilityReader {
      * 카드로는 페널티를 청구할 수 없으므로 "등록됐다"고 볼 수 없다. 지연 해지 요청이 걸린
      * 카드({@code revocation_requested_at})도 곧 사라질 카드라 제외한다.
      */
+    /** 공유 잠금으로 읽는다. 그냥 읽으면 해지가 끝나기 직전의 카드를 보고 청구할 카드 없는 매물이 올라간다({@code ESCROW-PT-001}). */
     private boolean hasActivePaymentMethod(Long sellerId) {
         return jdbcClient.sql("""
                         SELECT 1 FROM payment_method
@@ -86,7 +95,7 @@ public class SellerEligibilityReader {
                           AND status = 'ACTIVE'
                           AND billing_key IS NOT NULL
                           AND revocation_requested_at IS NULL
-                        LIMIT 1
+                        LIMIT 1 FOR SHARE
                         """)
                 .param("id", sellerId)
                 .query(Integer.class)

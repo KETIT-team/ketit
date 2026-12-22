@@ -1,6 +1,7 @@
 package com.getit.purchase;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -16,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.getit.TestcontainersConfiguration;
 import com.getit.billing.PaymentInProgressReader;
+import com.getit.common.error.ApiException;
 import com.getit.common.time.Utc;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -28,6 +30,7 @@ import com.getit.order.OrderRepository;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 import com.getit.payment.PaymentStatus;
+import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -75,6 +78,9 @@ class PurchaseApiTest {
 
     @Autowired
     private PaymentRepository paymentRepository;
+
+    @Autowired
+    private PurchaseClaimService purchaseClaimService;
 
     @Autowired
     private OrderRepository orderRepository;
@@ -690,6 +696,20 @@ class PurchaseApiTest {
         verify(cardPaymentGateway, times(1)).approve(
                 anyString(), anyString(), eq("bk-buyer"), anyString(), eq(charge));
         verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("카드 확인과 선점 사이에 해지된 카드로는 선점하지 않는다")
+    void cardRevokedBeforeClaimIsRejected() {
+        long pm = insertPaymentMethod(BUYER, "REVOKED", "bk-buyer");
+
+        // 요청은 선점 앞에서 카드를 한 번 확인한다. 그 뒤에 해지된 상황이라 선점부터 부른다.
+        assertThatThrownBy(() -> purchaseClaimService.claimListing(listingId, BUYER,
+                new PurchaseClaimService.PurchaseInput(null, pm, UNIT_PRICE * 2, "PIN", UNIT_PRICE, null, "order-revoked"),
+                Instant.now()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo("PAYMENT_METHOD_INVALID"));
+        assertThat(listingStatus(listingId)).isEqualTo("AVAILABLE");
     }
 
     @Test

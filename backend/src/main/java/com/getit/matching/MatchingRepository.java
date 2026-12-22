@@ -205,12 +205,19 @@ public class MatchingRepository {
      *
      * <p>카드 해지는 카드 → 에이전트 순으로 잠근다(SEQ-12). 선점이 에이전트를 먼저 잡으면 뒤이은
      * {@code payment} INSERT의 외래 키 검사가 카드를 기다려 서로 교착한다.
+     *
+     * @return 그 카드로 승인을 낼 수 있으면 참. 해지가 자동구매를 끝내므로 보통은 참이지만, 돈이 나가기 직전이라
+     *         잠근 상태로 한 번 더 본다
      */
-    public void lockPaymentMethodForClaim(Long paymentMethodId) {
-        jdbcClient.sql("SELECT id FROM payment_method WHERE id = :id FOR SHARE")
+    public boolean lockUsablePaymentMethod(Long paymentMethodId) {
+        return jdbcClient.sql("""
+                        SELECT status = 'ACTIVE' AND billing_key IS NOT NULL AND revocation_requested_at IS NULL
+                        FROM payment_method WHERE id = :id FOR SHARE
+                        """)
                 .param("id", paymentMethodId)
-                .query(Long.class)
-                .optional();
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
     }
 
     /** 선점을 되돌린다. 같은 트랜잭션 안에서 뒤 단계가 실패했을 때만 쓴다. */

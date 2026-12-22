@@ -1,5 +1,6 @@
 package com.getit.purchase;
 
+import com.getit.agent.AgentErrors;
 import com.getit.common.time.Utc;
 import com.getit.matching.DutchPricer;
 import com.getit.matching.ListingRow;
@@ -138,6 +139,10 @@ public class PurchaseClaimService {
             String fromStatus) {
 
         requireUsableAsOrderId(input.idempotencyKey());
+        if (input.paymentMethodId() != null && !matchingRepository.lockUsablePaymentMethod(input.paymentMethodId())) {
+            // 요청 앞에서 확인한 뒤 해지됐다. 카드를 회원보다 먼저 잠가 해지·자동구매 선점과 순서를 맞춘다.
+            throw AgentErrors.paymentMethodInvalid();
+        }
 
         int shippingFee = MatchRules.shippingFeeFor(input.deliveryMethod());
         int totalAmount = unitPrice * listing.quantity() + shippingFee;

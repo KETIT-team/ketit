@@ -846,9 +846,10 @@ sequenceDiagram
     participant SMS as SMS Provider
 
     Buyer->>API: DELETE /api/payment-methods/7?version=0 + Idempotency-Key
+    Note over API,DB: 판매가 끝나지 않은 판매자의 마지막 카드면 여기서 409로 끝난다. ESCROW-PT-001
     rect rgb(226, 240, 255)
         Note over API,DB: TX1 결제수단 행 잠금과 참조 에이전트 정리. 외부 호출 0회
-        API->>DB: SELECT payment_method FOR UPDATE. status=ACTIVE 와 version 일치 확인
+        API->>DB: 요청자의 활성 payment_method 를 id 순서로 FOR UPDATE. status=ACTIVE 와 version 일치 확인
         Note right of DB: 잠금 순서는 카드, 에이전트다. 매칭 선점도 같은 순서라 서로 교착하지 않는다
         API->>DB: ix_agent_payment_method 로 참조 에이전트 조회
         API->>DB: ACTIVE 에이전트 → PAYMENT_METHOD_INVALID, 각 version 1 증가
@@ -864,11 +865,12 @@ sequenceDiagram
 
     Note over PO,RVK: 지연된 경우 — 진행 중 결제가 확정될 때까지 기다린다. AP-REG-005
     PO->>DB: PAYMENT_PENDING 결제가 SUCCEEDED 또는 FAILED 로 확정. agent 는 DONE 또는 PAYMENT_FAILED 로 종결
-    PO->>RVK: 확정 직후 내부 트리거. ix_payment_method_revocation 로 대상 조회
+    RVK->>DB: 30초 주기 스캔. ix_payment_method_revocation 에서 PAYMENT_PENDING 에이전트가 없는 결제수단을 찾는다
     Note over RVK,DB: revocation_requested_at 이 영속되므로 서버가 재시작해도 이어진다
 
     rect rgb(226, 240, 255)
         Note over RVK,DB: TX2 GETIT 쪽 해지를 먼저 확정한다. financial_operation 마커는 없다 — 빌링키 삭제 호출 전에 사용자 관점의 해지를 항상 먼저 성립시키기 위해서다(`docs/integrations/toss-payments-contract.md`)
+        RVK->>DB: SELECT payment_method FOR UPDATE. 스캔 뒤 바뀌었을 수 있어 해지 대기인지 다시 확인
         RVK->>DB: payment_method ACTIVE → REVOKED
         RVK->>NS: 해지 알림 저장. 종료된 에이전트는 개수로만 표기하고 제공자 식별자를 넣지 않는다
         NS->>DB: INSERT notification
@@ -895,7 +897,7 @@ sequenceDiagram
 - **순서가 SSAFY 시절과 반대다.** GETIT 쪽 `REVOKED` 커밋이 먼저이고 빌링키 삭제 호출은 그 뒤를 잇는다. 삭제 호출이 실패하거나 유실돼도 재시도하지 않는다 — GETIT 쪽 상태는 이미 확정돼 있으므로 사용자 응답에 영향이 없다.
 - 외부 호출 횟수: 빌링키 삭제 1회. 지연 판정 시점의 제공자 호출은 **0회**. 삭제 실패 시 추가 재호출은 **0회**(재호출 안전성이 원문 미확인이라 함부로 재시도하지 않는다). 웹 푸시·SMS 발송은 이 트랜잭션 밖, 릴레이와 소비자가 커밋 뒤에 한다(AP-NOTIFY-001).
 - 상태 소유자: `agent ACTIVE → PAYMENT_METHOD_INVALID`는 결제수단 해지 서비스, `payment_method ACTIVE → REVOKED`는 해지 마무리 작업이다.
-- 지연 해지의 해소 조건은 "`PAYMENT_PENDING` 에이전트가 종결할 것" 하나다. 승인 후 확정 불가로 보상 환불이 끝나는 경로도 에이전트를 `PAYMENT_FAILED`로 종결하므로(SEQ-08, ERD §5.2 `보상 환불 복구 서비스` 행) 같은 트리거로 마무리된다. **`PAYMENT_PENDING`에서 나가는 전이가 `DONE`과 `PAYMENT_FAILED` 둘뿐이므로 지연 해지가 영구히 남는 경우는 없다.**
+- 지연 해지의 해소 조건은 "`PAYMENT_PENDING` 에이전트가 종결할 것" 하나다. 승인 후 확정 불가로 보상 환불이 끝나는 경로도 에이전트를 `PAYMENT_FAILED`로 종결하므로(SEQ-08, ERD §5.2 `보상 환불 복구 서비스` 행) 같은 스캔으로 마무리된다. **`PAYMENT_PENDING`에서 나가는 전이가 `DONE`과 `PAYMENT_FAILED` 둘뿐이므로 지연 해지가 영구히 남는 경우는 없다.**
 
 > SEQ-13은 웹 알림 원본과 발송 대기줄(아웃박스)이 결과 트랜잭션 안에서 함께 저장되고, 발송은 커밋 뒤 릴레이가 메시지 브로커로 옮기고 소비자가 하며, 발송 실패가 거래 상태를 전혀 바꾸지 않고 재시도가 아웃박스로 돌아옴을 보인다. 요구사항: AP-NOTIFY-001, AP-NOTIFY-002, AP-NOTIFY-003, AP-TEST-004.
 
