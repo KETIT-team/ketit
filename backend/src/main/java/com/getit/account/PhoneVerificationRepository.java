@@ -21,9 +21,9 @@ public interface PhoneVerificationRepository extends JpaRepository<PhoneVerifica
      * 인증 건 하나를 배타 잠금으로 읽는다({@code UserRepository.findByIdForUpdate}와 같은 패턴).
      *
      * <p><b>가입이 이것부터 건다.</b> 같은 {@code phoneVerificationId}로 동시에 들어온 두
-     * 가입이 평범한 조회로는 둘 다 {@code consumed_at == NULL}을 보고 통과해, 같은 번호가
-     * 서로 다른 두 계정에 인증된 채로 남는다({@code ACC-PHONE-003} 위반). {@code user}에는
-     * 번호 유니크 제약이 없고 이 엔터티에는 {@code @Version}이 없어 아무도 중재하지 않는다.
+     * 가입이 평범한 조회로는 둘 다 {@code consumed_at == NULL}을 보고 통과한다. 인증된 번호의
+     * 유니크 인덱스(V29)가 마지막에 막아 주지만, 여기서 줄을 세워야 늦은 쪽이 "이미 쓴 인증"이라는
+     * 맞는 이유를 듣는다({@code ACC-PHONE-003}).
      *
      * <p>잠그는 것은 행 하나이고 잠금 구간 안에서 외부 호출을 하지 않는다
      * (docs/conventions/backend-spring-convention.md §5.2).

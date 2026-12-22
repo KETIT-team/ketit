@@ -38,15 +38,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
     /**
      * 그 번호를 이미 인증한 <b>다른</b> 계정이 있는지({@code ACC-PHONE-003}).
      *
-     * <p>DB 유니크 제약이 아니라 애플리케이션이 강제한다 — 유일성이 {@code phone_verified_at}이
-     * non-null인 행에만 적용되기 때문이다(ERD §3.1).
+     * <p>빠른 거절일 뿐이고 최종 판정은 유니크 인덱스 {@code ux_user_phone_verified}가 한다. 인증된
+     * 행에만 걸리는 함수 인덱스라 미인증 번호는 여러 계정에 같아도 된다(ERD §3.1).
      */
     boolean existsByPhoneNumberAndPhoneVerifiedAtIsNotNullAndIdNot(String phoneNumber, Long id);
 
     /**
      * 그 번호를 인증한 회원이 있는가. 가입은 아직 회원이 없어 {@code IdNot} 변형을 쓸 수 없다.
      *
-     * <p>유일성은 DB 유니크 제약이 아니라 애플리케이션이 강제한다({@code ACC-PHONE-003}).
+     * <p>이것도 빠른 거절이다. 최종 판정은 {@code ux_user_phone_verified}가 한다({@code ACC-PHONE-003}).
      */
     boolean existsByPhoneNumberAndPhoneVerifiedAtIsNotNull(String phoneNumber);
 

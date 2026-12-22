@@ -92,7 +92,7 @@ V60 ~       BE-3  매물·탐색
 | 채팅 브로커 | `ChatWebSocketConfig` — STOMP `/ws-chat`, `enableSimpleBroker("/sub")` | 인메모리 브로커라 인스턴스끼리 메시지가 건너가지 않는다. 외부 브로커(Relay) |
 | 분쟁 증빙 | `getit.evidence.root` (앱 서버 로컬 디스크) | 오브젝트 스토리지. 교체 지점은 `EvidenceStorage` 하나다 |
 | 채팅 이미지 원본 | `app.chat.image-dir` | 같음 |
-| 요청 횟수 제한 | `LoginAttemptLimit`(`ACC-AUTH-009`)·`SearchChatRateLimit`·`OcrRateLimit` — 서버 메모리 | 공유 저장소(Redis 등). 그대로 두면 상한이 서버 수만큼 늘어난다 |
+| 요청 횟수 제한 | `LoginAttemptLimit`(`ACC-AUTH-009`)·`SearchChatRateLimit`·`OcrRateLimit`, 인증번호 발급의 번호별 잠금(`PhoneVerificationService`, `ACC-PHONE-002`) — 서버 메모리 | 공유 저장소(Redis 등). 그대로 두면 상한이 서버 수만큼 늘어난다 |
 
 나머지 스케줄러(대사·만료·복구·자동확정·정산)도 같은 전제 위에 있다. 단 **정산 이체 발행만은 예외다** — `SettlementRepository.claimForTransfer`가 조건부 UPDATE로 선점하므로 여러 곳에서 동시에 돌아도 한 번만 나간다(`AP-ORDER-008`). 정산의 `UNKNOWN` 대사에는 선점이 없다.
 

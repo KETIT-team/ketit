@@ -1,6 +1,7 @@
 package com.getit.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -11,6 +12,11 @@ import com.jayway.jsonpath.JsonPath;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,6 +29,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 인증 계약. 정본은 docs/api/account-api.md §2와 {@code ACC-AUTH-001~007}이다.
@@ -68,6 +75,9 @@ class AuthApiTest {
 
     @Autowired
     private OctomoClient octomoClient;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private StubOctomoClient stub() {
         return (StubOctomoClient) octomoClient;
@@ -598,6 +608,24 @@ class AuthApiTest {
     }
 
     @Test
+    @DisplayName("다른 계정이 같은 번호를 동시에 인증하면 가입은 409이고 번호는 한 계정에만 남는다 (ACC-PHONE-003)")
+    void signupLosesToConcurrentPhoneVerification() throws Exception {
+        long ticket = verifiedSignupTicket(PHONE);
+
+        int status = statusWhileRivalVerifies(
+                () -> jdbcClient.sql("""
+                        INSERT INTO `user` (email, password_hash, nickname, phone_number, phone_verified_at,
+                                            created_at, updated_at)
+                        VALUES (:email, 'x', '먼저인증', :phone, NOW(6), NOW(6), NOW(6))
+                        """).param("email", "rival" + DOMAIN).param("phone", PHONE).update(),
+                () -> mockMvc.perform(signup(EMAIL, PASSWORD, NICKNAME, ticket))
+                        .andReturn().getResponse().getStatus());
+
+        assertThat(status).isEqualTo(409);
+        assertThat(verifiedAccountsWith(PHONE)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("동시에 들어온 틀린 코드의 재설정도 티켓당 10번만 대조된다 — 확인 경로와 같은 상한이다")
     void concurrentWrongResetCodesRespectCheckCap() throws Exception {
         String phone = "01020000016";
@@ -992,5 +1020,38 @@ class AuthApiTest {
     private String revokedAtOf(long userId) {
         return jdbcClient.sql("SELECT revoked_at FROM user_session WHERE user_id = :id")
                 .param("id", userId).query(String.class).single();
+    }
+
+    /**
+     * 다른 계정이 같은 번호를 인증하고 <b>아직 커밋하지 않은 동안</b> 요청을 보낸다. 일반 조회로는 그 행이 보이지
+     * 않으므로 앞의 중복 검사는 지나가고, 유니크 인덱스에서 기다리다 커밋된 뒤 거절돼야 한다.
+     */
+    private int statusWhileRivalVerifies(Runnable rivalVerifies, Callable<Integer> request) throws Exception {
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<Integer> status = transactionTemplate.execute(tx -> {
+                rivalVerifies.run();
+                Future<Integer> sent = pool.submit(request);
+                await().atMost(Duration.ofSeconds(10)).until(() -> sent.isDone() || waitingOnUser() > 0);
+                return sent;
+            });
+            return status.get(20, TimeUnit.SECONDS);
+        }
+    }
+
+    private int waitingOnUser() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'user'
+                        """)
+                .query(Integer.class).single();
+    }
+
+    private long verifiedAccountsWith(String phone) {
+        return jdbcClient.sql(
+                        "SELECT COUNT(*) FROM `user` WHERE phone_number = :p AND phone_verified_at IS NOT NULL")
+                .param("p", phone).query(Long.class).single();
     }
 }

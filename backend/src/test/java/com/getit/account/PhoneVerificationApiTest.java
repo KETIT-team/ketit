@@ -1,6 +1,7 @@
 package com.getit.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -12,6 +13,15 @@ import com.getit.common.security.Role;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,6 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 휴대전화 인증 두 엔드포인트의 계약. 정본은 docs/api/account-api.md §3이다.
@@ -71,6 +82,8 @@ class PhoneVerificationApiTest {
     private JwtTokenService tokenService;
     @Autowired
     private PasswordEncoder passwordEncoder;
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private String ownerToken;
     private String otherToken;
@@ -274,6 +287,31 @@ class PhoneVerificationApiTest {
     }
 
     @Test
+    @DisplayName("발급을 한꺼번에 보내도 3분에 3건까지만 나간다 (ACC-PHONE-002)")
+    void simultaneousIssuesAreRateLimited() throws Exception {
+        int requests = 10;
+        List<Integer> statuses = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(requests)) {
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<Integer>> sent = new ArrayList<>();
+            for (int i = 0; i < requests; i++) {
+                sent.add(pool.submit(() -> {
+                    go.await();
+                    return mockMvc.perform(issueRequest(null, PHONE, VerificationPurpose.SIGNUP, null))
+                            .andReturn().getResponse().getStatus();
+                }));
+            }
+            go.countDown();
+            for (Future<Integer> request : sent) {
+                statuses.add(request.get(20, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(statuses.stream().filter(status -> status == 201)).hasSize(3);
+        assertThat(statuses.stream().filter(status -> status == 429)).hasSize(requests - 3);
+    }
+
+    @Test
     @DisplayName("새 발급은 같은 번호·같은 목적의 이전 건을 밀어낸다")
     void newIssueSupersedesPrevious() throws Exception {
         String first = issue(PHONE, VerificationPurpose.SIGNUP, null);
@@ -456,6 +494,24 @@ class PhoneVerificationApiTest {
         assertThat(verificationRepository.findById(id).orElseThrow().isVerified()).isFalse();
     }
 
+    @Test
+    @DisplayName("다른 계정이 같은 번호를 동시에 인증하면 교체는 409이고 번호는 한 계정에만 남는다 (ACC-PHONE-003)")
+    void changeLosesToConcurrentPhoneVerification() throws Exception {
+        String body = issue(ownerToken, PHONE, VerificationPurpose.CHANGE, null);
+        long id = idOf(body);
+        stub().deliver(PHONE, JsonPath.read(body, "$.code"));
+
+        int status = statusWhileRivalVerifies(
+                () -> markVerified(OTHER, PHONE),
+                () -> mockMvc.perform(checkRequest(ownerToken, id, codeOf(body)))
+                        .andReturn().getResponse().getStatus());
+
+        assertThat(status).isEqualTo(409);
+        assertThat(verifiedAccountsWith(PHONE)).isEqualTo(1);
+        assertThat(phoneNumberOf(OWNER)).isNull();
+        assertThat(verificationRepository.findById(id).orElseThrow().isVerified()).isFalse();
+    }
+
     // ---- 나머지 오류 경로 ------------------------------------------------
 
     @Test
@@ -523,5 +579,38 @@ class PhoneVerificationApiTest {
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
 
         assertThat(stub().existsCalls()).isZero();
+    }
+
+    /**
+     * 다른 계정이 같은 번호를 인증하고 <b>아직 커밋하지 않은 동안</b> 요청을 보낸다. 일반 조회로는 그 행이 보이지
+     * 않으므로 앞의 중복 검사는 지나가고, 유니크 인덱스에서 기다리다 커밋된 뒤 거절돼야 한다.
+     */
+    private int statusWhileRivalVerifies(Runnable rivalVerifies, Callable<Integer> request) throws Exception {
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<Integer> status = transactionTemplate.execute(tx -> {
+                rivalVerifies.run();
+                Future<Integer> sent = pool.submit(request);
+                await().atMost(Duration.ofSeconds(10)).until(() -> sent.isDone() || waitingOnUser() > 0);
+                return sent;
+            });
+            return status.get(20, TimeUnit.SECONDS);
+        }
+    }
+
+    private int waitingOnUser() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'user'
+                        """)
+                .query(Integer.class).single();
+    }
+
+    private long verifiedAccountsWith(String phone) {
+        return jdbcClient.sql(
+                        "SELECT COUNT(*) FROM `user` WHERE phone_number = :p AND phone_verified_at IS NOT NULL")
+                .param("p", phone).query(Long.class).single();
     }
 }

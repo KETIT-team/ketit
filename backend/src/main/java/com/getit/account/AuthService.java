@@ -157,9 +157,7 @@ public class AuthService {
             // 계약상 409여야 하는 응답이 500으로 나간다.
             userRepository.saveAndFlush(user);
         } catch (DataIntegrityViolationException e) {
-            throw isNicknameConflict(e)
-                    ? AuthErrors.nicknameDuplicate()
-                    : AuthErrors.emailDuplicate();
+            throw signupConflict(e);
         }
         ticket.consume(now);
         return MyProfileResponse.ofNewUser(user);
@@ -384,14 +382,20 @@ public class AuthService {
     }
 
     /**
-     * 깨진 제약이 닉네임 쪽인지. 아니면 이메일 쪽으로 본다.
+     * 깨진 제약에 맞는 409. 닉네임도 번호도 아니면 이메일 쪽으로 본다.
      *
-     * <p>제약 이름({@code ux_user_nickname})으로 판정한다. 유니크 제약이 이메일·닉네임 둘뿐이라
-     * 이 판정으로 충분하고, 이름이 바뀌면 중복 가입 테스트가 먼저 깨진다.
+     * <p>제약 이름으로 판정한다. 유니크 제약이 이메일·닉네임·인증된 번호 셋뿐이라 이 판정으로
+     * 충분하고, 이름이 바뀌면 중복 가입 테스트가 먼저 깨진다.
      */
-    private static boolean isNicknameConflict(DataIntegrityViolationException e) {
-        String message = e.getMostSpecificCause().getMessage();
-        return message != null && message.contains("ux_user_nickname");
+    private static ApiException signupConflict(DataIntegrityViolationException e) {
+        String message = String.valueOf(e.getMostSpecificCause().getMessage());
+        if (message.contains("ux_user_nickname")) {
+            return AuthErrors.nicknameDuplicate();
+        }
+        if (message.contains("ux_user_phone_verified")) {
+            return PhoneErrors.phoneNumberTaken();
+        }
+        return AuthErrors.emailDuplicate();
     }
 
     /**

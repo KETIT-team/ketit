@@ -16,6 +16,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -79,6 +83,13 @@ public class PhoneVerificationService {
     private final LoginAttemptLimit loginAttempts;
     private final SecureRandom random = new SecureRandom();
 
+    /**
+     * 같은 번호의 발급을 한 줄로 세우는 잠금. 발급 상한은 "세고 나서 넣기"라 동시에 오면 모두 통과한다. 처음 보는
+     * 번호는 잠글 행이 없어 DB 잠금으로는 막지 못한다. 번호를 나눠 담으므로 다른 번호끼리는 대개 기다리지 않는다.
+     * 서버 메모리라 인스턴스가 하나라는 전제 위에 있다(backend/CLAUDE.md "운영 제약").
+     */
+    private final Lock[] issueLocks = Stream.generate(ReentrantLock::new).limit(64).toArray(Lock[]::new);
+
     public PhoneVerificationService(
             PhoneVerificationRepository verificationRepository,
             UserRepository userRepository,
@@ -107,7 +118,7 @@ public class PhoneVerificationService {
         if (request.purpose() == VerificationPurpose.CHANGE) {
             requireCurrentPassword(request.currentPassword(), address);
         }
-        PhoneVerification issued = transactionTemplate.execute(status -> issue(request));
+        PhoneVerification issued = issueInTurn(request);
 
         // QR은 커밋 이후에 만든다 — 제공자 호출이므로 트랜잭션 안에 두지 않는다.
         String qrCode = request.channelOrDefault() == IssueChannel.PC
@@ -141,6 +152,17 @@ public class PhoneVerificationService {
                     "currentPassword", "CURRENT_PASSWORD_MISMATCH", "현재 비밀번호가 맞지 않습니다.")));
         }
         loginAttempts.succeeded(address, user.getEmail(), now);
+    }
+
+    /** 커밋까지 잠금 안에서 끝낸다. 먼저 풀면 다음 요청이 아직 커밋되지 않은 발급을 세지 못한다. */
+    private PhoneVerification issueInTurn(PhoneVerificationRequest request) {
+        Lock lock = issueLocks[Math.floorMod(request.phoneNumber().hashCode(), issueLocks.length)];
+        lock.lock();
+        try {
+            return transactionTemplate.execute(status -> issue(request));
+        } finally {
+            lock.unlock();
+        }
     }
 
     private PhoneVerification issue(PhoneVerificationRequest request) {
@@ -294,6 +316,13 @@ public class PhoneVerificationService {
                 .orElseThrow(() -> ApiException.of(ErrorCode.UNAUTHENTICATED));
         verification.consume(now);
         user.verifyPhone(verification.getPhoneNumber(), now);
+        try {
+            // 위 검사와 이 쓰기 사이에 다른 계정이 같은 번호를 인증할 수 있다. 유니크 인덱스
+            // (ux_user_phone_verified)가 최종 판정자이고, 여기서 바뀌는 유니크 값은 번호뿐이다.
+            userRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            throw PhoneErrors.phoneNumberTaken();
+        }
     }
 
     /**
