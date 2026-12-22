@@ -156,17 +156,30 @@ public class RefundTransactions {
     }
 
     /**
-     * 관리자의 실패 확정({@code AP-REC-001}). <b>주문을 종결로 표시하지 않는다</b>
-     * ({@code ESCROW-FLOW-002}).
+     * 관리자가 제공자 조회로 확인한 결과를 적는다({@code AP-REC-001}).
      *
-     * <p>주문을 {@code CANCELLED}로 적으면 "환불했다고 표시됐는데 돈은 그대로"가 된다. 제공자의 취소
-     * 거절은 여기로 오지 않는다 — {@link #escalate}로 먼저 사람에게 간다.
+     * <p><b>먼저 판정한 쪽만 이긴다.</b> 행을 잠근 뒤 확인 대기인지 다시 본다. 그러지 않으면 두 관리자가 동시에
+     * 반대로 판정했을 때 주문은 취소로 끝났는데 환불은 {@code FAILED}로 남는다.
+     *
+     * <p><b>실패로 확정해도 주문을 종결로 표시하지 않는다</b>({@code ESCROW-FLOW-002}). 주문을
+     * {@code CANCELLED}로 적으면 "환불했다고 표시됐는데 돈은 그대로"가 된다. 제공자의 취소 거절은 여기로
+     * 오지 않는다 — {@link #escalate}로 먼저 사람에게 간다.
+     *
+     * @return 이 판정을 적었으면 {@code true}, 이미 다른 판정이 끝났으면 {@code false}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void finalizeFailure(Long refundId) {
-        refundRepository.findById(refundId)
-                .filter(r -> !r.getStatus().isTerminal())
-                .ifPresent(Refund::fail);
+    public boolean decideByAdmin(Long refundId, boolean refunded) {
+        Refund refund = refundRepository.findByIdForUpdate(refundId).orElseThrow();
+        if (refund.getStatus() != RefundStatus.REVIEW_REQUIRED) {
+            return false;
+        }
+        if (refunded) {
+            // 같은 트랜잭션에 얹혀야 잠금이 이어진다. 프록시를 거치지 않는 호출이라 새로 열리지 않는다.
+            finalizeSuccess(refundId, null);
+        } else {
+            refund.fail();
+        }
+        return true;
     }
 
     /** 실패로 확정된 환불을 새 멱등키로 다시 연다. 이미 다른 상태면 false다. */

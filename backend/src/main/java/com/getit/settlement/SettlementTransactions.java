@@ -185,13 +185,31 @@ public class SettlementTransactions {
     }
 
     /**
-     * 관리자가 거래 내역으로 "보내지 않았다"를 확정했다. 제공자 코드가 없으므로 플랫폼측 실패처럼
-     * 복구 스캔이 백오프 뒤 한 번 더 보낸다 — 그것도 실패하면 그 코드로 다시 갈린다.
+     * 관리자가 거래 내역으로 확인한 결과를 적는다({@code AP-REC-001}).
+     *
+     * <p><b>먼저 판정한 쪽만 이긴다.</b> 행을 잠근 뒤 확인 대기인지 다시 본다. 그러지 않으면 두 관리자가 동시에
+     * 반대로 판정했을 때 늦은 "보내지 않았다"가 {@code SUCCEEDED}를 덮고, 복구 스캔이 이미 보낸 돈을 또 보낸다.
+     *
+     * <p>"보내지 않았다"로 확정하면 제공자 코드가 없으므로 플랫폼측 실패처럼 복구 스캔이 백오프 뒤 다시
+     * 보낸다 — 그것도 실패하면 그 코드로 다시 갈린다.
+     *
+     * @return 이 판정을 적었으면 {@code true}, 이미 다른 판정이 끝났으면 {@code false}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordAdminFailure(Long settlementId, Long operationId) {
-        settlementRepository.findById(settlementId).ifPresent(Settlement::fail);
-        resolve(operationId, FinancialOperation::fail);
+    public boolean decideByAdmin(Long settlementId, Long operationId, boolean transferred) {
+        Settlement settlement = settlementRepository.findByIdForUpdate(settlementId).orElseThrow();
+        if (settlement.getStatus() != SettlementStatus.REVIEW_REQUIRED) {
+            return false;
+        }
+        if (transferred) {
+            // 제공자 거래 식별자는 관리자가 조회로 확인한 것이고 여기로 들어오지 않는다.
+            // 같은 트랜잭션에 얹혀야 잠금이 이어진다. 프록시를 거치지 않는 호출이라 새로 열리지 않는다.
+            finalizeSuccess(settlementId, operationId, null);
+        } else {
+            settlement.fail();
+            resolve(operationId, FinancialOperation::fail);
+        }
+        return true;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -280,7 +298,6 @@ public class SettlementTransactions {
     // ---- 읽기 -----------------------------------------------------------
     // linked_account는 BE-1 소유라 읽기만 한다. 엔티티를 만들면 그쪽과 충돌한다.
 
-    /** 판매자가 지금 인증해 둔 계좌. 한 사람에 하나뿐이다({@code ACC-BANK-004}). */
     /**
      * 주문 행을 잠그고 지금 상태를 읽는다. 분쟁 접수({@code DisputeService.open})와 같은 행을 같은 순서(주문 →
      * 정산)로 잠가, 이체 선점과 분쟁 접수가 겹치면 먼저 잠근 쪽의 결과를 다른 쪽이 보고 판단한다.
@@ -294,6 +311,7 @@ public class SettlementTransactions {
                 .orElse(null);
     }
 
+    /** 판매자가 지금 인증해 둔 계좌. 한 사람에 하나뿐이다({@code ACC-BANK-004}). */
     private Optional<Account> findVerifiedAccount(Long sellerId) {
         return jdbcClient.sql("""
                         SELECT id, bank_code, account_no FROM linked_account

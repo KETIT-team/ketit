@@ -1,6 +1,7 @@
 package com.getit.finance;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -16,7 +17,14 @@ import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.contract.BankTransferGateway;
 import com.getit.contract.CardPaymentGateway;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +39,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 관리자 금융 대사. 계약의 정본은 docs/api/trade-api.md §5이고 규범 문장은
@@ -50,6 +59,7 @@ class AdminReconciliationApiTest {
     private static final long BUYER = 8101L;
     private static final long SELLER = 8102L;
     private static final long ADMIN = 8103L;
+    private static final long OTHER_ADMIN = 8104L;
     private static final int UNIT_PRICE = 105_000;
     private static final int SHIPPING = 3_000;
     private static final int TOTAL = UNIT_PRICE * 2 + SHIPPING;
@@ -62,6 +72,9 @@ class AdminReconciliationApiTest {
 
     @Autowired
     private JwtTokenService tokenService;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     /** 대사는 카드를 다시 긁지 않는다. 이 목이 한 번이라도 불리면 계약 위반이다. */
     @MockitoBean
@@ -112,6 +125,7 @@ class AdminReconciliationApiTest {
         insertUser(BUYER, "buyer@recon.test", "구매자");
         insertUser(SELLER, "seller@recon.test", "판매자");
         insertUser(ADMIN, "admin@recon.test", "관리자");
+        insertUser(OTHER_ADMIN, "other-admin@recon.test", "다른관리자");
         adminToken = tokenService.issueAccessToken(ADMIN, Role.ADMIN);
         userToken = tokenService.issueAccessToken(BUYER, Role.USER);
         jdbcClient.sql("""
@@ -307,6 +321,51 @@ class AdminReconciliationApiTest {
     }
 
     @Test
+    @DisplayName("두 관리자가 결제를 동시에 반대로 확정하면 하나만 되고 늦은 쪽은 409다")
+    void opposingPaymentDecisions() throws Exception {
+        Fixture f = reviewRequiredAutomaticPayment();
+
+        // 늦은 쪽이 200을 받으면 자기 판정이 적용된 줄 안다. 실제로는 반대로 끝나 있다.
+        List<Integer> statuses = decideAtOnce("payment", f.paymentId, "payments", listingVersion(f.listingId));
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        boolean succeeded = statuses.get(0) == 200;
+        assertThat(paymentStatus(f.paymentId)).isEqualTo(succeeded ? "SUCCEEDED" : "FAILED");
+        assertThat(listingStatus(f.listingId)).isEqualTo(succeeded ? "SOLD" : "AVAILABLE");
+        assertThat(agentStatus(f.agentId)).isEqualTo(succeeded ? "DONE" : "PAYMENT_FAILED");
+    }
+
+    @Test
+    @DisplayName("두 관리자가 정산을 동시에 반대로 확정하면 하나만 되고 늦은 쪽은 409다")
+    void opposingSettlementDecisions() throws Exception {
+        Fixture f = reviewRequiredSettlement();
+        int version = orderVersion(f.orderId);
+
+        // 늦은 쪽이 이기면 보낸 정산이 FAILED가 되어 복구 스캔이 한 번 더 이체한다.
+        List<Integer> statuses = decideAtOnce("settlement", f.settlementId, "settlements", version);
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        String winner = statuses.get(0) == 200 ? "SUCCEEDED" : "FAILED";
+        assertThat(settlementStatus(f.settlementId)).isEqualTo(winner);
+        assertThat(operationStatus("SETTLEMENT", f.settlementId)).isEqualTo(winner);
+    }
+
+    @Test
+    @DisplayName("두 관리자가 환불을 동시에 반대로 확정하면 하나만 되고 늦은 쪽은 409다")
+    void opposingRefundDecisions() throws Exception {
+        Fixture f = reviewRequiredRefund();
+        int version = orderVersion(f.orderId);
+
+        List<Integer> statuses = decideAtOnce("refund", f.refundId, "refunds", version);
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        boolean succeeded = statuses.get(0) == 200;
+        assertThat(refundStatus(f.refundId)).isEqualTo(succeeded ? "SUCCEEDED" : "FAILED");
+        // 주문도 이긴 판정과 같은 쪽이어야 한다. 갈리면 환불은 실패인데 주문은 취소로 끝난다.
+        assertThat(orderStatus(f.orderId)).isEqualTo(succeeded ? "CANCELLED" : "REFUND_PENDING");
+    }
+
+    @Test
     @DisplayName("환불 대사 성공은 payment CANCELLED와 order CANCELLED를 함께 기록한다 (SELLER_CANCEL)")
     void reconcileRefundSellerCancel() throws Exception {
         Fixture f = reviewRequiredRefund();
@@ -400,6 +459,54 @@ class AdminReconciliationApiTest {
     private String refundIdempotencyKey(long refundId) {
         return jdbcClient.sql("SELECT provider_idempotency_key FROM refund WHERE id = :id")
                 .param("id", refundId).query(String.class).single();
+    }
+
+    /**
+     * 한 관리자는 성공, 다른 관리자는 실패를 보낸다. 대상 행을 잠가 둬 두 요청이 모두 상태 검사를 지난 뒤
+     * 쓰기 앞에서 기다리게 하고, 둘 다 기다리는 것을 확인한 다음 풀어 준다. 스레드 순서의 운에 기대지 않는다.
+     *
+     * @return 성공을 보낸 쪽, 실패를 보낸 쪽 순서의 HTTP 상태
+     */
+    private List<Integer> decideAtOnce(String table, long id, String path, int version) throws Exception {
+        String otherToken = tokenService.issueAccessToken(OTHER_ADMIN, Role.ADMIN);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Future<Integer>> decisions = new ArrayList<>();
+        try {
+            transactionTemplate.executeWithoutResult(tx -> {
+                jdbcClient.sql("SELECT id FROM " + table + " WHERE id = :id FOR UPDATE")
+                        .param("id", id).query(Long.class).single();
+                decisions.add(pool.submit(() -> decide(path, id, adminToken, version, "SUCCEEDED")));
+                decisions.add(pool.submit(() -> decide(path, id, otherToken, version, "FAILED")));
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnRow(table) == 2);
+            });
+            return List.of(decisions.get(0).get(10, TimeUnit.SECONDS), decisions.get(1).get(10, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int decide(String path, long id, String token, int version, String outcome) throws Exception {
+        // 결제만 매물 버전을 요구한다. 판정으로 매물이 바뀌기 때문이다.
+        String versionField = path.equals("payments") ? "listingVersion" : "orderVersion";
+        return mockMvc.perform(post("/api/admin/" + path + "/" + id + "/reconcile")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reconcileBody(versionField, version, outcome)))
+                .andReturn().getResponse().getStatus();
+    }
+
+    /** 그 테이블의 행 잠금을 기다리는 트랜잭션 수. 테스트 DB 계정이 root라 볼 수 있다. */
+    private int waitingOnRow(String table) {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = :table
+                        """)
+                .param("table", table)
+                .query(Integer.class).single();
     }
 
     private String reconcileBody(String versionField, int version, String outcome) {

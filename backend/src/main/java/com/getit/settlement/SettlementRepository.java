@@ -17,6 +17,14 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
     Optional<Settlement> findByOrderId(Long orderId);
 
     /**
+     * 관리자 판정이 상태를 다시 볼 때 쓴다. 두 관리자가 같은 정산을 함께 열어 두었으면 둘 다 확인 대기를 읽은
+     * 상태라, 잠그지 않으면 늦게 쓴 쪽이 앞의 판정을 덮는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Settlement s where s.id = :id")
+    Optional<Settlement> findByIdForUpdate(@Param("id") Long id);
+
+    /**
      * 분쟁 접수가 "이체가 이미 나갔는가"를 볼 때 쓴다. 잠그며 읽어야 진행 중인 이체 선점이 커밋되기를 기다려
      * 그 결과를 본다 — 스냅숏으로 읽으면 선점 직전의 값을 보고 접수를 받아 버린다.
      */

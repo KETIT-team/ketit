@@ -174,23 +174,22 @@ public class AdminReconciliationService {
             throw ReconcileErrors.paymentNotReviewable();
         }
         requireListingVersion(payment.getListingId(), request.listingVersion());
-        audit("payment", paymentId, request);
 
-        Long orderId = null;
-        if (request.succeeded()) {
-            // 관리자가 조회로 승인을 확인했으므로 제공자 결제 키는 없다. 정상 경로의 확정과
-            // 같은 메서드를 쓰는 것이 요점이다 — 관리자 전용 전이를 만들지 않는다.
-            orderId = paymentFinalizer.finalizeSuccess(paymentId, null, Instant.now());
-        } else {
-            Long listingId = paymentFinalizer.finalizeFailure(paymentId);
-            rematchAfter(listingId);
+        // 관리자가 조회로 승인을 확인했으므로 제공자 결제 키는 없다. 정상 경로의 확정과 같은 전이를 쓴다.
+        // 비어 있으면 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
+        PaymentFinalizer.AdminDecision decision = paymentFinalizer
+                .decideByAdmin(paymentId, request.succeeded(), Instant.now())
+                .orElseThrow(ReconcileErrors::paymentNotReviewable);
+        audit("payment", paymentId, request);
+        if (!request.succeeded()) {
+            rematchAfter(decision.rematchListingId());
         }
 
         Payment after = paymentRepository.findById(paymentId).orElseThrow();
         return new PaymentReconcileResponse(
                 paymentId,
                 after.getStatus().userState(),
-                orderId,
+                decision.orderId(),
                 listingRef(payment.getListingId()),
                 agentRef(payment.getAgentId()));
     }
@@ -210,15 +209,13 @@ public class AdminReconciliationService {
             throw ReconcileErrors.settlementNotReviewable();
         }
         Order order = requireOrderVersion(settlement.getOrderId(), request.orderVersion());
-        audit("settlement", settlementId, request);
 
         Long operationId = transferOperationId(settlementId);
-        if (request.succeeded()) {
-            // 제공자 거래 식별자는 관리자가 조회로 확인한 것이고 여기로 들어오지 않는다.
-            settlementTransactions.finalizeSuccess(settlementId, operationId, null);
-        } else {
-            settlementTransactions.recordAdminFailure(settlementId, operationId);
+        if (!settlementTransactions.decideByAdmin(settlementId, operationId, request.succeeded())) {
+            // 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
+            throw ReconcileErrors.settlementNotReviewable();
         }
+        audit("settlement", settlementId, request);
 
         Settlement after = settlementRepository.findById(settlementId).orElseThrow();
         return new SettlementReconcileResponse(
@@ -256,13 +253,12 @@ public class AdminReconciliationService {
                     .orElseThrow(ReconcileErrors::refundNotFound);
             requireListingVersion(listingId, request.listingVersion());
         }
-        audit("refund", refundId, request);
 
-        if (request.succeeded()) {
-            refundTransactions.finalizeSuccess(refundId, null);
-        } else {
-            refundTransactions.finalizeFailure(refundId);
+        if (!refundTransactions.decideByAdmin(refundId, request.succeeded())) {
+            // 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
+            throw ReconcileErrors.refundNotReviewable();
         }
+        audit("refund", refundId, request);
 
         Refund after = refundRepository.findById(refundId).orElseThrow();
         Payment payment = paymentRepository.findById(after.getPaymentId()).orElseThrow();

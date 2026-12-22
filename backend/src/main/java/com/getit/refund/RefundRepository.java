@@ -1,10 +1,12 @@
 package com.getit.refund;
 
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -27,6 +29,14 @@ public interface RefundRepository extends JpaRepository<Refund, Long> {
             where r.id = :id and r.status = com.getit.refund.RefundStatus.FAILED
             """)
     int reopenFailed(@Param("id") Long id, @Param("key") String key, @Param("now") Instant now);
+
+    /**
+     * 관리자 판정이 상태를 다시 볼 때 쓴다. 두 관리자가 같은 환불을 함께 열어 두었으면 둘 다 확인 대기를 읽은
+     * 상태라, 잠그지 않으면 늦게 쓴 쪽이 앞의 판정을 덮는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Refund r where r.id = :id")
+    Optional<Refund> findByIdForUpdate(@Param("id") Long id);
 
     /** 주문당 환불 최대 하나({@code ux_refund_order}). */
     Optional<Refund> findByOrderId(Long orderId);

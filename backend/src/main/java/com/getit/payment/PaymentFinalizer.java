@@ -267,6 +267,35 @@ public class PaymentFinalizer {
     }
 
     /**
+     * 관리자 판정({@code AP-REC-001}). 결제를 잠근 채 아직 확인 대기인지 다시 보고 확정한다.
+     *
+     * <p>{@link #finalizeSuccess}와 {@link #finalizeFailure}는 재진입하면 조용히 넘어간다. 대사와 승인 경로가 겹칠
+     * 때는 맞지만 관리자 둘이 반대로 누르면 늦은 쪽도 200을 받아, 반대로 끝난 결제를 자기 판정대로 됐다고 안다.
+     *
+     * @return 이 판정이 적용됐으면 그 결과, 다른 쪽이 먼저 확정했으면 빈 값
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<AdminDecision> decideByAdmin(Long paymentId, boolean succeeded, Instant now) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
+        if (payment.getStatus() != PaymentStatus.REVIEW_REQUIRED) {
+            return Optional.empty();
+        }
+        // 같은 클래스의 메서드라 새 트랜잭션을 열지 않는다. 위의 잠금을 쥔 채 확정해야 하므로 그래야 맞다.
+        return Optional.of(succeeded
+                ? new AdminDecision(finalizeSuccess(paymentId, null, now, null), null)
+                : new AdminDecision(null, finalizeFailure(paymentId)));
+    }
+
+    /**
+     * 적용된 관리자 판정.
+     *
+     * @param orderId          성공이면 생긴 주문
+     * @param rematchListingId 실패면 커밋 뒤 다음 후보를 찾을 매물. 되팔 수 없으면 {@code null}
+     */
+    public record AdminDecision(Long orderId, Long rematchListingId) {
+    }
+
+    /**
      * 승인을 발행하기 전에 멈춘 수동·제안 결제를 풀어 준다({@code ESCROW-BUY-006}).
      *
      * <p>{@link #finalizeFailure}와 결과는 같지만 두 가지가 다르다. 종결할 에이전트가 없고,

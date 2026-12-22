@@ -343,6 +343,42 @@ class SettlementExecutionTest {
     }
 
     @Test
+    @DisplayName("관리자가 보내지 않았다고 확정한 정산은 백오프가 지난 뒤 한 번만 다시 보낸다")
+    void adminConfirmedFailureIsSentOnceMore() {
+        long orderId = confirmedOrderPastWindow();
+        long settlementId = settlementRepository.findByOrderId(orderId).orElseThrow().getId();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willReturn(BankTransferGateway.TransferResult.unknown())
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-2"));
+        given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
+                .willReturn(BankTransferGateway.TransferResult.unknown());
+        executor.execute(settlementId);
+        executor.reconcile(settlementId);
+        long firstTransfer = operationRepository
+                .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.SETTLEMENT, settlementId).getFirst().getId();
+
+        assertThat(transactions.decideByAdmin(settlementId, firstTransfer, false)).isTrue();
+        // 판정이 이체를 부르지는 않는다. 때가 되기 전에는 스캔도 열지 않는다.
+        assertThat(executor.retryIfDue(settlementId, Instant.now())).isFalse();
+        executor.execute(settlementId);
+        verify(bankTransferGateway, times(1))
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+
+        Instant later = Instant.now().plus(Duration.ofHours(3));
+        assertThat(executor.retryIfDue(settlementId, later)).isTrue();
+        executor.execute(settlementId);
+        // 다시 보낸 정산에는 늦은 판정도, 다음 스캔도 손대지 못한다.
+        assertThat(transactions.decideByAdmin(settlementId, firstTransfer, false)).isFalse();
+        assertThat(executor.retryIfDue(settlementId, later)).isFalse();
+        executor.execute(settlementId);
+
+        verify(bankTransferGateway, times(2))
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+    }
+
+    @Test
     @DisplayName("플랫폼측 실패(잔액 부족)는 백오프가 지난 뒤 새 작업으로 다시 보내고 5회에서 사람에게 넘긴다")
     void retriesPlatformFailuresWithBackoffUpToLimit() {
         long orderId = confirmedOrderPastWindow();
