@@ -122,6 +122,7 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             JwtTokenService tokenService,
+            CurrentAdminReader admins,
             ObjectMapper objectMapper,
             CorsConfigurationSource corsConfigurationSource) throws Exception {
 
@@ -155,7 +156,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(new RestAuthenticationEntryPoint(objectMapper))
                         .accessDeniedHandler(new RestAccessDeniedHandler(objectMapper)))
                 .addFilterBefore(
-                        new JwtAuthenticationFilter(tokenService, request -> "GET".equals(request.getMethod())
+                        new JwtAuthenticationFilter(tokenService, admins, request -> "GET".equals(request.getMethod())
                                 && Arrays.stream(PUBLIC_GET).anyMatch(pattern -> PUBLIC_PATH_MATCHER.match(
                                         pattern, request.getRequestURI().substring(request.getContextPath().length()))),
                                 new RestAuthenticationEntryPoint(objectMapper)),

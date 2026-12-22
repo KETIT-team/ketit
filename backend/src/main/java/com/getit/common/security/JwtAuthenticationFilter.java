@@ -27,11 +27,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String PREFIX = "Bearer ";
 
     private final JwtTokenService tokenService;
+    private final CurrentAdminReader admins;
     private final RequestMatcher publicReads;
     private final AuthenticationEntryPoint entryPoint;
 
-    public JwtAuthenticationFilter(JwtTokenService tokenService, RequestMatcher publicReads, AuthenticationEntryPoint entryPoint) {
+    public JwtAuthenticationFilter(JwtTokenService tokenService, CurrentAdminReader admins,
+            RequestMatcher publicReads, AuthenticationEntryPoint entryPoint) {
         this.tokenService = tokenService;
+        this.admins = admins;
         this.publicReads = publicReads;
         this.entryPoint = entryPoint;
     }
@@ -49,6 +52,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             SecurityContextHolder.clearContext();
             entryPoint.commence(request, response, new BadCredentialsException("유효하지 않은 액세스 토큰입니다."));
             return;
+        }
+        if (principal != null && principal.isAdmin() && !admins.isAdmin(principal.userId())) {
+            // 권한을 거둔 뒤다. 토큰은 여전히 유효하므로 일반 회원으로 대한다.
+            principal = principal.withoutAdmin();
         }
         if (principal != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             var authentication = new UsernamePasswordAuthenticationToken(

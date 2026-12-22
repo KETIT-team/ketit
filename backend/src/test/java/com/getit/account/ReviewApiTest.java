@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -228,6 +229,7 @@ class ReviewApiTest {
         mockMvc.perform(write(otherBuyerToken, orderId, 5, null))
                 .andExpect(status().isForbidden());
         // 관리자도 남의 이름으로 리뷰를 쓸 수 없다 — 쓰면 review_score가 오염된다.
+        TestAdmins.grant(jdbcClient, OTHER_BUYER);
         mockMvc.perform(write(tokenService.issueAccessToken(OTHER_BUYER, Role.ADMIN), orderId, 5, null))
                 .andExpect(status().isForbidden());
         mockMvc.perform(write(buyerToken, 999_999L, 5, null))

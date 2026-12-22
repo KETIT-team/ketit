@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -60,6 +61,7 @@ class AccountHistoryApiTest {
         insertUser(ADMIN, "admin" + DOMAIN, "관리자");
         sellerToken = tokenService.issueAccessToken(SELLER, Role.USER);
         buyerToken = tokenService.issueAccessToken(BUYER, Role.USER);
+        TestAdmins.grant(jdbcClient, ADMIN);
         adminToken = tokenService.issueAccessToken(ADMIN, Role.ADMIN);
         insertPerformance();
     }

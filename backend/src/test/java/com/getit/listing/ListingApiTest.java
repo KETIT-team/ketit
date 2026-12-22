@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -466,6 +467,7 @@ class ListingApiTest {
     @Test
     void adminCannotEditOrHideSomeoneElsesListing() throws Exception {
         long listingId = register(reservedBody(1, "[5]", 105000, false, null));
+        TestAdmins.grant(jdbc, BUYER);
         String adminToken = tokens.issueAccessToken(BUYER, Role.ADMIN);
 
         mvc.perform(patch("/api/listings/{id}", listingId)

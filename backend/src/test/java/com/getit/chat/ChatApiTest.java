@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.error.ApiException;
 import com.getit.common.security.*;
@@ -90,6 +91,7 @@ class ChatApiTest {
         buyer = tokens.issueAccessToken(BUYER, Role.USER);
         seller = tokens.issueAccessToken(SELLER, Role.USER);
         outsider = tokens.issueAccessToken(OUTSIDER, Role.USER);
+        TestAdmins.grant(jdbc, OUTSIDER);
         admin = tokens.issueAccessToken(OUTSIDER, Role.ADMIN);
     }
 

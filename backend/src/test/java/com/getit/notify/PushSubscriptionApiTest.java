@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -137,6 +138,7 @@ class PushSubscriptionApiTest {
     void adminCannotUnregisterOthers() throws Exception {
         register(ownerToken).andExpect(status().isNoContent());
 
+        TestAdmins.grant(jdbcClient, OTHER);
         mockMvc.perform(delete("/api/push/subscriptions?endpoint=" + ENDPOINT)
                         .header("Authorization", "Bearer " + tokenService.issueAccessToken(OTHER, Role.ADMIN)))
                 .andExpect(status().isForbidden());

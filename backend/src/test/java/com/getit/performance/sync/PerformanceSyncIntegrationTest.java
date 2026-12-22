@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -292,6 +293,7 @@ class PerformanceSyncIntegrationTest {
         // 요약은 그대로 0이다 — 그래서 기록 쪽에 사유가 남아야 한다.
         assertThat(summary.attemptedCount()).isZero();
 
+        TestAdmins.grant(jdbcClient, 1L);
         mockMvc.perform(get("/api/admin/performance-sync-runs")
                         .header("Authorization", "Bearer " + tokenService.issueAccessToken(1L, Role.ADMIN)))
                 .andExpect(status().isOk())
@@ -312,6 +314,7 @@ class PerformanceSyncIntegrationTest {
 
         syncService.synchronize(RUN_DATE);
 
+        TestAdmins.grant(jdbcClient, 1L);
         mockMvc.perform(get("/api/admin/performance-sync-runs")
                         .header("Authorization", "Bearer " + tokenService.issueAccessToken(1L, Role.ADMIN)))
                 .andExpect(status().isOk())
@@ -380,6 +383,7 @@ class PerformanceSyncIntegrationTest {
         mockMvc.perform(get("/api/admin/performance-sync-runs")
                         .header("Authorization", "Bearer " + tokenService.issueAccessToken(1L, Role.USER)))
                 .andExpect(status().isForbidden());
+        TestAdmins.grant(jdbcClient, 1L);
         mockMvc.perform(get("/api/admin/performance-sync-runs")
                         .header("Authorization", "Bearer " + tokenService.issueAccessToken(1L, Role.ADMIN)))
                 .andExpect(status().isOk())

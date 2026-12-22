@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.within;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -260,6 +261,7 @@ class SellerSanctionFlowTest {
     // ---- 도우미 -----------------------------------------------------------
 
     private int resolve(long disputeId) throws Exception {
+        TestAdmins.grant(jdbc, ADMIN);
         return mockMvc.perform(post("/api/admin/disputes/" + disputeId + "/resolve")
                         .header("Authorization", "Bearer " + tokens.issueAccessToken(ADMIN, Role.ADMIN))
                         .header("Idempotency-Key", "sanction-" + disputeId)
