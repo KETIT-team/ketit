@@ -1208,8 +1208,6 @@ erDiagram
 
 **`delivery_key`가 키다.** 대리 키를 따로 두지 않는다 — 발송 지시당 한 행이고 외부에 식별자를 노출하지 않는다.
 
-## 4. 제약과 인덱스
-
 ### 3.37 `admin_reconciliation_audit` (2026-12-22 신설)
 
 | 컬럼 | MySQL 타입 | NULL/기본값 | PK/FK | 유니크/인덱스 | API 노출 | 설명 |
@@ -1223,6 +1221,8 @@ erDiagram
 | `decided_at` | `DATETIME(6)` | NOT NULL | — | 위 두 인덱스 | 비노출 | 판정 시각 |
 
 `AP-REC-001`의 감사 기록이다. 판정과 같은 트랜잭션에서 INSERT하고 고치지 않는다. **대상 테이블의 컬럼이 아니라 별도 행인 이유는 한 대상에 판정이 여러 번 붙기 때문이다** — 실패로 확정한 환불·정산은 다시 보내진 뒤 또 확인 대기로 올 수 있어, 컬럼이면 앞의 판정이 덮인다. `decision`은 상태가 아니라 관리자가 내린 명령의 종류다.
+
+## 4. 제약과 인덱스
 
 ### 4.1 동결된 유니크·인덱스 정의
 
@@ -1299,10 +1299,10 @@ CREATE UNIQUE INDEX ux_notification_delivery_key ON notification_delivery (deliv
 | `ix_fin_op_status` | `financial_operation (status, updated_at)` | `PREPARED`/`STARTED`/`UNKNOWN` 잔여 작업 복구 |
 | `ix_user_suspension` | `user (seller_status, sell_suspended_until)` | AP-ORDER-006 임시 정지 만료 처리 |
 | `ix_user_phone` | `user (phone_number)` | ACC-PHONE-001·ACC-PHONE-003 인증 번호로 회원 찾기. 유일 인덱스가 아니다 — 유일성은 인증된 행에만 걸리는 `ux_user_phone_verified`가 맡는다 |
-| `ux_seller_violation_dispute` | `seller_violation (dispute_id)` | 한 분쟁이 제재를 두 번 만들지 못하게 함 |
-| `ux_seller_violation_sequence` | `seller_violation (seller_id, sequence_no)` | 누적 횟수의 중복 부여 방지 |
 | `ix_admin_reconciliation_audit_target` | `admin_reconciliation_audit (target_type, target_id, decided_at)` | AP-REC-001 한 결제·정산·환불·페널티의 판정 이력 조회 |
 | `ix_admin_reconciliation_audit_admin` | `admin_reconciliation_audit (admin_id, decided_at)` | AP-REC-001 한 관리자의 판정 이력 조회 |
+| `ux_seller_violation_dispute` | `seller_violation (dispute_id)` | 한 분쟁이 제재를 두 번 만들지 못하게 함 |
+| `ux_seller_violation_sequence` | `seller_violation (seller_id, sequence_no)` | 누적 횟수의 중복 부여 방지 |
 | `ux_session_performance_starts` | `performance_session (performance_id, starts_at)` | 회차 "없으면 생성, 있으면 재사용" |
 | `ix_view_dedup` | `performance_view (user_id, performance_id, viewed_at)` | PERF-VIEW-001 같은 회원·공연의 한 시간 창 중복 판정, PERF-VIEW-004 본인의 최근 본 공연 조회 |
 | `ix_view_ranking` | `performance_view (viewed_at, performance_id, user_id)` | PERF-VIEW-002 최근 24시간 조회 회원 수 집계. 회원 번호까지 인덱스에 있어 원본 행을 읽지 않는다 |

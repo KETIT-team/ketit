@@ -51,7 +51,7 @@ AI 전용 디렉터리는 없고 앞으로도 만들 계획이 없다. 모델 �
 | `docs/sequences/` | 트랜잭션 경계 — 무엇이 TX 안이고 무엇이 밖인가 |
 | `docs/integrations/` | 외부 제공자 계약. 카드결제·환불은 토스페이먼츠, 계좌 이체·1원 인증은 SSAFY 금융망 |
 | `docs/conventions/` | 브랜치·REST·Spring 규칙의 정본 |
-| `docs/verification/` | 외부 API 사전 검증 실측 기록(지금은 KOPIS). 응답 필드·건수 근거 |
+| `docs/verification/` | 확인한 기록. 외부 API 실측(KOPIS)과 돈·로그인 점검표(`money-and-login-checks.md` — 이 기능을 바꾸면 그 행도 고친다) |
 | `docs/presentation/` | 발표 자료 |
 
 세 축이 어긋나면 **요구사항이 이긴다.** 단 컬럼 이름은 ERD가, 메서드·경로·필드명·오류코드는 API 명세가 정본이므로, 요구사항을 근거로 컬럼명이나 경로를 바꾸지는 않는다.
@@ -110,6 +110,9 @@ grep -rnE 'TB[D]|TO[D]O|미정|추후 결정' docs/
 
 # 명세와 구현 대조. "코드에만 있음"이 비어 있어야 한다
 python3 backend/tools/api-diff.py
+
+# 돈·로그인 점검표에 적은 테스트가 실제로 있는지
+python3 backend/tools/check-test-names.py
 ```
 
 표 셀 안의 `|`는 `\|`로 이스케이프한다 — 안 하면 GFM이 열을 쪼개 뒷열이 사라진다.

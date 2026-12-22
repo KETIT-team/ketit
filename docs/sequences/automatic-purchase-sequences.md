@@ -1116,8 +1116,8 @@ sequenceDiagram
             rect rgb(226, 240, 255)
                 Note over API,DB: 관리자 확정 트랜잭션
                 API->>DB: settlement REVIEW_REQUIRED → SUCCEEDED 또는 FAILED. AP-REC-001
-                DB-->>API: commit
                 API->>DB: INSERT admin_reconciliation_audit(관리자, 대상, 결과, 근거)
+                DB-->>API: commit
             end
         end
     end
@@ -1226,8 +1226,8 @@ sequenceDiagram
             rect rgb(226, 240, 255)
                 Note over API,DB: 관리자 확정 트랜잭션. 조회 근거로 확정한다
                 API->>DB: refund REVIEW_REQUIRED → SUCCEEDED 또는 FAILED
-                DB-->>API: commit
                 API->>DB: INSERT admin_reconciliation_audit(관리자, 대상, 결과, 근거). AP-REC-001
+                DB-->>API: commit
             end
         end
     end
