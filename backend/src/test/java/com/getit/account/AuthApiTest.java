@@ -1012,6 +1012,26 @@ class AuthApiTest {
         assertThat(countLiveSessions(userId)).isZero();
     }
 
+    @Test
+    @DisplayName("72자 안이어도 UTF-8로 72바이트를 넘는 비밀번호는 422다 (ACC-AUTH-001)")
+    void passwordOverBcryptByteLimitIsRejected() throws Exception {
+        // 한글은 3바이트다. BCrypt는 72바이트까지만 받으므로 25자(75바이트)가 500으로 터지면 안 된다.
+        String tooLong = "가".repeat(25);
+        String longest = "가".repeat(24);
+
+        mockMvc.perform(signup(EMAIL, tooLong, NICKNAME, verifiedSignupTicket(PHONE)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("password"));
+        assertThat(countUsers()).isZero();
+
+        signUpWith(EMAIL, longest, NICKNAME, PHONE);
+        mockMvc.perform(login(EMAIL, longest)).andExpect(status().isOk());
+
+        mockMvc.perform(resetRequest(verifiedResetTicket(PHONE), tooLong))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("newPassword"));
+    }
+
     /** 재설정 요청은 id와 코드를 함께 싣는다 — 코드가 티켓의 소유 증표다. */
     private record Ticket(long id, String code) { }
 

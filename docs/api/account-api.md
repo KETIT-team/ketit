@@ -157,7 +157,7 @@
 | 필드 | 필수 | 검증 |
 |---|---|---|
 | `email` | Y | 이메일 형식, 최대 120자. 위반 시 422 `VALIDATION_FAILED` |
-| `password` | Y | 8–72자. **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`) |
+| `password` | Y | 8–72자이면서 UTF-8로 72바이트 이하(bcrypt가 72바이트까지만 본다. 한글은 한 자가 3바이트다). **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`) |
 | `nickname` | Y | 1–30자. 위반 시 422 `VALIDATION_FAILED` |
 | `phoneVerificationId` | Y | §3에서 발급받아 소유 확인을 마친 `purpose = SIGNUP` 인증 건의 `id`. 누락은 422 `VALIDATION_FAILED` |
 | `code` | Y | 그 인증 건의 발급 응답에 실려 있던 `code` 원문(접두사 포함). **인증 건의 소유 증표다** — id는 순차 정수라 그것만으로는 소유를 증명하지 못한다. 불일치는 403 `FORBIDDEN`(`ACC-PHONE-002`). 누락은 422 `VALIDATION_FAILED` |
@@ -415,7 +415,7 @@
 |---|---|---|
 | `phoneVerificationId` | Y | §3에서 발급받아 소유 확인을 마친 `purpose = PASSWORD_RESET` 인증 건의 `id`. 누락은 422 `VALIDATION_FAILED` |
 | `code` | Y | 그 인증 건의 발급 응답에 실려 있던 `code` 원문(접두사 포함). **인증 건의 소유 증표다** — id는 순차 정수라 그것만으로는 소유를 증명하지 못한다. 불일치는 403 `FORBIDDEN`(`ACC-PHONE-002`). 누락은 422 `VALIDATION_FAILED` |
-| `newPassword` | Y | 8–72자. 위반은 422 `VALIDATION_FAILED`. **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`). 확인 입력(재입력) 필드는 받지 않는다 — 오타 방지는 화면의 장치이지 서버가 판정할 계약이 아니다 |
+| `newPassword` | Y | `password`와 같은 길이 규칙(§2 가입). 위반은 422 `VALIDATION_FAILED`. **저장·응답·알림·로그 어디에도 원문을 남기지 않는다**(`ACC-AUTH-002`). 확인 입력(재입력) 필드는 받지 않는다 — 오타 방지는 화면의 장치이지 서버가 판정할 계약이 아니다 |
 
 응답 `200 OK` — **본문 없음**
 
@@ -456,7 +456,7 @@
 | `PHONE_NOT_VERIFIED` | 409 | 아직 소유 확인이 성립하지 않은 인증 건 |
 | `PHONE_CODE_DISCARDED` | 409 | 이미 소진된 인증 건(재설정 완료 또는 새 발급으로 밀려남) |
 | `PHONE_CODE_EXPIRED` | 409 | 소유 확인 후 10분 경과 |
-| `VALIDATION_FAILED` | 422 | `newPassword` 8–72자 위반, `phoneVerificationId`·`code` 누락. 비밀번호 미변경 |
+| `VALIDATION_FAILED` | 422 | `newPassword` 길이 위반, `phoneVerificationId`·`code` 누락. 비밀번호 미변경 |
 | `RATE_LIMITED` | 429 | 그 인증 건의 확인 상한(10회) 초과. 코드 대조를 하지 않는다 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 
