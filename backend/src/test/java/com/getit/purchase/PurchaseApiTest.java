@@ -2,6 +2,7 @@ package com.getit.purchase;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -30,7 +31,15 @@ import com.getit.order.OrderRepository;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 import com.getit.payment.PaymentStatus;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -44,6 +53,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 수동구매·제안가 결제의 계약. 정본은 docs/api/trade-api.md §4다.
@@ -75,6 +85,9 @@ class PurchaseApiTest {
 
     @Autowired
     private JwtTokenService tokenService;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @Autowired
     private PaymentRepository paymentRepository;
@@ -288,6 +301,49 @@ class PurchaseApiTest {
                 .andExpect(jsonPath("$.code").value("LISTING_NOT_AVAILABLE"));
 
         verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("다섯 명이 같은 매물을 동시에 사도 한 명만 사고 승인도 한 번만 나간다")
+    void concurrentBuyersGetOneOrder() throws Exception {
+        confirmSucceeds();
+        int buyers = 5;
+        List<String> tokens = new ArrayList<>();
+        for (int i = 0; i < buyers; i++) {
+            long buyer = 6010L + i;
+            insertUser(buyer, "rival" + i + "@getit.test", "경쟁자" + i, 0);
+            tokens.add(tokenService.issueAccessToken(buyer, Role.USER));
+        }
+
+        List<Integer> statuses = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(buyers)) {
+            // 매물 행을 쥐고 다섯 명이 모두 판매 중임을 본 뒤 잠금 앞에 서게 한다. 스레드 순서의 운에 기대지 않는다.
+            List<Future<Integer>> racers = transactionTemplate.execute(tx -> {
+                jdbcClient.sql("SELECT id FROM listing WHERE id = :id FOR UPDATE")
+                        .param("id", listingId).query(Long.class).single();
+                List<Future<Integer>> started = tokens.stream()
+                        .map(token -> pool.submit(() -> mockMvc
+                                .perform(post("/api/listings/" + listingId + "/purchase")
+                                        .header("Authorization", "Bearer " + token)
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                                .andReturn().getResponse().getStatus()))
+                        .toList();
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnListing() == buyers);
+                return started;
+            });
+            for (Future<Integer> racer : racers) {
+                statuses.add(racer.get(30, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(201, 409, 409, 409, 409);
+        verify(cardPaymentGateway, times(1)).confirm(anyString(), anyString(), anyString(), anyInt());
+        // 진 사람에게는 결제 기록도 남지 않는다.
+        assertThat(paymentRepository.findAll()).hasSize(1);
+        assertThat(orderRepository.findAll()).hasSize(1);
+        assertThat(listingStatus(listingId)).isEqualTo("SOLD");
     }
 
     @Test
@@ -905,6 +961,18 @@ class PurchaseApiTest {
     private void startSession() {
         jdbcClient.sql("UPDATE performance_session SET starts_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE) WHERE id = :id")
                 .param("id", SESSION).update();
+    }
+
+    /** 매물 행 잠금을 기다리는 트랜잭션 수. 테스트 DB 계정이 root라 볼 수 있다. */
+    private int waitingOnListing() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'listing'
+                        """)
+                .query(Integer.class).single();
     }
 
     private String listingStatus(long id) {
