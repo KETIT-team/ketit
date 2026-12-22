@@ -193,9 +193,11 @@ public class SettlementTransactions {
      * <p>"보내지 않았다"로 확정하면 제공자 코드가 없으므로 플랫폼측 실패처럼 복구 스캔이 백오프 뒤 다시
      * 보낸다 — 그것도 실패하면 그 코드로 다시 갈린다.
      *
+     * <p>자기 트랜잭션을 열지 않고 {@code AdminDecisionTransactions}에 얹힌다. 따로 커밋하면 판정 기록과 갈라진다.
+     *
      * @return 이 판정을 적었으면 {@code true}, 이미 다른 판정이 끝났으면 {@code false}
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public boolean decideByAdmin(Long settlementId, Long operationId, boolean transferred) {
         Settlement settlement = settlementRepository.findByIdForUpdate(settlementId).orElseThrow();
         if (settlement.getStatus() != SettlementStatus.REVIEW_REQUIRED) {

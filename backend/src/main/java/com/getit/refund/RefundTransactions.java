@@ -165,9 +165,11 @@ public class RefundTransactions {
      * {@code CANCELLED}로 적으면 "환불했다고 표시됐는데 돈은 그대로"가 된다. 제공자의 취소 거절은 여기로
      * 오지 않는다 — {@link #escalate}로 먼저 사람에게 간다.
      *
+     * <p>자기 트랜잭션을 열지 않고 {@code AdminDecisionTransactions}에 얹힌다. 따로 커밋하면 판정 기록과 갈라진다.
+     *
      * @return 이 판정을 적었으면 {@code true}, 이미 다른 판정이 끝났으면 {@code false}
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public boolean decideByAdmin(Long refundId, boolean refunded) {
         Refund refund = refundRepository.findByIdForUpdate(refundId).orElseThrow();
         if (refund.getStatus() != RefundStatus.REVIEW_REQUIRED) {
@@ -182,8 +184,8 @@ public class RefundTransactions {
         return true;
     }
 
-    /** 실패로 확정된 환불을 새 멱등키로 다시 연다. 이미 다른 상태면 false다. */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    /** 실패로 확정된 환불을 새 멱등키로 다시 연다. 이미 다른 상태면 false다. {@link #decideByAdmin}처럼 기록과 함께 커밋된다. */
+    @Transactional
     public boolean reopenForRetry(Long refundId) {
         return refundRepository.reopenFailed(refundId, UUID.randomUUID().toString(), Instant.now()) == 1;
     }

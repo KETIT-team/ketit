@@ -509,6 +509,7 @@ sequenceDiagram
         rect rgb(226, 240, 255)
             Note over API,NS: 확정 트랜잭션. AP-PAY-003 과 동일한 결과
             API->>DB: payment REVIEW_REQUIRED → SUCCEEDED
+            API->>DB: INSERT admin_reconciliation_audit(관리자, 대상, 결과, 근거). AP-REC-001
             API->>OS: 주문 확정 요청
             OS->>DB: order 생성 status=PAID
             API->>DB: listing PAYMENT_PENDING → SOLD
@@ -522,6 +523,7 @@ sequenceDiagram
         rect rgb(226, 240, 255)
             Note over API,NS: 확정 트랜잭션. AP-PAY-004 와 동일한 결과
             API->>DB: payment REVIEW_REQUIRED → FAILED
+            API->>DB: INSERT admin_reconciliation_audit(관리자, 대상, 결과, 근거). AP-REC-001
             API->>DB: listing PAYMENT_PENDING → AVAILABLE
             API->>DB: agent PAYMENT_PENDING → PAYMENT_FAILED
             API->>NS: 실패 알림 저장
@@ -1114,6 +1116,7 @@ sequenceDiagram
                 Note over API,DB: 관리자 확정 트랜잭션
                 API->>DB: settlement REVIEW_REQUIRED → SUCCEEDED 또는 FAILED. AP-REC-001
                 DB-->>API: commit
+                API->>DB: INSERT admin_reconciliation_audit(관리자, 대상, 결과, 근거)
             end
         end
     end
@@ -1223,6 +1226,7 @@ sequenceDiagram
                 Note over API,DB: 관리자 확정 트랜잭션. 조회 근거로 확정한다
                 API->>DB: refund REVIEW_REQUIRED → SUCCEEDED 또는 FAILED
                 DB-->>API: commit
+                API->>DB: INSERT admin_reconciliation_audit(관리자, 대상, 결과, 근거). AP-REC-001
             end
         end
     end

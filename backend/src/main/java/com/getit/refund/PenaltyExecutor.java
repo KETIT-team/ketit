@@ -239,7 +239,9 @@ public class PenaltyExecutor {
             return true;
         }
 
-        @Transactional(propagation = Propagation.REQUIRES_NEW)
+         * <p>자기 트랜잭션을 열지 않고 {@code AdminDecisionTransactions}에 얹힌다. 따로 커밋하면 판정 기록과 갈라진다.
+         *
+        @Transactional
         public void markUnknown(Long penaltyId) {
             penaltyRepository.findById(penaltyId)
                     .filter(p -> !p.getStatus().isTerminal())

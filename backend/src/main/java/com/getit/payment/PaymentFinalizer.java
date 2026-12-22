@@ -272,9 +272,11 @@ public class PaymentFinalizer {
      * <p>{@link #finalizeSuccess}와 {@link #finalizeFailure}는 재진입하면 조용히 넘어간다. 대사와 승인 경로가 겹칠
      * 때는 맞지만 관리자 둘이 반대로 누르면 늦은 쪽도 200을 받아, 반대로 끝난 결제를 자기 판정대로 됐다고 안다.
      *
+     * <p>자기 트랜잭션을 열지 않고 {@code AdminDecisionTransactions}에 얹힌다. 따로 커밋하면 판정 기록과 갈라진다.
+     *
      * @return 이 판정이 적용됐으면 그 결과, 다른 쪽이 먼저 확정했으면 빈 값
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public Optional<AdminDecision> decideByAdmin(Long paymentId, boolean succeeded, Instant now) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
         if (payment.getStatus() != PaymentStatus.REVIEW_REQUIRED) {

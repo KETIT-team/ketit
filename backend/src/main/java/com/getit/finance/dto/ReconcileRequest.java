@@ -5,7 +5,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
- * 관리자 대사 명령. 정본은 docs/api/trade-api.md §5다. 세 대사 경로가 같은 본문을 쓴다.
+ * 관리자 대사 명령. 정본은 docs/api/trade-api.md §5다. 네 대사 경로가 같은 본문을 쓴다.
  *
  * <p><b>{@code version}은 잠금이 아니라 stale-read 가드다</b>(§1.6). 관리자가 낡은 화면을 보고
  * 판정하는 것을 막는 값이며, 대상마다 요구 필드가 다르다 — 결제는 {@code listingVersion},
@@ -16,7 +16,7 @@ import jakarta.validation.constraints.Size;
  * {@code VERSION_REQUIRED}</b>이기 때문이다(§1.4). 어느 쪽이 필요한지는 대상을 읽어야 알 수
  * 있으므로 서비스가 검사한다.
  *
- * @param note 판정 근거. <b>저장하지 않고</b> 판정한 관리자 번호와 함께 감사 로그에만 남긴다
+ * @param note 판정 근거. 판정한 관리자와 함께 {@code admin_reconciliation_audit}에 남는다
  */
 public record ReconcileRequest(
 

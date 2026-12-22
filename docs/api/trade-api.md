@@ -2076,7 +2076,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 }
 ```
 
-`outcome`은 `SUCCEEDED` 또는 `FAILED`뿐이다. 그 외 값은 422 `VALIDATION_FAILED`다. `note`는 1–500자 필수이며 저장하지 않고 판정한 관리자 번호와 함께 감사 로그에 남긴다. 정산·환불·페널티 판정도 같다.
+`outcome`은 `SUCCEEDED` 또는 `FAILED`뿐이다. 그 외 값은 422 `VALIDATION_FAILED`다. `note`는 1–500자 필수이며, 판정한 관리자·대상·결과와 함께 판정과 같은 트랜잭션에서 `admin_reconciliation_audit`에 남긴다. 응답이나 목록에는 나오지 않는다. 정산·환불·페널티 판정도 같다.
 
 응답 `200 OK` — `outcome = SUCCEEDED`
 
@@ -2469,7 +2469,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 }
 ```
 
-`note`는 1–500자이며 저장하지 않고 감사 로그에만 남긴다.
+`note`는 1–500자이며 `decision = RETRY`로 `admin_reconciliation_audit`에 남긴다.
 
 응답 `200 OK`
 

@@ -23,19 +23,14 @@ import com.getit.payment.PaymentRepository;
 import com.getit.payment.PaymentStatus;
 import com.getit.refund.CancellationPenalty;
 import com.getit.refund.CancellationPenaltyRepository;
-import com.getit.refund.PenaltyExecutor.PenaltyTransactions;
 import com.getit.refund.Refund;
 import com.getit.refund.RefundCause;
 import com.getit.refund.RefundRepository;
 import com.getit.refund.RefundStatus;
-import com.getit.refund.RefundTransactions;
 import com.getit.settlement.Settlement;
 import com.getit.settlement.SettlementRepository;
 import com.getit.settlement.SettlementStatus;
-import com.getit.settlement.SettlementTransactions;
 import java.time.Instant;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -46,10 +41,9 @@ import org.springframework.stereotype.Service;
  *
  * <h2>대사는 아무것도 새로 발행하지 않는다</h2>
  * 새 승인도 새 이체도 새 카드 취소도 없다. 관리자가 제공자 조회나 콘솔에서 확보한 근거로
- * <b>이미 벌어진 일을 기록</b>할 뿐이다. 그래서 확정 자체는 각 영역이 이미 가진 확정 서비스
- * ({@link PaymentFinalizer}·{@link SettlementTransactions}·{@link RefundTransactions}·{@link PenaltyTransactions})를
- * 그대로 부른다 — 정상 경로와 같은 결과를 남겨야 하고({@code AP-REC-001}: 관리자 전용 상태
- * 신설 금지), 같은 전이를 두 번 구현하면 반드시 갈라진다.
+ * <b>이미 벌어진 일을 기록</b>할 뿐이다. 그래서 확정 자체는 {@link AdminDecisionTransactions}를 거쳐 각 영역이
+ * 이미 가진 확정 서비스를 그대로 부른다 — 정상 경로와 같은 결과를 남겨야 하고({@code AP-REC-001}: 관리자
+ * 전용 상태 신설 금지), 같은 전이를 두 번 구현하면 반드시 갈라진다.
  *
  * <h2>{@code version}은 잠금이 아니다</h2>
  * stale-read 가드다(§1.6). 관리자가 낡은 목록을 보고 판정하는 것을 막으며, 불일치면
@@ -59,18 +53,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class AdminReconciliationService {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminReconciliationService.class);
-
     private final PaymentRepository paymentRepository;
     private final SettlementRepository settlementRepository;
     private final RefundRepository refundRepository;
     private final CancellationPenaltyRepository penaltyRepository;
     private final OrderRepository orderRepository;
     private final FinancialOperationRepository operationRepository;
-    private final PaymentFinalizer paymentFinalizer;
-    private final SettlementTransactions settlementTransactions;
-    private final RefundTransactions refundTransactions;
-    private final PenaltyTransactions penaltyTransactions;
+    private final AdminDecisionTransactions decisions;
     private final ObjectProvider<ListingMatchingService> matchingServiceProvider;
     private final CurrentUserProvider currentUser;
     private final JdbcClient jdbcClient;
@@ -82,10 +71,7 @@ public class AdminReconciliationService {
             CancellationPenaltyRepository penaltyRepository,
             OrderRepository orderRepository,
             FinancialOperationRepository operationRepository,
-            PaymentFinalizer paymentFinalizer,
-            SettlementTransactions settlementTransactions,
-            RefundTransactions refundTransactions,
-            PenaltyTransactions penaltyTransactions,
+            AdminDecisionTransactions decisions,
             ObjectProvider<ListingMatchingService> matchingServiceProvider,
             CurrentUserProvider currentUser,
             JdbcClient jdbcClient) {
@@ -95,10 +81,7 @@ public class AdminReconciliationService {
         this.penaltyRepository = penaltyRepository;
         this.orderRepository = orderRepository;
         this.operationRepository = operationRepository;
-        this.paymentFinalizer = paymentFinalizer;
-        this.settlementTransactions = settlementTransactions;
-        this.refundTransactions = refundTransactions;
-        this.penaltyTransactions = penaltyTransactions;
+        this.decisions = decisions;
         this.matchingServiceProvider = matchingServiceProvider;
         this.currentUser = currentUser;
         this.jdbcClient = jdbcClient;
@@ -120,10 +103,9 @@ public class AdminReconciliationService {
 
         // 관리자가 조회로 승인을 확인했으므로 제공자 결제 키는 없다. 정상 경로의 확정과 같은 전이를 쓴다.
         // 비어 있으면 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
-        PaymentFinalizer.AdminDecision decision = paymentFinalizer
-                .decideByAdmin(paymentId, request.succeeded(), Instant.now())
+        PaymentFinalizer.AdminDecision decision = decisions
+                .decidePayment(paymentId, currentUser.requireUserId(), request)
                 .orElseThrow(ReconcileErrors::paymentNotReviewable);
-        audit("payment", paymentId, request);
         if (!request.succeeded()) {
             rematchAfter(decision.rematchListingId());
         }
@@ -154,11 +136,10 @@ public class AdminReconciliationService {
         Order order = requireOrderVersion(settlement.getOrderId(), request.orderVersion());
 
         Long operationId = transferOperationId(settlementId);
-        if (!settlementTransactions.decideByAdmin(settlementId, operationId, request.succeeded())) {
+        if (!decisions.decideSettlement(settlementId, operationId, currentUser.requireUserId(), request)) {
             // 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
             throw ReconcileErrors.settlementNotReviewable();
         }
-        audit("settlement", settlementId, request);
 
         Settlement after = settlementRepository.findById(settlementId).orElseThrow();
         return new SettlementReconcileResponse(
@@ -174,7 +155,7 @@ public class AdminReconciliationService {
      *
      * <p>성공은 사유에 따라 주문 종결 상태가 갈리고({@code SELLER_CANCEL}은 {@code CANCELLED},
      * 분쟁 승소는 {@code REFUNDED}) 승인 보상 환불은 주문이 없어 매물이 소유 애그리게이트다.
-     * 그 분기는 {@link RefundTransactions}가 이미 갖고 있으므로 여기서 다시 쓰지 않는다.
+     * 그 분기는 {@code RefundTransactions}가 이미 갖고 있으므로 여기서 다시 쓰지 않는다.
      */
     public RefundReconcileResponse reconcileRefund(Long refundId, ReconcileRequest request) {
         Refund refund = refundRepository.findById(refundId)
@@ -197,11 +178,10 @@ public class AdminReconciliationService {
             requireListingVersion(listingId, request.listingVersion());
         }
 
-        if (!refundTransactions.decideByAdmin(refundId, request.succeeded())) {
+        if (!decisions.decideRefund(refundId, currentUser.requireUserId(), request)) {
             // 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
             throw ReconcileErrors.refundNotReviewable();
         }
-        audit("refund", refundId, request);
 
         Refund after = refundRepository.findById(refundId).orElseThrow();
         Payment payment = paymentRepository.findById(after.getPaymentId()).orElseThrow();
@@ -248,12 +228,10 @@ public class AdminReconciliationService {
             requireListingVersion(listingId, request.listingVersion());
         }
 
-        if (!refundTransactions.reopenForRetry(refundId)) {
+        if (!decisions.retryRefund(refundId, currentUser.requireUserId(), request.note())) {
             // 확인과 UPDATE 사이에 다른 관리자가 먼저 열었다.
             throw ReconcileErrors.refundNotRetryable();
         }
-        log.info("관리자 환불 재시도. admin={}, refundId={}, note={}",
-                currentUser.requireUserId(), refundId, request.note());
 
         Refund after = refundRepository.findById(refundId).orElseThrow();
         Order afterOrder = after.getOrderId() == null ? null
@@ -283,11 +261,10 @@ public class AdminReconciliationService {
         }
         Order order = requireOrderVersion(penalty.getOrderId(), request.orderVersion());
 
-        if (!penaltyTransactions.decideByAdmin(penaltyId, request.succeeded())) {
+        if (!decisions.decidePenalty(penaltyId, currentUser.requireUserId(), request)) {
             // 위의 확인과 쓰기 사이에 다른 관리자가 먼저 판정했다.
             throw ReconcileErrors.penaltyNotReviewable();
         }
-        audit("penalty", penaltyId, request);
 
         CancellationPenalty after = penaltyRepository.findById(penaltyId).orElseThrow();
         return new PenaltyReconcileResponse(
@@ -366,14 +343,5 @@ public class AdminReconciliationService {
         if (matching != null) {
             matching.rematchAfterFailure(listingId);
         }
-    }
-
-    /**
-     * 판정 메모는 <b>컬럼이 없다.</b> 분쟁 판정 메모({@code dispute.resolution_note})와 달리 저장하지 않는다.
-     * 그래도 누가 무엇을 근거로 판정했는지는 남아야 하므로 로그로 남긴다.
-     */
-    private void audit(String target, Long id, ReconcileRequest request) {
-        log.info("관리자 대사. admin={}, target={}, id={}, outcome={}, note={}",
-                currentUser.requireUserId(), target, id, request.outcome(), request.note());
     }
 }

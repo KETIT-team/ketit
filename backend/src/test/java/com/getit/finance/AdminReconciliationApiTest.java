@@ -1,6 +1,8 @@
 package com.getit.finance;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,11 +14,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.Contention;
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.contract.BankTransferGateway;
 import com.getit.contract.CardPaymentGateway;
+import com.getit.finance.dto.ReconcileRequest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,11 +33,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.skyscreamer.jsonassert.JSONAssert;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -41,6 +47,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -79,6 +86,12 @@ class AdminReconciliationApiTest {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private AdminDecisionTransactions decisions;
+
     /** 대사는 카드를 다시 긁지 않는다. 이 목이 한 번이라도 불리면 계약 위반이다. */
     @MockitoBean
     private CardPaymentGateway cardPaymentGateway;
@@ -97,6 +110,7 @@ class AdminReconciliationApiTest {
         insertUser(SELLER, "seller@recon.test", "판매자");
         insertUser(ADMIN, "admin@recon.test", "관리자");
         insertUser(OTHER_ADMIN, "other-admin@recon.test", "다른관리자");
+        TestAdmins.grant(jdbcClient, ADMIN);
         adminToken = tokenService.issueAccessToken(ADMIN, Role.ADMIN);
         userToken = tokenService.issueAccessToken(BUYER, Role.USER);
         jdbcClient.sql("""
@@ -582,23 +596,41 @@ class AdminReconciliationApiTest {
     }
 
     @Test
-    @ExtendWith(OutputCaptureExtension.class)
-    @DisplayName("판정과 재시도는 어느 관리자가 무엇을 보고 정했는지 로그로 남긴다")
-    void decisionsLogTheAdmin(CapturedOutput output) throws Exception {
-        Fixture penalty = reviewRequiredPenalty();
+    @DisplayName("판정과 재시도는 관리자·대상·결과·근거를 남긴다 (AC-AP-REC-001)")
+    void decisionsAreRecorded() throws Exception {
+        Fixture payment = reviewRequiredAutomaticPayment();
+        Fixture settlement = reviewRequiredSettlement();
         Fixture refund = reviewRequiredRefund();
-        jdbcClient.sql("UPDATE refund SET status = 'FAILED' WHERE id = :id").param("id", refund.refundId).update();
+        Fixture penalty = reviewRequiredPenalty();
 
+        reconcilePayment(payment.paymentId, listingVersion(payment.listingId), "SUCCEEDED").andExpect(status().isOk());
+        decide("settlements", settlement.settlementId, adminToken, orderVersion(settlement.orderId), "SUCCEEDED");
+        decide("refunds", refund.refundId, adminToken, orderVersion(refund.orderId), "FAILED");
         reconcilePenalty(penalty.penaltyId, orderVersion(penalty.orderId), "FAILED").andExpect(status().isOk());
-        mockMvc.perform(post("/api/admin/refunds/" + refund.refundId + "/retry")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orderVersion\":" + orderVersion(refund.orderId) + ",\"note\":\"매입 마감 해소\"}"))
-                .andExpect(status().isOk());
+        retryRefund(refund.refundId, orderVersion(refund.orderId)).andExpect(status().isOk());
 
-        assertThat(output).containsPattern("관리자 대사\\. admin=" + ADMIN + ", target=penalty, id=" + penalty.penaltyId);
-        assertThat(output).containsPattern("관리자 환불 재시도\\. admin=" + ADMIN + ", refundId=" + refund.refundId);
+        String checked = "제공자 조회에서 결과를 확인했습니다.";
+        assertThat(records()).containsExactly(
+                new Record(ADMIN, "PAYMENT", payment.paymentId, "SUCCEEDED", checked),
+                new Record(ADMIN, "SETTLEMENT", settlement.settlementId, "SUCCEEDED", checked),
+                new Record(ADMIN, "REFUND", refund.refundId, "FAILED", checked),
+                new Record(ADMIN, "PENALTY", penalty.penaltyId, "FAILED", checked),
+                new Record(ADMIN, "REFUND", refund.refundId, "RETRY", "카드사에 매입 취소 가능 여부를 확인했습니다."));
+    }
+
+    @Test
+    @DisplayName("기록을 남기지 못하면 판정도 되돌린다 — 누가 정했는지 모르는 판정은 없다 (AC-AP-REC-001)")
+    void decisionRollsBackWithoutRecord() {
+        Fixture f = reviewRequiredPenalty();
+        long unknownAdmin = 999_999L;
+
+        assertThatThrownBy(() -> decisions.decidePenalty(f.penaltyId, unknownAdmin,
+                new ReconcileRequest(null, null, "SUCCEEDED", "기록할 수 없는 판정")))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo("REVIEW_REQUIRED");
+        assertThat(pointBalance(BUYER)).isZero();
+        assertThat(records()).isEmpty();
     }
 
     @Test
@@ -633,6 +665,79 @@ class AdminReconciliationApiTest {
     }
 
     // ---- 도우미 ---------------------------------------------------------
+
+    /** 응답을 못 받은 관리자가 다시 누른 때다. 멱등키가 같으면 첫 답이 돌아오고 판정은 한 번뿐이다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"payments", "settlements", "refunds", "penalties", "refunds/retry"})
+    @DisplayName("같은 키로 다시 보낸 판정은 첫 답을 돌려주고 한 번만 적용된다")
+    void repeatedDecisionIsAppliedOnce(String target) throws Exception {
+        String url;
+        String body;
+        switch (target) {
+            case "payments" -> {
+                Fixture f = reviewRequiredAutomaticPayment();
+                url = "/api/admin/payments/" + f.paymentId + "/reconcile";
+                body = reconcileBody("listingVersion", listingVersion(f.listingId), "SUCCEEDED");
+            }
+            case "settlements" -> {
+                Fixture f = reviewRequiredSettlement();
+                url = "/api/admin/settlements/" + f.settlementId + "/reconcile";
+                body = reconcileBody("orderVersion", orderVersion(f.orderId), "SUCCEEDED");
+            }
+            case "refunds" -> {
+                Fixture f = reviewRequiredRefund();
+                url = "/api/admin/refunds/" + f.refundId + "/reconcile";
+                body = reconcileBody("orderVersion", orderVersion(f.orderId), "SUCCEEDED");
+            }
+            case "penalties" -> {
+                Fixture f = reviewRequiredPenalty();
+                url = "/api/admin/penalties/" + f.penaltyId + "/reconcile";
+                body = reconcileBody("orderVersion", orderVersion(f.orderId), "SUCCEEDED");
+            }
+            default -> {
+                Fixture f = reviewRequiredRefund();
+                jdbcClient.sql("UPDATE refund SET status = 'FAILED' WHERE id = :id").param("id", f.refundId).update();
+                url = "/api/admin/refunds/" + f.refundId + "/retry";
+                body = "{\"orderVersion\":%d,\"note\":\"취소할 수 있음을 확인했습니다.\"}".formatted(orderVersion(f.orderId));
+            }
+        }
+        List<String> answers = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            answers.add(mockMvc.perform(post(url).header("Authorization", "Bearer " + adminToken)
+                            .header("Idempotency-Key", "same-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        }
+
+        // 저장한 답은 MySQL JSON 컬럼을 거쳐 필드 순서가 바뀐다. 내용으로 견준다.
+        JSONAssert.assertEquals(answers.get(0), answers.get(1), true);
+        assertThat(records()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("두 관리자가 같은 환불을 동시에 다시 열어도 한 번만 열린다")
+    void concurrentRefundRetriesOpenOnce() throws Exception {
+        Fixture f = reviewRequiredRefund();
+        jdbcClient.sql("UPDATE refund SET status = 'FAILED' WHERE id = :id").param("id", f.refundId).update();
+        int version = orderVersion(f.orderId);
+
+        List<Integer> statuses = Contention.collide(jdbcClient, transactionManager, "refund", f.refundId,
+                () -> retryRefund(f.refundId, version).andReturn().getResponse().getStatus(),
+                () -> retryRefund(f.refundId, version).andReturn().getResponse().getStatus());
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        assertThat(records()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("관리자 권한을 거두면 이미 받은 토큰으로도 바로 막힌다 (ACC-AUTH-004)")
+    void revokedAdminLosesAccessImmediately() throws Exception {
+        Fixture f = reviewRequiredPenalty();
+        jdbcClient.sql("UPDATE `user` SET role = 'USER' WHERE id = :id").param("id", ADMIN).update();
+
+        queue("penalties", null, null).andExpect(status().isForbidden());
+        reconcilePenalty(f.penaltyId, orderVersion(f.orderId), "SUCCEEDED").andExpect(status().isForbidden());
+        assertThat(penaltyStatus(f.penaltyId)).isEqualTo("REVIEW_REQUIRED");
+    }
 
     private record Fixture(Long paymentId, Long listingId, Long agentId, Long orderId,
                            Long settlementId, Long refundId, Long penaltyId) {
@@ -709,18 +814,24 @@ class AdminReconciliationApiTest {
      * @return 성공을 보낸 쪽, 실패를 보낸 쪽 순서의 HTTP 상태
      */
     private List<Integer> decideAtOnce(String table, long id, String path, int version) throws Exception {
+        TestAdmins.grant(jdbcClient, OTHER_ADMIN);
         String otherToken = tokenService.issueAccessToken(OTHER_ADMIN, Role.ADMIN);
         ExecutorService pool = Executors.newFixedThreadPool(2);
-        List<Future<Integer>> decisions = new ArrayList<>();
+        List<Future<Integer>> requests = new ArrayList<>();
         try {
             transactionTemplate.executeWithoutResult(tx -> {
                 jdbcClient.sql("SELECT id FROM " + table + " WHERE id = :id FOR UPDATE")
                         .param("id", id).query(Long.class).single();
-                decisions.add(pool.submit(() -> decide(path, id, adminToken, version, "SUCCEEDED")));
-                decisions.add(pool.submit(() -> decide(path, id, otherToken, version, "FAILED")));
+                requests.add(pool.submit(() -> decide(path, id, adminToken, version, "SUCCEEDED")));
+                requests.add(pool.submit(() -> decide(path, id, otherToken, version, "FAILED")));
                 await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnRow(table) == 2);
             });
-            return List.of(decisions.get(0).get(10, TimeUnit.SECONDS), decisions.get(1).get(10, TimeUnit.SECONDS));
+            List<Integer> statuses = List.of(
+                    requests.get(0).get(10, TimeUnit.SECONDS), requests.get(1).get(10, TimeUnit.SECONDS));
+            // 409를 받은 판정은 적용되지 않았으므로 기록에도 없어야 한다.
+            assertThat(records()).extracting(Record::adminId, Record::decision).containsExactly(
+                    statuses.get(0) == 200 ? tuple(ADMIN, "SUCCEEDED") : tuple(OTHER_ADMIN, "FAILED"));
+            return statuses;
         } finally {
             pool.shutdownNow();
         }
@@ -748,6 +859,15 @@ class AdminReconciliationApiTest {
                         """)
                 .param("table", table)
                 .query(Integer.class).single();
+    }
+
+    private record Record(long adminId, String targetType, long targetId, String decision, String note) {
+    }
+
+    private List<Record> records() {
+        return jdbcClient.sql("SELECT admin_id, target_type, target_id, decision, note"
+                        + " FROM admin_reconciliation_audit ORDER BY id")
+                .query(Record.class).list();
     }
 
     private String reconcileBody(String versionField, int version, String outcome) {

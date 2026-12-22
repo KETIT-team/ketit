@@ -60,6 +60,7 @@
 | `dispute` | 분쟁 접수와 관리자 판정 | 구매자, 관리자 | **공유 경계.** 자동구매는 `DISPUTED` 진입과 `BUYER_WON`/`SELLER_WON` 결과만 소비한다. 절차 전체는 설계 §11.3이 원본이다 |
 | `dispute_evidence` | 분쟁 증빙 파일 메타데이터 | 구매자 | **공유 경계.** 파일은 앱 서버 로컬 디스크, DB에는 경로·원본명·MIME·크기만 남는다 |
 | `seller_violation` | 확정된 허위 연석 위반 이력 | 관리자 판정 트랜잭션 | 누적 횟수(`sequence_no`)가 `user.seller_status` 제재 단계를 결정한다 |
+| `admin_reconciliation_audit` | 결제·정산·환불·페널티에 대한 관리자 판정과 환불 재시도 1건(2026-12-22 신설) | 관리자 판정 트랜잭션 | 자동구매 결제의 `REVIEW_REQUIRED` 해소도 여기에 남는다. 분쟁 판정은 `dispute`가 직접 갖는다 |
 | `idempotency_record` | HTTP 멱등키 범위와 재생용 원 응답 | API 필터 | 금융 변경 API의 재요청을 원 응답 재생 또는 409로 확정한다 |
 | `phone_verification` | 휴대전화 인증 코드 원문·목적·만료·조회 횟수 | 계정 서비스 | `account-api.md` §1.7이 선언. 자동구매는 `user.phone_number`의 인증 여부만 소비한다 |
 | `user_session` | 리프레시 토큰 해시·만료·폐기 시각 | 계정 서비스 | `account-api.md` §1.7이 선언. 자동구매 흐름은 이 테이블을 읽지 않는다 |
@@ -73,7 +74,7 @@
 
 위 표의 `phone_verification`부터 `cancellation_penalty`까지 아홉 엔터티(`phone_verification`, `user_session`, `performance_sync_run`, `chat_room`, `chat_message`, `chat_message_image`, `review`, `point_transaction`, `cancellation_penalty`)는 **자동구매 흐름 밖**이며 각각 계정·공연 카탈로그·채팅·리뷰·에스크로 주문 영역이 소유한다. 자동구매는 이 중 `user.review_score`(리뷰 평균의 캐시)로만 접하며, `chat_room`은 주문 생성 시 `order_id`를 채우는 것 말고는, `cancellation_penalty`는 `payment_method`(빌링키)를 공유하는 것 말고는 접점이 없다. 스키마 정본을 한 곳에 두기 위해 카탈로그·다이어그램·컬럼 카탈로그에 함께 싣는다.
 
-`financial_operation`은 `owner_type`·`owner_id`로 두 소유 엔터티(`linked_account`, `settlement` — 둘 다 SSAFY 금융망 대상)를 가리키는 다형 참조이므로 DB FK를 두지 않는다. `payment_method`·`payment`·`refund`(토스페이먼츠 대상)는 각자 `provider_idempotency_key`로 재시도를 관리하며 이 테이블을 쓰지 않는다. 정합성은 애플리케이션이 `owner_type`별 저장소를 통해 보장한다.
+`financial_operation`은 `owner_type`·`owner_id`로 두 소유 엔터티(`linked_account`, `settlement` — 둘 다 SSAFY 금융망 대상)를 가리키는 다형 참조이므로 DB FK를 두지 않는다. `payment_method`·`payment`·`refund`(토스페이먼츠 대상)는 각자 `provider_idempotency_key`로 재시도를 관리하며 이 테이블을 쓰지 않는다. 정합성은 애플리케이션이 `owner_type`별 저장소를 통해 보장한다. `admin_reconciliation_audit`의 `target_type`·`target_id`도 네 엔터티를 가리키는 다형 참조라 DB FK가 없다.
 
 ---
 
@@ -1207,6 +1208,20 @@ erDiagram
 
 ## 4. 제약과 인덱스
 
+### 3.37 `admin_reconciliation_audit` (2026-12-22 신설)
+
+| 컬럼 | MySQL 타입 | NULL/기본값 | PK/FK | 유니크/인덱스 | API 노출 | 설명 |
+|---|---|---|---|---|---|---|
+| `id` | `BIGINT` | NOT NULL, AI | PK | — | 비노출 | 기록 식별자 |
+| `admin_id` | `BIGINT` | NOT NULL | FK → `user.id` (`fk_admin_reconciliation_audit_admin`) | `ix_admin_reconciliation_audit_admin (admin_id, decided_at)` | 비노출 | 판정한 관리자 |
+| `target_type` | `VARCHAR(20)` | NOT NULL | 다형 참조 | `ix_admin_reconciliation_audit_target (target_type, target_id, decided_at)` | 비노출 | `PAYMENT`·`SETTLEMENT`·`REFUND`·`PENALTY` |
+| `target_id` | `BIGINT` | NOT NULL | 다형 참조(FK 없음) | 위 인덱스 | 비노출 | `payment.id`·`settlement.id`·`refund.id`·`cancellation_penalty.id` |
+| `decision` | `VARCHAR(20)` | NOT NULL | — | — | 비노출 | `SUCCEEDED`·`FAILED`는 대사 판정, `RETRY`는 실패로 확정된 환불을 다시 연 것이다 |
+| `note` | `VARCHAR(500)` | NOT NULL | — | — | 비노출 | 관리자가 적은 근거 |
+| `decided_at` | `DATETIME(6)` | NOT NULL | — | 위 두 인덱스 | 비노출 | 판정 시각 |
+
+`AP-REC-001`의 감사 기록이다. 판정과 같은 트랜잭션에서 INSERT하고 고치지 않는다. **대상 테이블의 컬럼이 아니라 별도 행인 이유는 한 대상에 판정이 여러 번 붙기 때문이다** — 실패로 확정한 환불·정산은 다시 보내진 뒤 또 확인 대기로 올 수 있어, 컬럼이면 앞의 판정이 덮인다. `decision`은 상태가 아니라 관리자가 내린 명령의 종류다.
+
 ### 4.1 동결된 유니크·인덱스 정의
 
 ```sql
@@ -1284,6 +1299,8 @@ CREATE UNIQUE INDEX ux_notification_delivery_key ON notification_delivery (deliv
 | `ix_user_phone` | `user (phone_number)` | ACC-PHONE-001·ACC-PHONE-003 인증 번호로 회원 찾기. 유일 인덱스가 아니다 — 유일성은 인증된 행에만 걸리는 `ux_user_phone_verified`가 맡는다 |
 | `ux_seller_violation_dispute` | `seller_violation (dispute_id)` | 한 분쟁이 제재를 두 번 만들지 못하게 함 |
 | `ux_seller_violation_sequence` | `seller_violation (seller_id, sequence_no)` | 누적 횟수의 중복 부여 방지 |
+| `ix_admin_reconciliation_audit_target` | `admin_reconciliation_audit (target_type, target_id, decided_at)` | AP-REC-001 한 결제·정산·환불·페널티의 판정 이력 조회 |
+| `ix_admin_reconciliation_audit_admin` | `admin_reconciliation_audit (admin_id, decided_at)` | AP-REC-001 한 관리자의 판정 이력 조회 |
 | `ux_session_performance_starts` | `performance_session (performance_id, starts_at)` | 회차 "없으면 생성, 있으면 재사용" |
 | `ix_view_dedup` | `performance_view (user_id, performance_id, viewed_at)` | PERF-VIEW-001 같은 회원·공연의 한 시간 창 중복 판정, PERF-VIEW-004 본인의 최근 본 공연 조회 |
 | `ix_view_ranking` | `performance_view (viewed_at, performance_id, user_id)` | PERF-VIEW-002 최근 24시간 조회 회원 수 집계. 회원 번호까지 인덱스에 있어 원본 행을 읽지 않는다 |
@@ -1536,7 +1553,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | AP-PAY-009 | `ux_payment_provider_idem`, `ux_payment_provider_order`, `ux_payment_agent`, `ux_order_payment`, `ux_order_listing`, `ux_order_agent`, `ux_idempotency_scope`, `idempotency_record` 전체 |
 | AP-PAY-010 | `payment.agent_id`(자동구매 여부 구분), `payment.payment_method_id`(등록 카드로 청구한 경로에서만 non-null — 사람이 사는 경로도 포함한다), `provider_payment_key`(셋 다 채워짐 — 토스페이먼츠는 결제 경로 무관하게 같은 취소 API를 쓴다), `` `order` ``로의 공통 합류 |
 | AP-PAY-011 | `refund.provider_idempotency_key`·`provider_cancel_key`(계좌 참조 없음), `payment.provider_payment_key`만으로 취소 대상을 식별 — §3.12·§4.2·§5.6이 "환불은 카드 결제 취소" 규칙을 이 컬럼 구성으로 구현 |
-| AP-REC-001 ~ AP-REC-003 | `payment.status`의 `REVIEW_REQUIRED` 해소 전이, `ix_payment_recovery`, `ix_agent_expiry`. 재시작 후 재개는 `payment.provider_idempotency_key` 재사용으로 이뤄지며 `financial_operation`을 거치지 않는다 |
+| AP-REC-001 ~ AP-REC-003 | `payment.status`의 `REVIEW_REQUIRED` 해소 전이, `admin_reconciliation_audit`, `ix_payment_recovery`, `ix_agent_expiry`. 재시작 후 재개는 `payment.provider_idempotency_key` 재사용으로 이뤄지며 `financial_operation`을 거치지 않는다 |
 | AP-NOTIFY-001 ~ AP-NOTIFY-003 | `notification`(`body`의 비밀값 금지, 커밋 안 저장), API 노출 열의 `비노출` 표시 |
 | AP-ORDER-001 ~ AP-ORDER-003 | `` `order`.status ``, `performance_session.starts_at`, `ix_order_autoconfirm`, `settlement` 생성 원자성 |
 | AP-ORDER-004 | `settlement`(`linked_account_id`, `amount`, 마커 3종), `linked_account.verified_at`, `ix_settlement_recovery` |

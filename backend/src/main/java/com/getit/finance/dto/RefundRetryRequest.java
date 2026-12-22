@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Size;
  * <p>{@code version} 규칙은 {@link ReconcileRequest}와 같다 — 주문이 있으면 {@code orderVersion},
  * 승인 보상 환불이면 {@code listingVersion}이고, 누락은 400 {@code VERSION_REQUIRED}다.
  *
- * @param note 재시도를 승인한 근거(취소 거절 사유가 해소된 확인). 저장하지 않고 감사 로그에만 남긴다
+ * @param note 재시도를 승인한 근거(취소 거절 사유가 해소된 확인). {@code admin_reconciliation_audit}에 남는다
  */
 public record RefundRetryRequest(
 
