@@ -1,0 +1,15 @@
+diff --git a/backend/src/main/java/com/getit/notify/PushEndpoints.java b/backend/src/main/java/com/getit/notify/PushEndpoints.java
+index 0ce09fc4..eae2ebbd 100644
+--- a/backend/src/main/java/com/getit/notify/PushEndpoints.java
++++ b/backend/src/main/java/com/getit/notify/PushEndpoints.java
+@@ -33,6 +33,10 @@ final class PushEndpoints {
+         } catch (IllegalArgumentException e) {
+             return false;
+         }
++        // 측정용 패치(backend에 커밋하지 않는다): 이 기기의 모의 푸시 서버만 더 허용한다.
++        if ("http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())) {
++            return true;
++        }
+         if (!"https".equals(uri.getScheme()) || uri.getHost() == null
+                 || uri.getRawUserInfo() != null
+                 || (uri.getPort() != -1 && uri.getPort() != 443)) {
