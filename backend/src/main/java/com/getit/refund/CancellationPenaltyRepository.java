@@ -31,4 +31,19 @@ public interface CancellationPenaltyRepository extends JpaRepository<Cancellatio
             @Param("statuses") List<PaymentStatus> statuses,
             @Param("threshold") Instant threshold,
             Limit limit);
+
+    /**
+     * 미확정으로 오래 남은 페널티({@code ix_cancellation_penalty_recovery}).
+     *
+     * <p>만든 시각이 아니라 <b>미확정이 된 시각</b>으로 잰다. 서버가 멈춰 있다가 늦게 처음 청구한 건을 만든
+     * 시각으로 재면, 응답을 한 번 잃자마자 재시도 없이 사람에게 넘어간다. 재시도는 상태를 바꾸지 않아
+     * {@code updatedAt}을 올리지 않는다.
+     */
+    @Query("""
+            select p from CancellationPenalty p
+            where p.status = com.getit.payment.PaymentStatus.UNKNOWN
+              and p.updatedAt <= :threshold
+            order by p.updatedAt asc, p.id asc
+            """)
+    List<CancellationPenalty> findUnknownBefore(@Param("threshold") Instant threshold, Limit limit);
 }

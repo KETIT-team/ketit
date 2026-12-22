@@ -367,6 +367,73 @@ class RefundExecutionTest {
     }
 
     @Test
+    @DisplayName("응답을 잃은 페널티는 사람에게 넘기기 전에 주문 조회로 결과를 찾는다 (ESCROW-PT-002)")
+    void unknownPenaltyIsLookedUpBeforeEscalation() {
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new IllegalStateException("timeout"));
+        penaltyExecutor.execute(penaltyId);
+        given(cardPaymentGateway.lookupByOrderId(anyString(), eq(CardPaymentGateway.Merchant.BILLING)))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-penalty"));
+
+        penaltyExecutor.escalate(penaltyId);
+
+        // 판매자에게서 이미 걷은 돈이다. 확인 대기로 넘기면 구매자가 보상을 받지 못한다.
+        assertThat(penaltyRepository.findById(penaltyId).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.SUCCEEDED);
+        verify(pointService).award(eq(BUYER), eq(21_300), eq(penaltyId));
+    }
+
+    @Test
+    @DisplayName("응답을 잃은 뒤 카드가 없어져도 조회로 결과를 찾는다 (ESCROW-PT-002)")
+    void unknownPenaltyWithoutCardIsLookedUp() {
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new IllegalStateException("timeout"));
+        penaltyExecutor.execute(penaltyId);
+        jdbcClient.sql("UPDATE payment_method SET status = 'REVOKED'").update();
+        given(cardPaymentGateway.lookupByOrderId(anyString(), eq(CardPaymentGateway.Merchant.BILLING)))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-penalty"));
+
+        penaltyExecutor.execute(penaltyId);
+
+        verify(pointService).award(eq(BUYER), eq(21_300), eq(penaltyId));
+    }
+
+    @Test
+    @DisplayName("조회로도 모르면 관리자 확인으로 넘긴다 (ESCROW-PT-002)")
+    void undeterminedPenaltyIsEscalated() {
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new IllegalStateException("timeout"));
+        penaltyExecutor.execute(penaltyId);
+        given(cardPaymentGateway.lookupByOrderId(anyString(), any()))
+                .willThrow(new IllegalStateException("timeout"));
+
+        penaltyExecutor.escalate(penaltyId);
+
+        assertThat(penaltyRepository.findById(penaltyId).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.REVIEW_REQUIRED);
+    }
+
+    @Test
+    @DisplayName("오래된 페널티라도 방금 미확정이 됐으면 재시도부터 한다 — 시계는 미확정이 된 때부터다")
+    void escalationClockStartsWhenThePenaltyBecameUnknown() {
+        long penaltyId = newPenalty();
+        given(cardPaymentGateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new IllegalStateException("timeout"))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-penalty"));
+        penaltyExecutor.execute(penaltyId);
+        // 서버가 오래 멈췄다 켜진 상황. 만든 지는 한 시간이지만 청구는 이제 처음 시도했다.
+        jdbcClient.sql("UPDATE cancellation_penalty SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 HOUR)").update();
+
+        new RefundScheduler(refundRepository, penaltyRepository, refundExecutor, penaltyExecutor).chargePenalties();
+
+        assertThat(penaltyRepository.findById(penaltyId).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.SUCCEEDED);
+    }
+
+    @Test
     @DisplayName("페널티 실패가 환불을 막지 않는다 — 둘은 독립이다")
     void penaltyFailureDoesNotBlockRefund() {
         long refundId = newRefund(RefundCause.SELLER_CANCEL);

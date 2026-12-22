@@ -66,9 +66,10 @@ public class PenaltyExecutor {
         }
         String billingKey = findSellerBillingKey(penalty.getSellerId()).orElse(null);
         if (billingKey == null) {
-            // 판매자에게 자동결제 카드가 없다. 청구할 수단이 없으므로 사람이 푼다.
+            // 마지막 카드는 해지할 수 없으므로(ESCROW-PT-001) 정상 경로에서는 없다. 앞서 보낸 청구가 있으면 그
+            // 결과부터 찾고, 없으면 사람이 푼다.
             log.warn("판매자 결제수단이 없어 페널티를 청구할 수 없다. penalty={}", penaltyId);
-            transactions.escalate(penaltyId);
+            escalate(penaltyId);
             return;
         }
         String idempotencyKey = transactions.commitIdempotencyKey(penaltyId);
@@ -103,9 +104,35 @@ public class PenaltyExecutor {
         }
     }
 
-    /** 재시도로도 판별되지 않은 건을 관리자에게 넘긴다({@code ESCROW-PT-002}). */
+    /**
+     * 재시도로도 판별되지 않은 건을 관리자에게 넘긴다({@code ESCROW-PT-002}).
+     *
+     * <p>응답을 잃은 청구({@code UNKNOWN})는 넘기기 전에 주문 조회로 한 번 더 본다. 실제로는 승인된 청구를 그냥
+     * 넘기면 판매자에게서는 걷었는데 구매자는 보상을 받지 못한다. 조회는 결제를 만들지 않아 안전하다.
+     */
     public void escalate(Long penaltyId) {
-        transactions.escalate(penaltyId);
+        CancellationPenalty penalty = penaltyRepository.findById(penaltyId).orElseThrow();
+        if (penalty.getStatus() != PaymentStatus.UNKNOWN) {
+            transactions.escalate(penaltyId);
+            return;
+        }
+        CardPaymentGateway.CardApproval looked;
+        try {
+            // ---- 외부 호출 구간. 트랜잭션 밖이다. 청구할 때 주문번호로도 멱등키를 썼다 ----
+            looked = cardPaymentGateway.lookupByOrderId(
+                    penalty.getProviderIdempotencyKey(), CardPaymentGateway.Merchant.BILLING);
+        } catch (UnsupportedOperationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("페널티 주문 조회도 실패했다. 관리자 확인으로 넘긴다. penalty={}", penaltyId, e);
+            transactions.escalate(penaltyId);
+            return;
+        }
+        switch (looked.outcome()) {
+            case SUCCEEDED -> transactions.finalizeSuccessAndAward(penaltyId, looked.providerPaymentKey());
+            case FAILED -> transactions.finalizeFailure(penaltyId);
+            case UNKNOWN -> transactions.escalate(penaltyId);
+        }
     }
 
     /**

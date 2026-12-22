@@ -81,8 +81,7 @@ public class RefundScheduler {
     @Scheduled(fixedDelayString = "${getit.scheduling.penalty-interval:PT1M}")
     public void chargePenalties() {
         Instant now = Instant.now();
-        List<CancellationPenalty> stale = penaltyRepository.findByStatusIn(
-                List.of(PaymentStatus.UNKNOWN), now.minus(ESCALATE_AFTER), BATCH);
+        List<CancellationPenalty> stale = penaltyRepository.findUnknownBefore(now.minus(ESCALATE_AFTER), BATCH);
         forEach(stale, p -> penaltyExecutor.escalate(p.getId()), "페널티 에스컬레이션");
 
         forEach(penaltyRepository.findByStatusIn(
