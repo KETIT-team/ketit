@@ -6,7 +6,7 @@ import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.getit.TestAdmins;
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.common.time.Utc;
@@ -31,12 +31,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -47,10 +43,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>관리자 판정 API에서 시작해 DB에 남은 것까지 본다. {@link DisputeApiTest}는 제재 접점을 목으로
  * 바꿔 "불렀다"까지만 확인하므로, 구현이 없어도 통과했다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class SellerSanctionFlowTest {
 
     private static final long BUYER = 97501L;

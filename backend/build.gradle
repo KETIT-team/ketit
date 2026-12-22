@@ -64,7 +64,7 @@ tasks.named('test') {
 	// 기본값(512MB)에 기대지 않는다. Spring은 테스트 설정 조합마다 컨텍스트를 하나씩 캐시에 쌓는데
 	// (Testcontainers MySQL 연결 풀·Tomcat·HttpClient 포함), 고유 설정을 쓰는 테스트가 하나 늘었을 때
 	// 전체 실행이 OutOfMemoryError로 결과 없이 40분 넘게 멈췄다(S15P21B105-303 작업 중 실측).
-	// 새 테스트는 가능하면 기존 설정 조합(@SpringBootTest @AutoConfigureMockMvc @Import(TestcontainersConfiguration))을 쓴다.
+	// 새 통합 테스트는 @IntegrationTest(com.getit)를 쓴다. 목·프로퍼티를 클래스에 따로 붙이면 컨텍스트가 하나 더 뜬다.
 	maxHeapSize = '1g'
 
 	// CI는 백엔드 테스트를 잡 셋으로 나눠 동시에 돌린다(.github/workflows/ci.yml). 러너가 2코어라

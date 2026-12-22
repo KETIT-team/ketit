@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.error.ApiException;
 import com.getit.contract.PointService;
 import java.time.Duration;
@@ -18,11 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,9 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>모든 검증이 <b>잔액 = 원장 합계</b>로 끝난다. 둘이 어긋나는 순간 어느 쪽이 맞는지 알 방법이
  * 없어지기 때문이다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class PointLedgerTest {
 
     private static final long USER = 97101L;

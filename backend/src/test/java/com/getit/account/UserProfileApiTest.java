@@ -6,20 +6,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.IntegrationTest;
 import com.getit.TestAdmins;
-import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -29,10 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * <b>평점·제재 상태를 쓰는 경로가 없는 것</b>({@code ACC-PROF-003}, {@code ACC-SANCT-001})이다.
  * 둘 다 성공 케이스로는 드러나지 않으므로 필드의 부재를 직접 확인한다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class UserProfileApiTest {
 
     private static final String DOMAIN = "@profile.test";

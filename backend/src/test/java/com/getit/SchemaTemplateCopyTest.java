@@ -6,21 +6,14 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 
 /**
  * 컨텍스트마다 받는 DATABASE가 마이그레이션 원본({@code getit_test_template})과 같은 구조인지 본다.
  * {@link TestcontainersConfiguration}은 Flyway를 원본에 한 번만 적용하고 컨텍스트마다 {@code SHOW CREATE TABLE}로
  * 복사한다. 마이그레이션에 뷰·트리거·프로시저·이벤트가 생기면 그 복사가 놓치므로 여기서 멈춘다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class SchemaTemplateCopyTest {
 
     private static final String TEMPLATE = "getit_test_template";

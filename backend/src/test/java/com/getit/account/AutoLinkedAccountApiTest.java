@@ -11,7 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.contract.AccountAuthGateway;
 import com.getit.contract.AccountAuthGateway.AccountHolder;
 import com.getit.contract.AccountAuthGateway.CheckResult;
@@ -23,13 +23,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -41,10 +36,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>제공자는 {@link AccountAuthGateway} 하나로 막는다. SSAFY 실호출 형식은
  * {@code SsafyAccountAuthGatewayTest}가 본다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, StubOctomoConfig.class})
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class AutoLinkedAccountApiTest {
 
     private static final String DOMAIN = "@autoacct.test";
@@ -58,7 +50,7 @@ class AutoLinkedAccountApiTest {
     @Autowired MockMvc mockMvc;
     @Autowired JdbcClient jdbcClient;
     @Autowired OctomoClient octomoClient;
-    @MockitoBean AccountAuthGateway gateway;
+    @Autowired AccountAuthGateway gateway;
 
     private StubOctomoClient stub() {
         return (StubOctomoClient) octomoClient;

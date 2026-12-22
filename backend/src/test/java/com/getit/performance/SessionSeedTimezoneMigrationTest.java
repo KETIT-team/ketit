@@ -2,21 +2,18 @@ package com.getit.performance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import java.sql.Connection;
 import java.time.LocalDateTime;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class SessionSeedTimezoneMigrationTest {
 
     private static final long USER_ID = 61998L;

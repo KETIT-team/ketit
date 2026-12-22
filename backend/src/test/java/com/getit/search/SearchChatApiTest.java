@@ -14,7 +14,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import java.time.LocalDate;
@@ -22,21 +22,15 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 /** SRCH-BOT-001·003·007~009·011~016·018·019: 모델은 모의하고 검색·대조·응답 조립은 실제 MySQL로 검증한다. */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 @Transactional
 class SearchChatApiTest {
 
@@ -46,8 +40,8 @@ class SearchChatApiTest {
     @Autowired JdbcClient jdbc;
     @Autowired JwtTokenService tokens;
     @Autowired ObjectMapper mapper;
-    @MockitoBean OpenAiSearchClient client;
-    @MockitoBean SearchChatRateLimit rateLimit;
+    @Autowired OpenAiSearchClient client;
+    @Autowired SearchChatRateLimit rateLimit;
 
     String authorization;
 

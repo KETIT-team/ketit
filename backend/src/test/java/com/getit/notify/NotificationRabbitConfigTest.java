@@ -2,6 +2,7 @@ package com.getit.notify;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.getit.IntegrationTest;
 import com.getit.TestcontainersConfiguration;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -12,15 +13,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 큐 선언(설계 §4.2)과 DB 일꾼 조건(설계 §7)을 고정한다. */
-@SpringBootTest(properties = "getit.scheduling.enabled=false")
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class NotificationRabbitConfigTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
