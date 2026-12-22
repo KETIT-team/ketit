@@ -1,6 +1,7 @@
 package com.getit.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -27,6 +28,15 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,6 +49,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 연결계좌 1원 인증 계약. 정본은 docs/api/trade-api.md §2(두 POST)와 account-api.md §8(GET),
@@ -75,6 +86,9 @@ class LinkedAccountApiTest {
 
     @MockitoBean
     private AccountAuthGateway gateway;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private String sellerToken;
     private String otherToken;
@@ -286,6 +300,47 @@ class LinkedAccountApiTest {
     }
 
     @Test
+    @DisplayName("코드를 한꺼번에 여러 개 보내도 제공자 검증은 5번까지만 나간다 (ACC-BANK-003)")
+    void concurrentGuessesAreCappedAtFive() throws Exception {
+        long id = linkedId(ACCOUNT_A);
+        int guesses = 12;
+        AtomicInteger checking = new AtomicInteger();
+        AtomicInteger answered = new AtomicInteger();
+        CountDownLatch release = new CountDownLatch(1);
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(call -> {
+                    checking.incrementAndGet();
+                    release.await(20, TimeUnit.SECONDS);
+                    return CheckResult.failed(AuthFailure.MISMATCH);
+                });
+
+        List<Integer> statuses = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(guesses)) {
+            List<Future<Integer>> requests = new ArrayList<>();
+            for (int i = 0; i < guesses; i++) {
+                String code = String.format("%04d", i);
+                requests.add(pool.submit(() -> {
+                    int status = submitCode(id, code).andReturn().getResponse().getStatus();
+                    answered.incrementAndGet();
+                    return status;
+                }));
+            }
+            // 제공자가 아직 아무 답도 주지 않은 동안 모든 요청이 횟수 검사를 지났거나 거절됐다.
+            await().atMost(Duration.ofSeconds(15)).until(() -> checking.get() + answered.get() == guesses);
+            release.countDown();
+            for (Future<Integer> request : requests) {
+                statuses.add(request.get(20, TimeUnit.SECONDS));
+            }
+        } finally {
+            release.countDown();
+        }
+
+        assertThat(checking.get()).isEqualTo(5);
+        assertThat(statuses).filteredOn(status -> status == 422).hasSize(5);
+        assertThat(statuses).filteredOn(status -> status == 429).hasSize(7);
+    }
+
+    @Test
     @DisplayName("제공자가 계좌를 거절하면 422이고 1원 송금은 나가지 않는다")
     void providerRejectsAccount() throws Exception {
         when(gateway.lookupHolder(anyString(), anyString())).thenReturn(Optional.empty());
@@ -461,7 +516,46 @@ class LinkedAccountApiTest {
         pendingIs(null);
     }
 
+    @Test
+    @DisplayName("두 계좌의 인증이 동시에 끝나도 인증 계좌는 하나다 (AC-ACC-BANK-004)")
+    void concurrentVerificationsLeaveOneVerifiedAccount() throws Exception {
+        long first = linkedId(ACCOUNT_A);
+        long second = linkedId(ACCOUNT_B);
+        when(gateway.checkAuth(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(CheckResult.succeeded());
+
+        // 두 확정이 서로의 커밋을 보지 못한 채 "기존 인증 계좌 없음"을 읽으면 둘 다 인증된 채 남는다.
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            List<Future<Integer>> requests = transactionTemplate.execute(tx -> {
+                jdbcClient.sql("SELECT id FROM `user` WHERE id = :id FOR UPDATE")
+                        .param("id", SELLER).query(Long.class).single();
+                List<Future<Integer>> sent = List.of(
+                        pool.submit(() -> submitCode(first, "1234").andReturn().getResponse().getStatus()),
+                        pool.submit(() -> submitCode(second, "1234").andReturn().getResponse().getStatus()));
+                await().atMost(Duration.ofSeconds(15)).until(() -> waitingOnUser() == 2);
+                return sent;
+            });
+            for (Future<Integer> request : requests) {
+                assertThat(request.get(20, TimeUnit.SECONDS)).isEqualTo(200);
+            }
+        }
+
+        assertThat(verifiedCountOf(SELLER)).isEqualTo(1);
+    }
+
     // ---- 도우미 ---------------------------------------------------------
+
+    /** `user` 행 잠금을 기다리는 트랜잭션 수. */
+    private int waitingOnUser() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'user'
+                        """)
+                .query(Integer.class).single();
+    }
 
     private org.springframework.test.web.servlet.ResultActions link(String accountNo, String holder)
             throws Exception {

@@ -160,12 +160,9 @@ public class LinkedAccountService {
                 .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.LINKED_ACCOUNT, linkedAccountId);
         FinancialOperation open = latestOpen(operations)
                 .orElseThrow(LinkedAccountErrors::authNotIssued);
-        if (failedChecksOf(operations, open) >= MAX_CHECK_FAILURES) {
-            throw LinkedAccountErrors.rateLimited();
-        }
-
-        FinancialOperation marker = transactions.startOperation(
-                linkedAccountId, OperationType.ACCOUNT_AUTH_CHECK, open.getId());
+        FinancialOperation marker = transactions
+                .startCheck(linkedAccountId, open.getId(), MAX_CHECK_FAILURES)
+                .orElseThrow(LinkedAccountErrors::rateLimited);
         CheckResult result = gateway.checkAuth(
                 transactions.currentUserKey(userId), marker.getInstitutionTxId(),
                 account.getAccountNo(), AUTH_TEXT, request.authCode());
