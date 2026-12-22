@@ -11,7 +11,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import java.time.Instant;
@@ -22,25 +22,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** SRCH-FLT-001–009, SRCH-OPT-001–006: 실제 MySQL JSON·시각·정렬 계약. */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 @Transactional
 class SearchApiTest {
     @Autowired private MockMvc mvc;
-    @MockitoSpyBean private JdbcClient jdbc;
+    @Autowired private JdbcClient jdbc;
     @Autowired private ObjectMapper mapper;
     @Autowired private JwtTokenService tokens;
     @Autowired private SearchRepository repository;

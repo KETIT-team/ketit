@@ -2,16 +2,13 @@ package com.getit.common.idempotency;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 
 /**
  * 보관 기간이 지난 멱등 레코드 정리(ERD §4.4).
@@ -19,9 +16,7 @@ import org.springframework.test.context.TestPropertySource;
  * <p>ERD는 {@code idempotency_record}를 "보관 기간이 지난 행을 주기적으로 삭제하는 유일한 테이블"이라고 적고
  * {@code payment.idempotency_key}의 FK를 그 이유로 뺐는데, 지우는 코드가 없었다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class IdempotencyRecordPurgerTest {
 
     private static final long OWNER = 2L;

@@ -2,17 +2,14 @@ package com.getit.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.contract.PointService;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,9 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>포인트 잔액·판매 정지·사진 삭제는 SQL로 바꾸고 {@code version}을 올리지 않는다. 그래서 낙관적 잠금이 이 겹침을
  * 잡지 못한다 — 엔티티가 바뀌지 않은 컬럼까지 쓰면 읽어 둔 옛값이 방금 커밋된 값을 덮는다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class UserLostUpdateTest {
 
     private static final long USER = 97151L;

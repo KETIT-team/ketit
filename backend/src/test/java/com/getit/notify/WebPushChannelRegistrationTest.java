@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
@@ -32,6 +33,8 @@ import org.springframework.test.context.TestPropertySource;
  * <p>키는 폐기된 검증용 쌍이며 실제 구독을 만들 수 없다.
  */
 @SpringBootTest
+// 쓰지 않지만 PushSubscriptionApiTest와 설정을 똑같이 맞춰 컨텍스트 하나를 같이 쓴다.
+@AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 @TestPropertySource(properties = {
         "getit.scheduling.enabled=false",

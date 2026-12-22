@@ -3,13 +3,11 @@ package com.getit.common.time;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
@@ -19,8 +17,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * <p>테이블을 쓰지 않는다. 검증 대상은 어느 컬럼이 아니라 바인딩·읽기 그 자체이고, 시드가 없으면
  * 다른 영역의 스키마 변경에 흔들리지 않는다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class UtcBindingIntegrationTest {
 
     private static final Instant AT = Instant.parse("2026-09-07T03:00:00Z");
