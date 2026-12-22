@@ -151,7 +151,7 @@ export default function ApiListingCard({
  *
  * **절취선을 뺐다.** 예전 주석은 이 리스트가 `gap-6`(24px) 세로 스택이라 `HomeShelf`의 노치
  * 규칙이 적용되지 않는다고 적혀 있었는데, 그 사이 구획이 2행 가로 스크롤(`gap-x-3`·`gap-y-4`
- * = 12px·16px)로 바뀌어 전제가 사라졌다. 노치 16px < 카드 간격 24px이 `frontend/CLAUDE.md`의
+ * = 12px·16px)로 바뀌어 전제가 사라졌다. 카드 간격이 노치 지름 16px보다 넓어야 한다는 것이 `frontend/CLAUDE.md`의
  * 조건이고 지금은 둘 다 그보다 좁아, 이웃 카드의 노치와 붙어 모래시계로 보인다.
  */
 export function ApiListingRow({ item, postedLabel }: {

@@ -13,14 +13,13 @@
 
 - `features/common/Button`: 기본 검정 버튼. `variant="accent"`는 시안의 초록 강조 행동, `secondary`는 흰 배경. `busy`는 중복 클릭을 막는다. 링크는 `buttonStyles.ts`의 `buttonClass()`를 사용한다.
 - `features/common/TextField`: label, hint, error를 입력과 연결한다. 표준 input 속성을 그대로 전달한다.
-- `features/common/Modal`: open/onClose/title/children. 네이티브 dialog로 배경 상호작용 차단·Escape·포커스 복귀를 제공한다. 제출 성공 여부는 호출자가 판단하고 open을 변경한다.
+- `features/common/Modal`: open/onClose/title/children. Radix Dialog가 배경 상호작용 차단·Escape·포커스 복귀를 제공한다. 제출 성공 여부는 호출자가 판단하고 open을 변경한다.
 - 기존 `features/common/AsyncState`의 LoadingState/ErrorState/FieldErrors와 `features/my/ui`의 EmptyNote/Badge를 계속 사용한다. 오류 상태를 중복 정의하지 않는다.
-- 기존 `market/SearchField`, `TicketTear`를 계속 사용한다. `CategoryTabs`는 마켓 홈과 목업 검색에만 남아 있다 — 실제 API 검색은 서버가 준 장르를 쓴다.
+- 기존 `market/SearchField`, `TicketTear`를 계속 사용한다. `CategoryTabs`는 목업 검색 전용이다.
 
 ## 화면 규칙
 
-- 화면별 헤더/하단 메뉴는 AppShell의 chromeByRoute에서만 결정한다.
-- 모바일 하단 탭은 홈·자동구매·판매(가운데)·채팅·마이다. 챗봇은 탭이 아니라 우하단 `FloatingButtons`의 위쪽 버튼이고(아래쪽은 최근 본·찜 바로가기) 라스트콜은 헤더 달력 아이콘으로 들어간다(2026-09-18~19 개편, S15P21B105-152·172·173). 진입점 전체는 `frontend/CLAUDE.md`의 화면 위계 표가 정본이며, 여기와 어긋나면 그쪽이 이긴다.
+- 헤더·백바·하단 탭과 진입점은 `src/AppShell/README.md`를 따른다.
 - 색상과 반경은 index.css의 Tailwind 토큰을 사용한다. 보조 텍스트는 가독성을 위해 원본보다 어둡게 조정했다.
 - 기본 화면은 첨부본의 밝은 테마다. 다크 테마나 별도 모션은 이 작업에 추가하지 않는다.
 - 360/393px, 데스크톱에서 스크롤·고정 메뉴·모달 포커스 트랩은 실제 브라우저 검토 대상이다. jsdom 검증은 레이아웃이나 네이티브 포커스 트랩 검증을 대체하지 않는다.

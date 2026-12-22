@@ -20,7 +20,7 @@ export function isNavActive(to: string, pathname: string) {
 
 /**
  * 모바일 하단 탭에는 홈 구획의 `전체보기` 목적지가 따로 없으므로 그 화면들도 홈 묶음으로 표시한다
- * (`frontend/CLAUDE.md` 화면 위계 표). 데스크톱 헤더에는 `임박 공연 달력` 링크가 따로 있어
+ * (`src/AppShell/README.md` 진입점 표). 데스크톱 헤더에는 `임박 공연 달력` 링크가 따로 있어
  * 공통 판정(`isNavActive`)에 넣지 않고 하단 탭만 이 판정을 쓴다.
  */
 const mobileHomeChildren = ['/lastcall', '/ranking', '/dutch', '/recent']
