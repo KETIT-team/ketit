@@ -43,6 +43,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -260,24 +262,28 @@ public class DisputeService {
             Long disputeId, List<EvidenceValidator.ValidatedFile> validated) {
 
         List<String> written = new java.util.ArrayList<>(validated.size());
-        try {
-            List<DisputeEvidence> rows = new java.util.ArrayList<>(validated.size());
-            for (EvidenceValidator.ValidatedFile file : validated) {
-                String path = evidenceStorage.store(disputeId, file.part(), file.mimeType());
-                written.add(path);
-                rows.add(DisputeEvidence.of(
-                        disputeId,
-                        path,
-                        file.fileName(),
-                        file.mimeType(),
-                        (int) file.part().getSize()));
+        // 파일은 트랜잭션이 되돌려 주지 않는다. 이 뒤의 주문 저장·알림·커밋이 실패해도 지워지게 여기서 걸어 둔다.
+        // 커밋 결과를 모르면(STATUS_UNKNOWN) 분쟁이 남았을 수 있어 지우지 않는다.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    written.forEach(evidenceStorage::deleteQuietly);
+                }
             }
-            return evidenceRepository.saveAll(rows);
-        } catch (RuntimeException e) {
-            // 트랜잭션은 롤백되지만 파일은 롤백되지 않는다. 직접 지운다.
-            written.forEach(evidenceStorage::deleteQuietly);
-            throw e;
+        });
+        List<DisputeEvidence> rows = new java.util.ArrayList<>(validated.size());
+        for (EvidenceValidator.ValidatedFile file : validated) {
+            String path = evidenceStorage.store(disputeId, file.part(), file.mimeType());
+            written.add(path);
+            rows.add(DisputeEvidence.of(
+                    disputeId,
+                    path,
+                    file.fileName(),
+                    file.mimeType(),
+                    (int) file.part().getSize()));
         }
+        return evidenceRepository.saveAll(rows);
     }
 
     // ---- 조회 -----------------------------------------------------------

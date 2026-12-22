@@ -1,6 +1,9 @@
 package com.getit.dispute;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.willThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -8,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.Contention;
+import com.getit.TestAdmins;
 import com.getit.TestDatabase;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.time.Utc;
@@ -22,6 +27,7 @@ import com.getit.payment.PaymentRepository;
 import com.getit.refund.RefundRepository;
 import com.getit.settlement.SettlementRepository;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +38,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
@@ -39,6 +46,8 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 분쟁 접수·조회·판정의 계약. 정본은 trade-api.md §4·§5와 order-api.md §4~§6.3이다.
@@ -59,6 +68,7 @@ class DisputeApiTest {
     private static final long SELLER = 3002L;
     private static final long OUTSIDER = 3003L;
     private static final long ADMIN = 3004L;
+    private static final long OTHER_ADMIN = 3005L;
     private static final long PERFORMANCE = 3101L;
     private static final long SESSION = 3201L;
     private static final int TOTAL = 213_000;
@@ -92,6 +102,15 @@ class DisputeApiTest {
 
     @Autowired
     private SettlementRepository settlementRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private EvidenceStorage evidenceStorage;
 
     @MockitoBean
     private SellerSanctionService sellerSanctionService;
@@ -130,6 +149,7 @@ class DisputeApiTest {
         buyerToken = tokenService.issueAccessToken(BUYER, Role.USER);
         sellerToken = tokenService.issueAccessToken(SELLER, Role.USER);
         outsiderToken = tokenService.issueAccessToken(OUTSIDER, Role.USER);
+        TestAdmins.grant(jdbcClient, ADMIN);
         adminToken = tokenService.issueAccessToken(ADMIN, Role.ADMIN);
     }
 
@@ -776,6 +796,63 @@ class DisputeApiTest {
                         """).param("userId", userId).update();
     }
 
+    @Test
+    @DisplayName("DB 교착으로 되돌아간 판정은 같은 키로 다시 보내면 처리된다 — 409를 저장해 되풀이하지 않는다")
+    void resolutionRolledBackByDeadlockCanBeRetriedWithTheSameKey() throws Exception {
+        long disputeId = openAndGetId("FALSE_ADJACENCY");
+        willThrow(new CannotAcquireLockException("Deadlock found when trying to get lock"))
+                .willDoNothing()
+                .given(sellerSanctionService).recordViolation(anyLong(), anyLong(), anyString());
+
+        resolve(disputeId, "BUYER_WON", 0, 1, "same-key").andExpect(status().isConflict());
+        assertThat(refundRepository.findByOrderId(orderId)).isEmpty();
+
+        // 화면은 내용이 같은 판정을 같은 키로 다시 보낸다. 저장된 409가 돌아오면 이 분쟁은 풀리지 않는다.
+        resolve(disputeId, "BUYER_WON", 0, 1, "same-key").andExpect(status().isOk());
+        assertThat(refundRepository.findByOrderId(orderId)).isPresent();
+    }
+
+    @Test
+    @DisplayName("두 관리자가 같은 분쟁을 동시에 반대로 판정하면 하나만 되고, 환불과 정산이 함께 생기지 않는다")
+    void opposingResolutionsHaveOneWinner() throws Exception {
+        long disputeId = openAndGetId("OTHER");
+        TestAdmins.grant(jdbcClient, OTHER_ADMIN);
+        String otherAdminToken = tokenService.issueAccessToken(OTHER_ADMIN, Role.ADMIN);
+
+        List<Integer> statuses = Contention.collide(jdbcClient, transactionManager, "order", orderId,
+                () -> resolve(disputeId, "BUYER_WON", 0, 1).andReturn().getResponse().getStatus(),
+                () -> resolve(disputeId, "SELLER_WON", 0, 1, "other-admin", otherAdminToken)
+                        .andReturn().getResponse().getStatus());
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        boolean refunded = statuses.get(0) == 200;
+        assertThat(refundRepository.findByOrderId(orderId).isPresent()).isEqualTo(refunded);
+        assertThat(settlementRepository.findByOrderId(orderId).isPresent()).isEqualTo(!refunded);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(refunded ? OrderStatus.REFUND_PENDING : OrderStatus.CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("접수가 뒤에서 실패해 되돌아가면 저장한 증빙 파일도 지운다")
+    void rolledBackDisputeLeavesNoEvidenceFile() {
+        Path stored = transactionTemplate.execute(tx -> {
+            try {
+                mockMvc.perform(open(0, "OTHER").file(image("seat.jpg"))).andExpect(status().isCreated());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            Path file = evidenceStorage.resolve(
+                    jdbcClient.sql("SELECT file_path FROM dispute_evidence").query(String.class).single());
+            assertThat(file).exists();
+            // 파일을 저장한 뒤 커밋까지 가지 못했다.
+            tx.setRollbackOnly();
+            return file;
+        });
+
+        assertThat(disputeRepository.findByOrderId(orderId)).isEmpty();
+        assertThat(stored).doesNotExist();
+    }
+
     // ---- 도우미 -----------------------------------------------------------
 
     private MockMultipartHttpServletRequestBuilder open(int version, String reason) {
@@ -797,9 +874,19 @@ class DisputeApiTest {
 
     private org.springframework.test.web.servlet.ResultActions resolve(
             long disputeId, String resolution, int version, int orderVersion) throws Exception {
+        return resolve(disputeId, resolution, version, orderVersion, "resolve-" + System.nanoTime());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions resolve(
+            long disputeId, String resolution, int version, int orderVersion, String key) throws Exception {
+        return resolve(disputeId, resolution, version, orderVersion, key, adminToken);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions resolve(long disputeId, String resolution,
+            int version, int orderVersion, String key, String token) throws Exception {
         return mockMvc.perform(post("/api/admin/disputes/" + disputeId + "/resolve")
-                .header("Authorization", "Bearer " + adminToken)
-                .header("Idempotency-Key", "resolve-" + System.nanoTime())
+                .header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"version":%d,"orderVersion":%d,"resolution":"%s","note":"확인했습니다."}
