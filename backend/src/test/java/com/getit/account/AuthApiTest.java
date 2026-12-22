@@ -27,6 +27,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -78,6 +79,9 @@ class AuthApiTest {
 
     @Autowired
     private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     private StubOctomoClient stub() {
         return (StubOctomoClient) octomoClient;
@@ -986,6 +990,26 @@ class AuthApiTest {
         String body = mockMvc.perform(signup(email, password, nickname, verifiedSignupTicket(phone)))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    @Test
+    @DisplayName("옛 비밀번호로 들어온 로그인은 재설정과 겹쳐도 세션을 남기지 않는다 (AC-ACC-AUTH-008)")
+    void loginRacingPasswordResetLeavesNoSession() throws Exception {
+        long userId = signUpAndGetId();
+
+        // 재설정이 회원 행을 바꾸고 세션을 모두 폐기했지만 아직 커밋하지 않았다. 이때 들어온 로그인은 옛
+        // 해시와 대조해 통과하므로, 커밋 뒤에 다시 보지 않으면 폐기를 피한 세션이 하나 생긴다.
+        int status = statusWhileRivalVerifies(
+                () -> {
+                    jdbcClient.sql("UPDATE `user` SET password_hash = :hash WHERE id = :id")
+                            .param("hash", passwordEncoder.encode("changed-2026")).param("id", userId).update();
+                    jdbcClient.sql("UPDATE user_session SET revoked_at = NOW(6) WHERE user_id = :id")
+                            .param("id", userId).update();
+                },
+                () -> mockMvc.perform(login(EMAIL, PASSWORD)).andReturn().getResponse().getStatus());
+
+        assertThat(status).isEqualTo(401);
+        assertThat(countLiveSessions(userId)).isZero();
     }
 
     /** 재설정 요청은 id와 코드를 함께 싣는다 — 코드가 티켓의 소유 증표다. */

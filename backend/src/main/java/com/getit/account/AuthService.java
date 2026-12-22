@@ -311,6 +311,11 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw AuthErrors.authenticationFailed();
         }
+        // 대조하는 사이 비밀번호가 재설정됐으면 여기서 멈춘다. 그대로 두면 재설정이 세션을 모두 폐기한 뒤에
+        // 옛 비밀번호로 만든 세션이 하나 남는다(ACC-AUTH-008).
+        if (!userRepository.currentPasswordHash(user.getId()).filter(user.passwordHash()::equals).isPresent()) {
+            throw AuthErrors.authenticationFailed();
+        }
         loginAttempts.succeeded(address, email, now);
         return issue(user.getId(), user.getRole());
     }

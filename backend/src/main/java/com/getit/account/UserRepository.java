@@ -33,6 +33,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u from User u where u.id = :id")
     Optional<User> findByIdForUpdate(@Param("id") Long id);
 
+    /**
+     * 지금 커밋돼 있는 비밀번호 해시. 로그인이 세션을 만들기 직전에 다시 본다({@code ACC-AUTH-008}).
+     *
+     * <p>공유 잠금으로 읽는다. 재설정이 같은 행을 바꾸는 중이면 그 커밋을 기다렸다가 새 해시를 받고, 로그인이 먼저면
+     * 재설정이 로그인의 커밋을 기다렸다가 방금 만든 세션까지 폐기한다.
+     */
+    @Query(value = "SELECT password_hash FROM `user` WHERE id = :id FOR SHARE", nativeQuery = true)
+    Optional<String> currentPasswordHash(@Param("id") Long id);
+
     boolean existsByEmail(String email);
 
     /**
