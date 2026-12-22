@@ -578,6 +578,72 @@ class AuthApiTest {
         assertThat(countPushSubscriptions(bystanderId)).isEqualTo(1);
     }
 
+    /**
+     * 비밀번호를 아는 사람이 자기 번호로 교체를 시작해 두고 문자는 아직 보내지 않은 때다. 재설정 뒤에 그 확인이 성립하면
+     * 비밀번호를 되찾는 수단인 번호가 넘어가, 주인은 다시 재설정할 수도 없다.
+     */
+    @Test
+    @DisplayName("재설정하면 그 전에 시작한 번호 교체는 끝낼 수 없다 (ACC-AUTH-008)")
+    void resetDiscardsPendingPhoneChange() throws Exception {
+        String phone = "01020000031";
+        String attackerPhone = "01020000032";
+        long userId = signUpWith(EMAIL, PASSWORD, NICKNAME, phone);
+        String stolen = accessTokenOf(login(EMAIL, PASSWORD));
+        String change = mockMvc.perform(post("/api/phone-verifications")
+                        .header("Authorization", "Bearer " + stolen)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"phoneNumber":"%s","purpose":"CHANGE","currentPassword":"%s"}"""
+                                .formatted(attackerPhone, PASSWORD)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+
+        mockMvc.perform(resetRequest(verifiedResetTicket(phone), "newpassword1")).andExpect(status().isOk());
+
+        String code = JsonPath.read(change, "$.code");
+        stub().deliver(attackerPhone, code);
+        mockMvc.perform(check(((Number) JsonPath.read(change, "$.id")).longValue(), code)
+                        .header("Authorization", "Bearer " + stolen))
+                .andExpect(status().isConflict());
+        assertThat(jdbcClient.sql("SELECT phone_number FROM `user` WHERE id = :id").param("id", userId)
+                .query(String.class).single()).isEqualTo(phone);
+    }
+
+    /**
+     * 액세스 토큰은 만료까지 폐기할 수 없다({@code ACC-AUTH-005}). 그 토큰으로 구독을 다시 등록할 수 있으면 토큰이 만료된
+     * 뒤에도 주인의 채팅·주문 알림이 계속 간다.
+     */
+    @Test
+    @DisplayName("재설정 전에 받은 토큰으로는 푸시 구독을 다시 등록할 수 없다 (ACC-AUTH-008)")
+    void tokenIssuedBeforeResetCannotRegisterPush() throws Exception {
+        String phone = "01020000033";
+        long userId = signUpWith(EMAIL, PASSWORD, NICKNAME, phone);
+        String stolen = accessTokenOf(login(EMAIL, PASSWORD));
+        mockMvc.perform(resetRequest(verifiedResetTicket(phone), "newpassword1")).andExpect(status().isOk());
+
+        mockMvc.perform(registerPush(stolen)).andExpect(status().isUnauthorized());
+        assertThat(countPushSubscriptions(userId)).isZero();
+
+        // 토큰의 발급 시각은 초 단위라 재설정과 같은 초는 거절한다. 다음 초로 넘어간 것과 같게 만든다.
+        jdbcClient.sql("UPDATE `user` SET password_changed_at = password_changed_at - INTERVAL 2 SECOND WHERE id = :id")
+                .param("id", userId).update();
+        mockMvc.perform(registerPush(accessTokenOf(login(EMAIL, "newpassword1")))).andExpect(status().isNoContent());
+        assertThat(countPushSubscriptions(userId)).isEqualTo(1);
+    }
+
+    private String accessTokenOf(org.springframework.test.web.servlet.RequestBuilder login) throws Exception {
+        return JsonPath.read(mockMvc.perform(login).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.accessToken");
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder registerPush(String token) {
+        return post("/api/push/subscriptions")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"endpoint":"https://web.push.apple.com/reset-test","p256dh":"cGs","auth":"YXV0aA",\
+                        "installationId":"browser-installation-1"}""");
+    }
+
     private void insertPushSubscription(long userId, String endpoint, String installationId) {
         jdbcClient.sql("""
                 INSERT INTO push_subscription (user_id, installation_id, endpoint, p256dh, auth, created_at)
@@ -606,6 +672,37 @@ class AuthApiTest {
 
         assertThat(status).isEqualTo(409);
         assertThat(verifiedAccountsWith(PHONE)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("같은 인증 건으로 두 가입이 동시에 와도 계정은 하나다 (ACC-PHONE-005)")
+    void concurrentSignupsShareOneTicket() throws Exception {
+        long ticket = verifiedSignupTicket(PHONE);
+
+        java.util.List<Integer> statuses = com.getit.Contention.collide(jdbcClient,
+                transactionTemplate.getTransactionManager(), "phone_verification", ticket,
+                () -> mockMvc.perform(signup(EMAIL, PASSWORD, NICKNAME, ticket)).andReturn().getResponse().getStatus(),
+                () -> mockMvc.perform(signup("second" + DOMAIN, PASSWORD, "김둘째", ticket))
+                        .andReturn().getResponse().getStatus());
+
+        assertThat(statuses).containsExactlyInAnyOrder(201, 409);
+        assertThat(countUsers()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("다른 가입이 같은 닉네임을 먼저 저장하는 중이면 늦은 가입은 409다 (ACC-AUTH-001)")
+    void signupLosesToConcurrentNickname() throws Exception {
+        long ticket = verifiedSignupTicket(PHONE);
+
+        int status = statusWhileRivalVerifies(
+                () -> jdbcClient.sql("""
+                        INSERT INTO `user` (email, password_hash, nickname, created_at, updated_at)
+                        VALUES (:email, 'x', :nickname, NOW(6), NOW(6))
+                        """).param("email", "rival" + DOMAIN).param("nickname", NICKNAME).update(),
+                () -> mockMvc.perform(signup(EMAIL, PASSWORD, NICKNAME, ticket)).andReturn().getResponse().getStatus());
+
+        assertThat(status).isEqualTo(409);
+        assertThat(countUsers()).isEqualTo(1);
     }
 
     @Test

@@ -273,8 +273,11 @@ public class AuthService {
                 .findByPhoneNumberAndPhoneVerifiedAtIsNotNull(ticket.getPhoneNumber())
                 .orElseThrow(AuthErrors::accountNotFound);
 
-        user.changePassword(passwordEncoder.encode(request.newPassword()));
+        user.changePassword(passwordEncoder.encode(request.newPassword()), now);
         ticket.consume(now);
+        // 옛 비밀번호로 시작한 번호 교체도 버린다. 번호는 비밀번호를 되찾는 유일한 수단이라 재설정 뒤에 넘어가면
+        // 주인이 다시 재설정할 수도 없다.
+        verificationRepository.discardPendingChanges(user.getId(), now);
         // 세션과 같은 이유로 기기 구독도 지운다. 구독은 세션 없이도 알림을 보내므로 남기면 계정을
         // 빼앗았던 브라우저에 채팅·주문 알림이 계속 뜬다. 회원의 기기는 다음 로그인 때 화면이 다시 등록한다.
         pushDevices.forgetAll(user.getId());

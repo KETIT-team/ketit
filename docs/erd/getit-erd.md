@@ -131,6 +131,7 @@ erDiagram
     bigint id PK
     varchar email UK
     varchar password_hash
+    datetime password_changed_at
     varchar nickname UK
     varchar phone_number "NULL 허용"
     datetime phone_verified_at
@@ -533,6 +534,7 @@ erDiagram
 | `id` | `BIGINT` | NOT NULL, AI | PK | — | 공개 | 회원 식별자 |
 | `email` | `VARCHAR(120)` | NOT NULL | — | `ux_user_email` | 본인 | 로그인 식별자. 계정마다 유일하다(`ACC-AUTH-001`·`ACC-AUTH-003`) |
 | `password_hash` | `VARCHAR(100)` | NOT NULL | — | — | 비노출 | 솔트를 포함한 단방향 해시. 원문과 해시 모두 어떤 응답에도 나가지 않는다(`ACC-AUTH-002`) |
+| `password_changed_at` | `DATETIME(6)` | NULL | — | — | 비노출 | 비밀번호를 재설정한 시각(V30). 재설정한 적이 없으면 NULL. 이보다 먼저 발급된 액세스 토큰의 푸시 구독 등록을 거절하는 근거다(`ACC-AUTH-008`) |
 | `nickname` | `VARCHAR(30)` | NOT NULL | — | `ux_user_nickname` | 공개 | 표시 이름 |
 | `phone_number` | `VARCHAR(20)` | NULL | — | `ix_user_phone (phone_number)` | 본인 | 휴대전화번호. SMS 보조 알림 수신처(AP-NOTIFY-001). **가입 시 인증을 요구하지 않으므로 NULL을 허용한다**(`ACC-AUTH-001`) |
 | `phone_verified_at` | `DATETIME(6)` | NULL | — | `ux_user_phone_verified` — 이 값이 non-null인 행의 `phone_number`에만 걸리는 **유니크 함수 인덱스**(V29) | 본인 | 휴대전화 인증 성공 시각. 인증된 번호는 계정 하나에만 속한다(`ACC-PHONE-001`·`ACC-PHONE-003`) |

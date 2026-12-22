@@ -115,10 +115,10 @@ public class PhoneVerificationService {
      * 번호로 가입한 계정이 있는지가 드러난다. 계정 존재는 소유를 증명한 뒤에야 알려 준다.
      */
     public PhoneVerificationResponse request(PhoneVerificationRequest request, String address) {
-        if (request.purpose() == VerificationPurpose.CHANGE) {
-            requireCurrentPassword(request.currentPassword(), address);
-        }
-        PhoneVerification issued = issueInTurn(request);
+        String confirmedHash = request.purpose() == VerificationPurpose.CHANGE
+                ? requireCurrentPassword(request.currentPassword(), address)
+                : null;
+        PhoneVerification issued = issueInTurn(request, confirmedHash);
 
         // QR은 커밋 이후에 만든다 — 제공자 호출이므로 트랜잭션 안에 두지 않는다.
         String qrCode = request.channelOrDefault() == IssueChannel.PC
@@ -136,8 +136,10 @@ public class PhoneVerificationService {
      * 않는다. 대조 전에 로그인과 같은 시도 상한을 센다({@code ACC-AUTH-009}). 안 세면 이 경로가 토큰을 쥔
      * 사람의 무제한 비밀번호 대입 창구가 된다. 틀린 값은 401이 아니라 422다 — 401은 화면이 세션 만료로
      * 읽고 로그아웃시킨다.
+     *
+     * @return 대조에 쓴 해시. 발급 트랜잭션이 그사이 비밀번호가 바뀌지 않았는지 다시 본다
      */
-    private void requireCurrentPassword(String currentPassword, String address) {
+    private String requireCurrentPassword(String currentPassword, String address) {
         Long userId = currentUserProvider.requireUserId();
         if (currentPassword == null || currentPassword.isBlank()) {
             throw ApiException.validation(List.of(new FieldErrorItem(
@@ -148,24 +150,29 @@ public class PhoneVerificationService {
         Instant now = Kst.now();
         loginAttempts.acquire(address, user.getEmail(), now);
         if (!passwordEncoder.matches(currentPassword, user.passwordHash())) {
-            throw ApiException.validation(List.of(new FieldErrorItem(
-                    "currentPassword", "CURRENT_PASSWORD_MISMATCH", "현재 비밀번호가 맞지 않습니다.")));
+            throw currentPasswordMismatch();
         }
         loginAttempts.succeeded(address, user.getEmail(), now);
+        return user.passwordHash();
+    }
+
+    private static ApiException currentPasswordMismatch() {
+        return ApiException.validation(List.of(new FieldErrorItem(
+                "currentPassword", "CURRENT_PASSWORD_MISMATCH", "현재 비밀번호가 맞지 않습니다.")));
     }
 
     /** 커밋까지 잠금 안에서 끝낸다. 먼저 풀면 다음 요청이 아직 커밋되지 않은 발급을 세지 못한다. */
-    private PhoneVerification issueInTurn(PhoneVerificationRequest request) {
+    private PhoneVerification issueInTurn(PhoneVerificationRequest request, String confirmedHash) {
         Lock lock = issueLocks[Math.floorMod(request.phoneNumber().hashCode(), issueLocks.length)];
         lock.lock();
         try {
-            return transactionTemplate.execute(status -> issue(request));
+            return transactionTemplate.execute(status -> issue(request, confirmedHash));
         } finally {
             lock.unlock();
         }
     }
 
-    private PhoneVerification issue(PhoneVerificationRequest request) {
+    private PhoneVerification issue(PhoneVerificationRequest request, String confirmedHash) {
         VerificationPurpose purpose = request.purpose();
         String phoneNumber = request.phoneNumber();
         Long userId = purpose == VerificationPurpose.CHANGE
@@ -177,6 +184,11 @@ public class PhoneVerificationService {
             throw PhoneErrors.phoneNumberTaken();
         }
         if (purpose == VerificationPurpose.CHANGE) {
+            // 대조한 뒤에 재설정이 끝났으면 여기서 멈춘다. 재설정은 이미 있는 교체만 버리므로, 이 발급이 그 뒤에
+            // 커밋되면 옛 비밀번호로 시작한 교체가 살아남는다(로그인과 같은 이유 — ACC-AUTH-008).
+            if (!userRepository.currentPasswordHash(userId).filter(confirmedHash::equals).isPresent()) {
+                throw currentPasswordMismatch();
+            }
             requireNotTakenByOthers(phoneNumber, userId);
         }
 

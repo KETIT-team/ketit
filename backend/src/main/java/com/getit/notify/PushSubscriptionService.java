@@ -1,5 +1,9 @@
 package com.getit.notify;
 
+import com.getit.common.error.ErrorCode;
+import com.getit.common.security.AuthPrincipal;
+import com.getit.common.time.Utc;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Propagation;
 import com.getit.contract.PushDeviceRegistry;
 import com.getit.common.error.ApiException;
@@ -34,11 +38,13 @@ public class PushSubscriptionService implements PushDeviceRegistry {
 
     private final PushSubscriptionRepository subscriptions;
     private final CurrentUserProvider currentUserProvider;
+    private final JdbcClient jdbcClient;
 
     public PushSubscriptionService(PushSubscriptionRepository subscriptions,
-            CurrentUserProvider currentUserProvider) {
+            CurrentUserProvider currentUserProvider, JdbcClient jdbcClient) {
         this.subscriptions = subscriptions;
         this.currentUserProvider = currentUserProvider;
+        this.jdbcClient = jdbcClient;
     }
 
     // 읽고 나서 쓰는 방식이라 진짜 upsert는 아니다. 같은 기기가 첫 등록을 동시에 두 번 보내면 늦은 쪽은
@@ -46,7 +52,9 @@ public class PushSubscriptionService implements PushDeviceRegistry {
     @Transactional
     public void register(PushSubscriptionRequest request) {
         validate(request);
-        Long userId = currentUserProvider.requireUserId();
+        AuthPrincipal principal = currentUserProvider.require();
+        Long userId = principal.userId();
+        requireIssuedAfterPasswordReset(principal);
         var sameEndpoint = subscriptions.findByEndpoint(request.endpoint());
         var sameInstallation = subscriptions.findByUserIdAndInstallationId(
                 userId, request.installationId());
@@ -70,6 +78,26 @@ public class PushSubscriptionService implements PushDeviceRegistry {
         }
         subscriptions.save(PushSubscription.create(userId, request.endpoint(), request.p256dh(),
                 request.auth(), request.installationId()));
+    }
+
+    /**
+     * 비밀번호를 재설정하기 전에 받은 토큰이면 401이다({@code ACC-AUTH-008}).
+     *
+     * <p>액세스 토큰은 만료까지 폐기할 수 없지만({@code ACC-AUTH-005}) 구독은 토큰이 만료된 뒤에도 알림을 보낸다. 여기서
+     * 막지 않으면 재설정이 지운 구독을 빼앗긴 토큰으로 되살릴 수 있다. 회원 행을 공유 잠금으로 읽어, 재설정과 겹치면
+     * 그 커밋을 기다리거나 재설정이 방금 등록한 구독까지 지우게 한다. 토큰의 발급 시각은 초 단위라 재설정과 같은 초는
+     * 거절한다.
+     */
+    private void requireIssuedAfterPasswordReset(AuthPrincipal principal) {
+        boolean valid = jdbcClient.sql("""
+                        SELECT password_changed_at IS NULL OR password_changed_at < :issuedAt
+                        FROM `user` WHERE id = :id FOR SHARE
+                        """)
+                .param("issuedAt", Utc.toDb(principal.issuedAt())).param("id", principal.userId())
+                .query(Boolean.class).optional().orElse(false);
+        if (!valid) {
+            throw ApiException.of(ErrorCode.UNAUTHENTICATED);
+        }
     }
 
     /**

@@ -51,6 +51,10 @@ public class User extends BaseTimeEntity {
     @Column(name = "password_hash", nullable = false, length = 100)
     private String passwordHash;
 
+    /** 비밀번호를 재설정한 시각. 한 번도 재설정하지 않았으면 NULL이다({@code ACC-AUTH-008}). */
+    @Column(name = "password_changed_at")
+    private Instant passwordChangedAt;
+
     @Column(nullable = false, length = 30)
     private String nickname;
 
@@ -151,8 +155,9 @@ public class User extends BaseTimeEntity {
      * <p>{@code ACC-AUTH-002}는 그대로다. 저장되는 것은 솔트를 포함한 단방향 해시뿐이고
      * 원문도 해시도 어떤 응답·로그에도 나가지 않는다.
      */
-    public void changePassword(String newPasswordHash) {
+    public void changePassword(String newPasswordHash, Instant at) {
         this.passwordHash = newPasswordHash;
+        this.passwordChangedAt = at;
     }
 
     /**

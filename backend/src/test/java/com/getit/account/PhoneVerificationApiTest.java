@@ -237,6 +237,21 @@ class PhoneVerificationApiTest {
     }
 
     @Test
+    @DisplayName("제공자가 답하지 않으면 503이고, 다시 누르면 같은 코드로 확인된다")
+    void checkCanBeRetriedAfterProviderFailure() throws Exception {
+        String issued = issue(PHONE, VerificationPurpose.SIGNUP, null);
+        long id = ((Number) JsonPath.read(issued, "$.id")).longValue();
+        String code = codeOf(issued);
+        stub().deliver(PHONE, code);
+        stub().failNextLookup();
+
+        mockMvc.perform(checkRequest(null, id, code)).andExpect(status().isServiceUnavailable());
+
+        mockMvc.perform(checkRequest(null, id, code))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.verified").value(true));
+    }
+
+    @Test
     @DisplayName("확인 상한을 넘기면 429다 — 제공자 호출 예산을 서버가 지킨다")
     void checkIsCapped() throws Exception {
         String body = issue(PHONE, VerificationPurpose.SIGNUP, null);

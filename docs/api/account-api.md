@@ -442,8 +442,9 @@
 1. 그 번호로 인증된 `user`의 `password_hash`를 새 비밀번호의 단방향 해시로 교체한다(`ACC-AUTH-002`). `email`·`nickname`·`phone_number`·`version`은 바뀌지 않는다.
 2. 같은 트랜잭션에서 그 `phone_verification` 행을 소진한다(`consumed_at = now`, `ACC-PHONE-005`).
 3. **같은 트랜잭션에서 그 회원의 살아 있는 `user_session`을 전부 폐기한다**(`revoked_at = now`, `ACC-AUTH-008`). 다른 회원의 세션은 한 건도 건드리지 않는다. 계정을 빼앗긴 회원이 되찾는 경로인데 공격자가 쥔 리프레시 토큰이 살아 있으면 되찾은 것이 아니다. **이미 발급된 액세스 토큰은 여기서도 무효화되지 않는다** — 그 토큰은 `ACC-AUTH-005`에 따라 자신의 24시간 만료까지 유효하고, 그 창을 닫는 경로는 설계상 존재하지 않는다.
-4. **같은 트랜잭션에서 그 회원의 `push_subscription`을 전부 지운다**(`ACC-AUTH-008`). 구독은 세션 없이도 그 기기로 알림을 보내므로 세션 폐기만으로는 공격자 브라우저의 알림이 멈추지 않는다. 회원 자신의 기기는 다음 로그인 뒤 다시 등록된다.
-5. 토큰을 발급하지 않고 세션을 만들지 않는다. 알림·SMS·외부 호출도 없다 — 제공자 조회는 §3의 확인 요청에서 이미 끝났다.
+4. **같은 트랜잭션에서 그 회원의 `push_subscription`을 전부 지운다**(`ACC-AUTH-008`). 구독은 세션 없이도 그 기기로 알림을 보내므로 세션 폐기만으로는 공격자 브라우저의 알림이 멈추지 않는다. 회원 자신의 기기는 다음 로그인 뒤 다시 등록된다. `password_changed_at`을 적어 그 전에 발급된 액세스 토큰의 구독 등록을 401로 거절한다.
+5. **같은 트랜잭션에서 그 회원의 끝나지 않은 `CHANGE` 인증 건을 소진한다**(`ACC-AUTH-008`). 뒤이은 확인은 409 `PHONE_CODE_DISCARDED`다.
+6. 토큰을 발급하지 않고 세션을 만들지 않는다. 알림·SMS·외부 호출도 없다 — 제공자 조회는 §3의 확인 요청에서 이미 끝났다.
 
 오류
 
@@ -1581,7 +1582,7 @@ VAPID 공개키를 조회한다(추가 결정 D3).
 | `code` | HTTP | 발생 조건 |
 |---|---|---|
 | `MALFORMED_REQUEST` | 400 | 스키마에 없는 필드 포함 |
-| `UNAUTHENTICATED` | 401 | 토큰 없음·만료 |
+| `UNAUTHENTICATED` | 401 | 토큰 없음·만료, 또는 비밀번호를 재설정하기 전에 발급된 토큰(`ACC-AUTH-008`) |
 | `VALIDATION_FAILED` | 422 | `endpoint`가 절대 https URL이 아니거나 512자 초과이거나 허용하지 않는 푸시 서비스(`fieldErrors[].code` = `UNSUPPORTED_PUSH_SERVICE`), `p256dh`·`auth`가 base64url 문자열이 아니거나 `installationId` 형식이 잘못됨 |
 | `INTERNAL_ERROR` | 500 | 그 외 서버 실패 |
 

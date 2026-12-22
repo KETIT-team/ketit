@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -35,6 +36,18 @@ public interface PhoneVerificationRepository extends JpaRepository<PhoneVerifica
     /** 같은 번호·같은 목적으로 아직 살아 있는 건. 새로 발급할 때 전부 밀어낸다. */
     List<PhoneVerification> findByPhoneNumberAndPurposeAndConsumedAtIsNull(
             String phoneNumber, VerificationPurpose purpose);
+
+    /**
+     * 그 회원이 시작해 두고 끝내지 않은 번호 교체를 버린다({@code ACC-AUTH-008}). 비밀번호는 교체를 시작할 때만
+     * 확인하므로, 남겨 두면 옛 비밀번호로 시작한 교체가 재설정 뒤에 성립한다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            update PhoneVerification v set v.consumedAt = :now
+            where v.userId = :userId and v.purpose = com.getit.account.VerificationPurpose.CHANGE
+              and v.consumedAt is null
+            """)
+    int discardPendingChanges(@Param("userId") Long userId, @Param("now") Instant now);
 
     /** 그 번호가 {@code since} 이후에 발급받은 건수. 발급 남용 차단에 쓴다. */
     long countByPhoneNumberAndCreatedAtAfter(String phoneNumber, Instant since);
