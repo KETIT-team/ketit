@@ -25,6 +25,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 문서와 지침 검사. 문서만 바꾼 PR에서도 돌아야 하므로 변경 범위와 상관없이 늘 돈다(몇 초).
+  docs:
+    name: 문서 검사
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make check-docs
+
   # 바뀐 파일 목록을 API로 받아 ci-scope.py에 넘긴다. PR은 PR 전체 변경을, push는 직전 커밋(before)
   # 이후 변경을 본다. 백엔드 관련 패키지를 import로 찾으려고 자바 소스만 얕게 받는다.
   changes:

@@ -22,13 +22,14 @@
 | `backend/` | Spring Boot 백엔드(Java 21). 지침은 `backend/CLAUDE.md` |
 | `frontend/` | React 프론트엔드. 지침은 `frontend/CLAUDE.md` |
 | `docs/` | 설계 문서. **`docs/README.md`부터 읽는다** |
+| `tools/` | 저장소 전체에 쓰는 도구. 자주 쓰는 명령은 `make`로 모아 둔다 |
 | `.github/workflows/ci.yml` | CI. 무엇을 돌릴지는 `backend/tools/ci-scope.py`가 정한다 |
 | `deploy/`, `Jenkinsfile` | 교육용 서버에서 쓰던 배포 절차. 지금 도는 배포 환경은 없다 |
 | `tmp/` | 로컬 작업물. Git이 추적하지 않는다. 검색할 때 뺀다 |
 
 **소스 폴더 안의 `README.md`는 그 기능의 지침이다.** 그 폴더를 고치기 전에 읽는다.
 
-AI 모델을 부르는 코드는 쓰는 기능의 패키지에 둔다(`search`, `listing/ocr`).
+AI 모델을 부르는 코드는 쓰는 기능의 패키지에 둔다(`com.getit.search`, `com.getit.listing.ocr`).
 
 ## 문서의 정본
 
@@ -58,40 +59,20 @@ AI 모델을 부르는 코드는 쓰는 기능의 패키지에 둔다(`search`, 
 
 ## 문서 검증
 
-문서를 고친 뒤 돌린다. 전부 통과해야 한다.
+문서나 지침을 고친 뒤 저장소 루트에서 돌린다. CI도 같은 것을 돌린다.
 
 ```bash
-# 매니페스트 ID == 인수조건 행. dup은 같은 ID가 두 번 적힌 행 수다 — 둘 다 0이어야 한다
-for f in docs/requirements/*.md; do
-  awk -F'|' -v F="$f" '
-    $2 ~ /^ [A-Z]+-[A-Z]+-[0-9][0-9][0-9] $/ { id=$2; gsub(/^ | $/,"",id); m[id]++ }
-    $2 ~ /^ AC-[A-Z]+-[A-Z]+-[0-9][0-9][0-9] $/ { id=$2; gsub(/^ AC-| $/,"",id); a[id]++ }
-    END { d=0; for(i in m) if(!(i in a)) d++; for(i in a) if(!(i in m)) d++;
-          dup=0; for(i in m) if(m[i]>1) dup++; for(i in a) if(a[i]>1) dup++;
-          printf "%-50s %d/%d mismatch=%d dup=%d\n", F, length(m), length(a), d, dup }' "$f"
-done
-
-# 엔드포인트 경로 중복
-grep -hoE '^### (GET|POST|PATCH|PUT|DELETE) /api/[^ ]*' docs/api/*.md | sort | uniq -d
-
-# 금지어
-grep -rnE 'TB[D]|TO[D]O|미정|추후 결정' docs/
-
-# 명세와 구현 대조. "명세 없음"이 0이어야 한다
-python3 backend/tools/api-diff.py
-
-# 돈·로그인 점검표에 적은 테스트가 실제로 있는지
-python3 backend/tools/check-test-names.py
+make check-docs
 ```
 
-`api-diff.py`의 "문서에만 있음"은 아직 구현하지 않은 API다. 표 셀 안의 `|`는 `\|`로 적는다.
+무엇을 보는지는 `tools/check_docs.py` 첫머리에 있다. 표 셀 안의 `|`는 `\|`로 적는다.
 
 ## 브랜치·커밋·PR
 
 정본은 `docs/conventions/git-convention.md`다.
 
-- 원격 저장소는 GitHub `KETIT-team/ketit`(비공개)이다. `develop`에서 브랜치를 만들고 PR로 합친다. `master`와 `develop`의 변경은 모두 PR을 거친다.
-- 커밋과 PR 제목은 `<타입>(<범위>): <한국어 설명>`이고 끝에 마침표를 붙이지 않는다. 타입은 `feat` `fix` `docs` `style` `refactor` `test` `chore` `perf` `merge` `revert`다. 화면 변경은 `feat`나 `fix`, `style`은 코드 포맷이다.
+- 원격 저장소는 GitHub 조직 `KETIT-team`의 `ketit`(비공개)이다. `develop`에서 브랜치를 만들고 PR로 합친다. `master`와 `develop`의 변경은 모두 PR을 거친다.
+- 커밋과 PR 제목은 `<타입>(<범위>): <한국어 설명>`이고 끝에 마침표를 붙이지 않는다. Jira 이슈가 있으면 브랜치와 PR 제목에 번호를 붙인다. 타입은 `feat` `fix` `docs` `style` `refactor` `test` `chore` `perf` `merge` `revert`다. 화면 변경은 `feat`나 `fix`, `style`은 코드 포맷이다.
 - 커밋 본문에는 왜 그렇게 했는지와 잰 값을 적는다.
 - **PR 본문에 직접 돌린 명령과 결과를 적는다.** 적혀 있어야 승인한다. CI는 PR에서 관련 테스트만, 병합한 뒤 전체를 돌리므로 병합한 사람이 `develop`의 결과까지 본다.
 - CI가 실패하면 원인을 고친다. 자동 재시도를 넣으면 실제 회귀가 가려진다.

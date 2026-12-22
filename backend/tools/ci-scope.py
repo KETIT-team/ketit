@@ -32,7 +32,7 @@ FULL_FRONTEND_SHARDS = 3
 # 테스트 소스·build.gradle·vite 설정이 그 경로를 읽지 않는지 먼저 확인한다(.github/·리소스·빌드 설정은 넣지 않는다).
 # 근거: 병합된 MR 466건을 다시 판정하니 백엔드가 돈 194건 중 전체가 70%였고, 이 목록을 빼면 51%였다(2026-12-19).
 IGNORED = re.compile(
-    r"^(Jenkinsfile|deploy/|assets/|\.agents/|skills-lock\.json|getit\.html|\.gitignore$"
+    r"^(Jenkinsfile|Makefile$|tools/|deploy/|assets/|\.agents/|skills-lock\.json|getit\.html|\.gitignore$"
     r"|backend/(\.env\.example|Dockerfile|\.dockerignore|docker-compose\.yml|\.gitattributes|\.gitignore)$"
     r"|frontend/(design|qa|verification)/)"
 )
