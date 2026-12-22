@@ -1,8 +1,8 @@
 # Git 브랜치·커밋·PR 컨벤션
 
-> Jira 프로젝트 키: `S15P21B105`
+> 원격: GitHub `KETIT-team/ketit`(비공개)
 >
-> 원격: `https://lab.ssafy.com/s15-fintech-finance-sub1/S15P21B105.git`
+> Jira 프로젝트 키: `S15P21B105`. **이슈가 있는 작업만** 브랜치와 PR 제목에 번호를 붙인다
 >
 > 기본 작업 브랜치: `develop`
 >
@@ -13,8 +13,7 @@
 모든 작업은 다음 순서로 진행한다.
 
 ```
-Jira 티켓 생성
-→ develop에서 작업 브랜치 생성
+develop에서 작업 브랜치 생성
 → 개발 및 커밋
 → Pull Request 생성
 → 코드 리뷰
@@ -26,13 +25,9 @@ Jira 티켓 생성
 
 `master`와 `develop`에는 직접 push하지 않는다.
 
-### 티켓 크기
+### 작업 크기
 
-스토리 하나는 사용자가 할 수 있는 일 하나이며, 브랜치 하나와 PR 하나에 대응한다.
-엔드포인트 단위로 쪼개지 않는다.
-
-`POST /api/listings`와 그 검증 규칙 전체가 스토리 하나다.
-`POST`·`PATCH`·`DELETE`를 각각 별도 스토리로 만들지 않는다.
+작업 하나는 사용자가 할 수 있는 일 하나이며, 브랜치 하나와 PR 하나에 대응한다. `POST /api/listings`와 그 검증 규칙 전체가 작업 하나다.
 
 기반 작업(스키마, 인증, 공통 오류 처리 등)은 사용자 기능이 아니므로 관심사 단위로 나눈다.
 
@@ -55,17 +50,18 @@ Jira 티켓 생성
 ### 브랜치 이름 ⭐
 
 ```
-<브랜치 종류>/S15P21B105-<이슈번호>-<영문-설명>
+<브랜치 종류>/<영문-설명>
+<브랜치 종류>/S15P21B105-<이슈번호>-<영문-설명>   # Jira 이슈가 있을 때
 ```
 
 예시:
 
 ```
-feature/S15P21B105-12-listing-search
+feature/listing-search
 fix/S15P21B105-15-version-conflict
-refactor/S15P21B105-20-order-service
+refactor/order-service
 release/v1.0.0
-hotfix/S15P21B105-30-payment-timeout
+hotfix/payment-timeout
 ```
 
 작성 규칙:
@@ -83,7 +79,7 @@ hotfix/S15P21B105-30-payment-timeout
 ```bash
 git switch develop
 git pull origin develop
-git switch -c feature/S15P21B105-12-listing-search
+git switch -c feature/listing-search
 ```
 
 작업 중 `develop`의 최신 내용을 가져올 때는 다음 명령어를 사용한다.
@@ -102,7 +98,7 @@ git merge origin/develop
 ```bash
 git switch master
 git pull origin master
-git switch -c hotfix/S15P21B105-30-payment-timeout
+git switch -c hotfix/payment-timeout
 ```
 
 ---
@@ -170,7 +166,7 @@ chore: Spring Boot 버전 업데이트
 | `test` | 테스트 코드 추가 또는 수정 | — | `test(order): 구매확정 실패 케이스 추가` |
 | `chore` | 빌드 설정, 패키지 업데이트 등 잡무 | — | `chore: oxlint 설정 변경` |
 | `perf` | 성능 개선 | PATCH | `perf(search): 검색 인덱스 쿼리 최적화` |
-| `merge` | 브랜치 병합 커밋 | — | `merge: develop을 feature/S15P21B105-12에 반영` |
+| `merge` | 브랜치 병합 커밋 | — | `merge: develop을 feature/listing-search에 반영` |
 | `revert` | 이전 커밋 되돌리기 | — | `revert: feat(agents): 에이전트 연장 화면 추가` |
 
 이 열 개가 전부다. 목록에 없는 타입은 쓰지 않는다.
@@ -195,15 +191,16 @@ fix(mobile): 하단 네비게이션에 가려지는 입력 포커스 수정
 ### PR 제목
 
 ```
-<타입>(<선택적 범위>): <한국어 설명> [S15P21B105-<이슈번호>]
+<타입>(<선택적 범위>): <한국어 설명>
+<타입>(<선택적 범위>): <한국어 설명> [S15P21B105-<이슈번호>]   # Jira 이슈가 있을 때
 ```
 
 예시:
 
 ```
-feat(listing): 매물 등록 좌석 입력 추가 [S15P21B105-12]
+feat(listing): 매물 등록 좌석 입력 추가
 fix(order): 구매확정 version 불일치 처리 수정 [S15P21B105-15]
-docs: 주문 API 명세 추가 [S15P21B105-20]
+docs: 주문 API 명세 추가
 ```
 
 PR 제목은 Squash merge 후 `master` 또는 `develop`에 남는 최종 커밋 메시지가 된다. 따라서 PR 전체 내용을 대표할 수 있도록 작성한다.
@@ -212,7 +209,7 @@ PR 제목은 Squash merge 후 `master` 또는 `develop`에 남는 최종 커밋 
 
 ```markdown
 ## 📋 관련 이슈
-- JIRA: S15P21B105-12
+- JIRA: S15P21B105-12 (없으면 없음)
 - 근거 요구사항 ID: LIST-SEAT-001, LIST-REG-004
 
 ## 📝 작업 내용
@@ -238,7 +235,7 @@ PR 제목은 Squash merge 후 `master` 또는 `develop`에 남는 최종 커밋 
 - PR 당 **하나의 기능 또는 수정 사항**만 포함한다.
 - 비밀번호, API 키, 토큰, 카드번호, 개인정보 등 민감한 정보는 첨부하지 않는다.
 - 작업이 완료되지 않았다면 Draft PR로 생성할 수 있다.
-- 문서를 고친 PR은 `CLAUDE.md`의 "문서 검증" 명령을 돌린 결과를 본문에 적는다.
+- 문서를 고친 PR은 `make check-docs`를 돌린 결과를 본문에 적는다.
 
 ---
 
@@ -347,7 +344,6 @@ BREAKING CHANGE: 주문 응답의 price 필드가 unitPrice로 변경되었습�
 
 ### 작업 시작 전
 
-- Jira 티켓을 생성했는지 확인한다.
 - 최신 `develop`에서 브랜치를 생성한다.
 - 브랜치 이름이 규칙에 맞는지 확인한다.
 - 담당 영역의 `docs/api/`·`docs/requirements/` 문서를 읽었는지 확인한다.
@@ -360,7 +356,7 @@ BREAKING CHANGE: 주문 응답의 price 필드가 unitPrice로 변경되었습�
 - 테스트를 수행하고 실행 명령과 결과를 본문에 적는다.
 - **구현이 문서와 달라졌으면 같은 PR에서 문서를 고친다.** 요청·응답과 오류 코드는 `docs/api/`, 컬럼·제약·상태 전이는 `docs/erd/getit-erd.md`, 규칙 자체가 바뀌었으면 `docs/requirements/`와 그 `AC-` 행이다.
 - 최신 `develop`을 반영한다.
-- Jira 티켓 상태를 업데이트한다.
+- Jira 이슈가 있으면 상태를 업데이트한다.
 - 민감정보가 포함되지 않았는지 확인한다.
 
 ### 병합 전
@@ -377,13 +373,13 @@ BREAKING CHANGE: 주문 응답의 price 필드가 unitPrice로 변경되었습�
 
 ```
 브랜치
-feature/S15P21B105-12-listing-search
+feature/listing-search
 
 커밋
 feat(listing): 매물 검색 필터 조합 추가
 
 PR 제목
-feat(listing): 매물 검색 필터 조합 추가 [S15P21B105-12]
+feat(listing): 매물 검색 필터 조합 추가
 
 호환되지 않는 변경
 feat(api)!: 주문 응답의 금액 필드 구조 변경

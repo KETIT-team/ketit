@@ -14,8 +14,7 @@ function seatLine(item: DutchItem) {
 
 /**
  * 이 구획의 본문 한 줄 — `다음 174,000원 · 00:42:10`. 승인 시안(`prototype_04_lastcall.html`의
- * `dutch-card`)이 카드의 절반을 여기에 쓰고, `frontend/DESIGN.md`가 인하 예고를
- * `{color.green-deep}` 글자로 못박았다.
+ * `dutch-card`)이 카드의 절반을 여기에 쓴다. 초록 글자는 대비 때문에 `green-deep`이다.
  *
  * 서버가 준 `nextUnitPrice`를 그대로 적는다 — 프론트가 다음 가격을 계산하지 않는다는 규칙은
  * 현재가와 똑같이 여기에도 적용된다(`home-dutch/README.md`).
