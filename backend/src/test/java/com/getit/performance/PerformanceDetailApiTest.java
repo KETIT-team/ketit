@@ -6,7 +6,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.TestcontainersConfiguration;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,12 +35,6 @@ class PerformanceDetailApiTest {
 
     @Autowired
     private JdbcClient jdbcClient;
-
-    @BeforeEach
-    void setUp() {
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-    }
 
     @Test
     @DisplayName("적재된 공연의 상세를 명세된 형태로 돌려준다")
@@ -136,7 +129,6 @@ class PerformanceDetailApiTest {
     private void insertPerformance(
             long id, String title, String genre, String venueName,
             Integer seatScale, boolean parsed, String seatGradePricesJson) {
-
         jdbcClient.sql("""
                 INSERT INTO performance (
                     id, kopis_id, title, genre, venue_name, poster_url,
@@ -144,6 +136,7 @@ class PerformanceDetailApiTest {
                     created_at, updated_at)
                 VALUES (
                     :id, :kopisId, :title, :genre, :venueName, NULL,
+
                     '2026-09-01', '2026-09-30', :seatScale, :parsed, :prices,
                     NOW(6), NOW(6))
                 """)

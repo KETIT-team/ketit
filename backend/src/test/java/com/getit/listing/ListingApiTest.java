@@ -12,7 +12,6 @@ import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,29 +60,9 @@ class ListingApiTest {
     private String buyerToken;
 
     /**
-     * 트랜잭션 롤백 대신 지워서 되돌린다.
-     *
-     * <p>등록은 {@code Idempotency-Key}를 요구하고({@code LIST-REG-009}), 멱등 레코드는
-     * {@code REQUIRES_NEW}로 따로 커밋되며 {@code owner_user_id}가 {@code user}를 FK로 가리킨다.
-     * 테스트 트랜잭션으로 감싸면 첫 등록이 매칭 경로에서 판매자 행을 {@code FOR UPDATE}로 잡은 채
-     * 끝나지 않아, 같은 테스트의 두 번째 등록이 그 FK 검사에서 잠금 대기로 멈춘다(실측: 50초 뒤
-     * {@code Lock wait timeout}). 지금은 매물만 잠가 그 대기는 없지만, 운영처럼 요청마다 커밋하고 끝에 지운다.
+     * 트랜잭션 롤백 대신 비운다. 멱등 레코드가 {@code REQUIRES_NEW}로 따로 커밋돼, 테스트 트랜잭션으로
+     * 감싸면 같은 테스트의 두 번째 등록이 잠금 대기로 멈춘다(실측: 50초 뒤 {@code Lock wait timeout}).
      */
-    @AfterEach
-    void cleanUp() {
-        jdbc.sql("DELETE FROM idempotency_record WHERE owner_user_id IN (52001,52002,52003,52004)").update();
-        jdbc.sql("DELETE FROM price_offer WHERE listing_id IN (SELECT id FROM listing WHERE seller_id IN (52001,52002,52003))").update();
-        jdbc.sql("DELETE FROM notification_delivery WHERE user_id IN (52001,52002,52003,52004)").update();
-        jdbc.sql("DELETE FROM notification WHERE user_id IN (52001,52002,52003,52004)").update();
-        jdbc.sql("DELETE FROM listing_dutch WHERE listing_id IN (SELECT id FROM listing WHERE seller_id IN (52001,52002,52003))").update();
-        jdbc.sql("DELETE FROM listing WHERE seller_id IN (52001,52002,52003)").update();
-        jdbc.sql("DELETE FROM performance_session WHERE performance_id IN (52001,52002)").update();
-        jdbc.sql("DELETE FROM payment_method WHERE user_id IN (52001,52002,52003,52004)").update();
-        jdbc.sql("DELETE FROM linked_account WHERE user_id IN (52001,52002,52003,52004)").update();
-        jdbc.sql("DELETE FROM performance WHERE id IN (52001,52002)").update();
-        jdbc.sql("DELETE FROM `user` WHERE id IN (52001,52002,52003,52004)").update();
-    }
-
     @BeforeEach
     void fixtures() {
         sellerToken = tokens.issueAccessToken(SELLER, Role.USER);
@@ -785,7 +764,6 @@ class ListingApiTest {
 
     private static String reservedBody(
             int quantity, String seatNumbers, int price, boolean adjacent, Integer faceValue) {
-
         return """
                 {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00",
                  "quantity":%d,"seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12",
@@ -804,6 +782,7 @@ class ListingApiTest {
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[%d],
                  "zone":"%s","delivery":["PIN"],"type":"NORMAL","price":105000}
                 """.formatted(PARSED, ++zoneSeat, zone);
+
     }
 
     private static String reservedBodyAt(String sessionStartsAt) {

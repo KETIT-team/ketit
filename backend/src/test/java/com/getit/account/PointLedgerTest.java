@@ -14,7 +14,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -48,18 +47,10 @@ class PointLedgerTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         jdbc.sql("""
                 INSERT INTO `user` (id, email, password_hash, nickname, created_at, updated_at)
                 VALUES (:id, 'points@getit.test', 'x', '포인트회원', NOW(6), NOW(6))
                 """).param("id", USER).update();
-    }
-
-    /** 원장 행이 남으면 같은 데이터베이스를 쓰는 다른 클래스가 회원을 지우지 못한다. */
-    @AfterEach
-    void cleanUp() {
-        jdbc.sql("DELETE FROM point_transaction WHERE user_id = :id").param("id", USER).update();
-        jdbc.sql("DELETE FROM `user` WHERE id = :id").param("id", USER).update();
     }
 
     @Test

@@ -6,7 +6,6 @@ import com.getit.TestcontainersConfiguration;
 import java.sql.Connection;
 import java.time.LocalDateTime;
 import javax.sql.DataSource;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,7 +33,6 @@ class SessionSeedTimezoneMigrationTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         jdbc.sql("""
                 INSERT INTO `user` (id, email, password_hash, nickname, created_at, updated_at)
                 VALUES (61998, 'session-migration@getit.test', 'x', 'session-migration', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
@@ -70,11 +68,6 @@ class SessionSeedTimezoneMigrationTest {
                     (61998, 61998, 61998, 61998, 5751, 100000, 1,
                      JSON_ARRAY(), JSON_ARRAY(), '2026-10-01 04:00:00', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
                 """).update();
-    }
-
-    @AfterEach
-    void tearDown() {
-        cleanUp();
     }
 
     @Test
@@ -125,14 +118,5 @@ class SessionSeedTimezoneMigrationTest {
     private LocalDateTime startsAt(long sessionId) {
         return jdbc.sql("SELECT starts_at FROM performance_session WHERE id = :id")
                 .param("id", sessionId).query(LocalDateTime.class).single();
-    }
-
-    private void cleanUp() {
-        jdbc.sql("DELETE FROM agent WHERE id = 61998").update();
-        jdbc.sql("DELETE FROM listing WHERE id BETWEEN 61981 AND 61983").update();
-        jdbc.sql("DELETE FROM performance_session WHERE id BETWEEN 5751 AND 5754").update();
-        jdbc.sql("DELETE FROM payment_method WHERE id = 61998").update();
-        jdbc.sql("DELETE FROM performance WHERE id BETWEEN 61998 AND 61999").update();
-        jdbc.sql("DELETE FROM `user` WHERE id = 61998").update();
     }
 }

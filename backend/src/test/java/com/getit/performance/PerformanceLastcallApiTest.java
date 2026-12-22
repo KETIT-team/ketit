@@ -11,7 +11,6 @@ import com.getit.performance.dto.LastcallResponse;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -54,7 +53,6 @@ class PerformanceLastcallApiTest {
 
     @BeforeEach
     void setUp() {
-        clean();
         // 매물의 seller_id가 user를 참조한다(fk_listing_seller). 브리프 원문은 이 시드를
         // 빠뜨렸는데, 없으면 매물 삽입 자체가 FK 위반으로 죽어 엔드포인트를 시험하지 못한다.
         jdbcClient.sql("""
@@ -65,41 +63,6 @@ class PerformanceLastcallApiTest {
                 INSERT INTO `user` (id,email,password_hash,nickname,review_score,created_at,updated_at)
                 VALUES (:id,'lastcall-viewer@example.test','test','라스트콜조회자',0,NOW(6),NOW(6))
                 """).param("id", VIEWER).update();
-    }
-
-    /**
-     * 뒤에 매물을 남기지 않는다. 이 클래스는 컨텍스트를 공유하는 다른
-     * {@code com.getit.performance} 클래스와 같은 DATABASE를 쓰는데,
-     * {@code PerformanceCatalogApiTest}·{@code PerformanceDetailApiTest}의 {@code setUp}은
-     * {@code DELETE FROM performance_session}을 조건 없이 돌리면서 매물은 자기 판매자 것만
-     * (또는 아예) 지우지 않는다. 그래서 이 클래스가 **먼저** 돌면 그 두 클래스가
-     * {@code fk_listing_session} 위반으로 통째로 실패한다.
-     *
-     * <p>평소에는 클래스가 알파벳 순으로 돌아 드러나지 않는다. 드러나는 경로는
-     * Gradle이 <b>직전 실행에서 실패한 클래스를 다음 실행에서 먼저 돌리기</b> 때문이다 —
-     * 이 클래스가 한 번 실패하면 다음 실행에서 무관한 16개가 연쇄로 터진다. Jenkins는
-     * 재시도를 두지 않고 실패가 배포를 막으므로(루트 {@code CLAUDE.md}) 남의 브랜치에서
-     * 터지면 원인을 찾기 어렵다.
-     */
-    @AfterEach
-    void tearDown() {
-        clean();
-    }
-
-    /**
-     * {@code setUp}과 {@code tearDown}이 같은 메서드를 부른다. 삭제 순서가 두 곳에 있으면
-     * 갈라지고, 이 순서는 FK를 거스르지 않는 유일한 순서다
-     * ({@code listing_dutch} → {@code listing} → {@code performance_session} →
-     * {@code performance} → {@code user}).
-     */
-    private void clean() {
-        jdbcClient.sql("DELETE FROM listing_dutch").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance_view WHERE user_id IN (:ids)")
-                .param("ids", List.of(SELLER, VIEWER)).update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM `user` WHERE id IN (:ids)").param("ids", List.of(SELLER, VIEWER)).update();
     }
 
     @Test

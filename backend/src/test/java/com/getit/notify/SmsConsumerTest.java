@@ -89,10 +89,6 @@ class SmsConsumerTest {
 
     @AfterEach
     void cleanUp() {
-        jdbcClient.sql("DELETE FROM sms_send_attempt WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM notification_delivery WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM notification_channel_setting WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id = :u").param("u", USER).update();
         amqpAdmin.purgeQueue(NotificationRabbitConfig.SMS_QUEUE, true);
         amqpAdmin.purgeQueue(NotificationRabbitConfig.DLQ, true);
     }

@@ -19,7 +19,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +53,6 @@ class OfferConcurrencyTest {
 
     @BeforeEach
     void fixtures() {
-        cleanup();
         tx().executeWithoutResult(status -> {
             for (long id : new long[] {SELLER, B, C}) {
                 jdbc.sql("INSERT INTO `user`(id,email,password_hash,nickname,created_at,updated_at) VALUES(:id,:email,'x',:nick,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))")
@@ -68,20 +66,6 @@ class OfferConcurrencyTest {
                     VALUES (:id,:seller,59901,'NORMAL',1,'RESERVED','VIP',1,'A','12','[8]',FALSE,'["PIN"]',100000,100000,TRUE,
                       'AVAILABLE',0,'2026-09-01 00:00:00','2026-09-01 00:00:00')
                     """).param("id", LISTING).param("seller", SELLER).update();
-        });
-    }
-
-    @AfterEach
-    void cleanup() {
-        tx().executeWithoutResult(status -> {
-            // 제안 알림이 이 회원들 앞으로 남는다(OFFER-OFFER-014). user보다 먼저 지워야 FK에 걸리지 않는다.
-            jdbc.sql("DELETE FROM notification_delivery WHERE user_id IN (59901, 59902, 59903)").update();
-            jdbc.sql("DELETE FROM notification WHERE user_id IN (59901, 59902, 59903)").update();
-            jdbc.sql("DELETE FROM price_offer WHERE listing_id = :l").param("l", LISTING).update();
-            jdbc.sql("DELETE FROM listing WHERE id = :l").param("l", LISTING).update();
-            jdbc.sql("DELETE FROM performance_session WHERE id = 59901").update();
-            jdbc.sql("DELETE FROM performance WHERE id = 59901").update();
-            jdbc.sql("DELETE FROM `user` WHERE id IN (59901, 59902, 59903)").update();
         });
     }
 

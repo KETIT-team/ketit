@@ -11,7 +11,6 @@ import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.common.time.Utc;
 import java.time.Instant;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -62,13 +61,6 @@ class NotificationSettingApiTest {
                 .param("now", Utc.toDb(Instant.now()))
                 .update();
         ownerToken = tokenService.issueAccessToken(OWNER, Role.USER);
-    }
-
-    @AfterEach
-    void tearDown() {
-        jdbcClient.sql("DELETE FROM notification_channel_setting WHERE user_id = :id")
-                .param("id", OWNER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id = :id").param("id", OWNER).update();
     }
 
     @Test

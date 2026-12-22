@@ -25,7 +25,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -109,17 +108,6 @@ class NotificationDeliveryWorkerTest {
                 """)
                 .param("id", USER).param("now", Utc.toDb(Instant.now()))
                 .update();
-    }
-
-    @AfterEach
-    void tearDown() {
-        jdbcClient.sql("DELETE FROM notification_delivery WHERE user_id = :id")
-                .param("id", USER).update();
-        jdbcClient.sql("DELETE FROM notification_channel_setting WHERE user_id = :id")
-                .param("id", USER).update();
-        jdbcClient.sql("DELETE FROM notification WHERE user_id = :id")
-                .param("id", USER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id = :id").param("id", USER).update();
     }
 
     @Test

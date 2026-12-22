@@ -85,8 +85,8 @@ class PaymentMethodApiTest {
         @Primary
         BillingKeyGateway fakeBillingKeyGateway() {
             return new BillingKeyGateway() {
-
                 @Override
+
                 public IssuedBillingKey issue(String key, String customerKey, CardCredentials card) {
                     ISSUE_CALLS.incrementAndGet();
                     DURING_ISSUE.getAndSet(() -> { }).run();
@@ -137,20 +137,6 @@ class PaymentMethodApiTest {
     @BeforeEach
     @AfterEach
     void clean() {
-        List<Long> users = List.of(OWNER, OTHER);
-        jdbcClient.sql("DELETE FROM agent WHERE user_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM notification_delivery WHERE user_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM notification WHERE user_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM cancellation_penalty WHERE seller_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM `order` WHERE buyer_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM payment WHERE buyer_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM payment_method WHERE user_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM idempotency_record WHERE owner_user_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM listing WHERE seller_id IN (:ids)").param("ids", users).update();
-        jdbcClient.sql("DELETE FROM performance_session WHERE id = :id").param("id", SESSION).update();
-        jdbcClient.sql("DELETE FROM performance WHERE id = :id").param("id", PERFORMANCE).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
         FakeGatewayConfig.ISSUE_CALLS.set(0);
         FakeGatewayConfig.DELETE_CALLS.set(0);
         FakeGatewayConfig.OUTCOME.set(ProviderOutcome.SUCCEEDED);

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestDatabase;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -99,6 +100,7 @@ class NotificationMqReliabilityTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired TestDatabase testDatabase;
     @Autowired JwtTokenService tokens;
     @Autowired ObjectMapper mapper;
     @Autowired RabbitTemplate rabbitTemplate;
@@ -135,11 +137,8 @@ class NotificationMqReliabilityTest {
     @AfterEach
     void cleanUp() {
         startListeners();
-        for (String table : List.of("sms_send_attempt", "notification_delivery", "push_subscription",
-                "notification", "notification_channel_setting", "price_offer", "listing",
-                "performance_session", "performance", "`user`")) {
-            jdbc.sql("DELETE FROM " + table).update();
-        }
+        // 릴레이가 1초마다 돈다. 줄을 남기면 비운 큐를 다음 테스트 전에 다시 채우므로 끝날 때도 비운다.
+        testDatabase.reset();
         purge();
     }
 

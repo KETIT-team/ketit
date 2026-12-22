@@ -102,11 +102,6 @@ class AgentMatchRaceTest {
 
     @BeforeEach
     void setUp() {
-        for (String table : List.of("refund", "`order`", "payment", "agent", "listing_dutch", "listing",
-                "payment_method", "performance_session", "performance", "idempotency_record", "notification",
-                "`user`")) {
-            jdbc.sql("DELETE FROM " + table).update();
-        }
         insertUser(BUYER, "race-buyer");
         insertUser(SELLER, "race-seller");
         jdbc.sql("""

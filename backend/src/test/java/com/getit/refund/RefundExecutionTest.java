@@ -105,19 +105,6 @@ class RefundExecutionTest {
 
     @BeforeEach
     void setUp() {
-        jdbcClient.sql("DELETE FROM cancellation_penalty").update();
-        jdbcClient.sql("DELETE FROM refund").update();
-        jdbcClient.sql("DELETE FROM settlement").update();
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM agent").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM payment_method").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-
         insertUser(BUYER, "buyer@getit.test", "구매자");
         insertUser(SELLER, "seller@getit.test", "판매자");
         insertSellerCard();

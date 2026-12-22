@@ -73,8 +73,6 @@ class PerformanceSyncIntegrationTest {
         // 갱신 패스는 기본적으로 끈다. 켜는 테스트가 스스로 상한을 정한다.
         properties.setRefreshLimit(0);
         properties.setRefreshHorizonDays(30);
-        jdbcClient.sql("DELETE FROM performance_sync_run").update();
-        jdbcClient.sql("DELETE FROM performance").update();
     }
 
     @Test

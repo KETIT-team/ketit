@@ -77,10 +77,6 @@ class PushConsumerTest {
 
     @AfterEach
     void cleanUp() {
-        jdbcClient.sql("DELETE FROM push_subscription WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM notification_delivery WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM sms_send_attempt WHERE user_id = :u").param("u", USER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id = :u").param("u", USER).update();
         amqpAdmin.purgeQueue(NotificationRabbitConfig.PUSH_QUEUE, true);
         amqpAdmin.purgeQueue(NotificationRabbitConfig.DLQ, true);
     }

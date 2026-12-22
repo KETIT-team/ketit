@@ -35,9 +35,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 최근 본 공연과 찜의 계약. 정본은 `PERF-VIEW-004`·`PERF-VIEW-007`·`PERF-VIEW-008`·`PERF-WISH-001~004`와
  * docs/api/performance-catalog-api.md다.
- *
- * <p>픽스처는 {@link PerformanceViewApiTest}와 같은 규칙이다 — 공유 테이블에서 <b>우리가
- * 넣은 것만</b> 지운다. 통째로 비우면 같은 컨테이너를 쓰는 다른 클래스의 픽스처를 깬다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -62,21 +59,6 @@ class PerformanceShelfApiTest {
 
     @BeforeEach
     void fixtures() {
-        jdbc.sql("DELETE FROM performance_view_hide WHERE user_id IN (:a, :b)")
-                .param("a", USER).param("b", OTHER_USER).update();
-        jdbc.sql("DELETE FROM performance_wish WHERE user_id IN (:a, :b)")
-                .param("a", USER).param("b", OTHER_USER).update();
-        jdbc.sql("DELETE FROM performance_view WHERE user_id IN (:a, :b)")
-                .param("a", USER).param("b", OTHER_USER).update();
-        jdbc.sql("DELETE FROM listing_dutch WHERE listing_id IN (SELECT id FROM listing WHERE seller_id = :seller)")
-                .param("seller", USER).update();
-        jdbc.sql("DELETE FROM listing WHERE seller_id = :seller").param("seller", USER).update();
-        jdbc.sql("DELETE FROM performance_session WHERE performance_id IN (:a, :b, :c)")
-                .param("a", WITH_LISTING).param("b", SOLD_OUT).param("c", ENDED).update();
-        jdbc.sql("DELETE FROM performance WHERE id IN (:a, :b, :c)")
-                .param("a", WITH_LISTING).param("b", SOLD_OUT).param("c", ENDED).update();
-        jdbc.sql("DELETE FROM `user` WHERE id IN (:a, :b)").param("a", USER).param("b", OTHER_USER).update();
-
         authorization = "Bearer " + tokens.issueAccessToken(USER, Role.USER);
         for (long id : new long[] { USER, OTHER_USER }) {
             jdbc.sql("""

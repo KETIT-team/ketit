@@ -72,12 +72,6 @@ class PaymentRecoveryTest {
 
     @BeforeEach
     void seed() {
-        jdbc.sql("SET FOREIGN_KEY_CHECKS = 0").update();
-        for (String table : List.of("refund", "`order`", "price_offer", "payment", "agent", "listing",
-                "payment_method", "performance_session", "performance", "notification", "`user`")) {
-            jdbc.sql("DELETE FROM " + table).update();
-        }
-        jdbc.sql("SET FOREIGN_KEY_CHECKS = 1").update();
         insertUser(BUYER, "buyer");
         insertUser(SELLER, "seller");
         jdbc.sql("""

@@ -16,7 +16,6 @@ import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.common.time.Utc;
 import java.time.Instant;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -100,14 +99,6 @@ class PushSubscriptionApiTest {
 
         assertThat(subscriptions.deleteIfPresent(id, ENDPOINT)).isZero();
         assertThat(subscriptions.findByEndpoint(renewed)).isPresent();
-    }
-
-    @AfterEach
-    void tearDown() {
-        jdbcClient.sql("DELETE FROM push_subscription WHERE user_id IN (:a, :b)")
-                .param("a", OWNER).param("b", OTHER).update();
-        jdbcClient.sql("DELETE FROM user WHERE id IN (:a, :b)")
-                .param("a", OWNER).param("b", OTHER).update();
     }
 
     @Test

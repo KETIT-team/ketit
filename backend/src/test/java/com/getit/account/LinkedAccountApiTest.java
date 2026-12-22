@@ -27,7 +27,6 @@ import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -92,36 +91,6 @@ class LinkedAccountApiTest {
 
     private String sellerToken;
     private String otherToken;
-
-    @BeforeEach
-    @AfterEach
-    void clean() {
-        // parent_operation_id가 자기 테이블을 참조하므로 자식(ACCOUNT_AUTH_CHECK)부터 지운다.
-        for (boolean children : new boolean[] {true, false}) {
-            jdbcClient.sql("""
-                    DELETE FROM financial_operation
-                    WHERE owner_type = 'LINKED_ACCOUNT'
-                      AND (parent_operation_id IS NOT NULL) = :children
-                      AND owner_id IN (
-                        SELECT id FROM linked_account WHERE user_id IN (
-                            SELECT id FROM `user` WHERE email LIKE :domain))
-                    """).param("children", children).param("domain", "%" + DOMAIN).update();
-        }
-        jdbcClient.sql("""
-                DELETE FROM linked_account
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("""
-                DELETE FROM notification
-                WHERE user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("""
-                DELETE FROM idempotency_record
-                WHERE owner_user_id IN (SELECT id FROM `user` WHERE email LIKE :domain)
-                """).param("domain", "%" + DOMAIN).update();
-        jdbcClient.sql("DELETE FROM `user` WHERE email LIKE :domain")
-                .param("domain", "%" + DOMAIN).update();
-    }
 
     @BeforeEach
     void setUp() {

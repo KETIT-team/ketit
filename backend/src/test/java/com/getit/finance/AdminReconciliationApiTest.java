@@ -25,7 +25,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -91,38 +90,6 @@ class AdminReconciliationApiTest {
     private String adminToken;
     private String userToken;
     private long performanceId;
-
-    @BeforeEach
-    @AfterEach
-    void clean() {
-        jdbcClient.sql("DELETE FROM notification").update();
-        jdbcClient.sql("DELETE FROM idempotency_record").update();
-        // 자기 참조 FK. 정산 재시도는 작업을 여러 단으로 이으므로 고리를 먼저 끊고 지운다.
-        jdbcClient.sql("UPDATE financial_operation SET parent_operation_id = NULL").update();
-        jdbcClient.sql("DELETE FROM financial_operation").update();
-        // order를 참조하는 것들이 먼저 나가야 한다. 이 테스트는 테이블을 통째로 비운다.
-        jdbcClient.sql("DELETE FROM chat_message_image").update();
-        jdbcClient.sql("DELETE FROM chat_message").update();
-        jdbcClient.sql("DELETE FROM chat_room").update();
-        jdbcClient.sql("DELETE FROM review").update();
-        jdbcClient.sql("DELETE FROM dispute_evidence").update();
-        jdbcClient.sql("DELETE FROM seller_violation").update();
-        jdbcClient.sql("DELETE FROM dispute").update();
-        jdbcClient.sql("DELETE FROM point_transaction").update();
-        jdbcClient.sql("DELETE FROM cancellation_penalty").update();
-        jdbcClient.sql("DELETE FROM price_offer").update();
-        jdbcClient.sql("DELETE FROM refund").update();
-        jdbcClient.sql("DELETE FROM settlement").update();
-        jdbcClient.sql("DELETE FROM `order`").update();
-        jdbcClient.sql("DELETE FROM payment").update();
-        jdbcClient.sql("DELETE FROM agent").update();
-        jdbcClient.sql("DELETE FROM listing").update();
-        jdbcClient.sql("DELETE FROM payment_method").update();
-        jdbcClient.sql("DELETE FROM linked_account").update();
-        jdbcClient.sql("DELETE FROM performance_session").update();
-        jdbcClient.sql("DELETE FROM performance").update();
-        jdbcClient.sql("DELETE FROM `user`").update();
-    }
 
     @BeforeEach
     void setUp() {

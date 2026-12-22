@@ -26,7 +26,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -72,7 +71,6 @@ class SellerSanctionFlowTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         insertUser(BUYER, "sanction-buyer@getit.test", "제재구매자");
         insertUser(SELLER, "sanction-seller@getit.test", "제재판매자");
         insertUser(OTHER_SELLER, "sanction-other@getit.test", "다른판매자");
@@ -86,16 +84,6 @@ class SellerSanctionFlowTest {
                 INSERT INTO performance_session (id, performance_id, starts_at, created_at)
                 VALUES (:id, :pid, DATE_ADD(NOW(6), INTERVAL 30 DAY), NOW(6))
                 """).param("id", SESSION).param("pid", PERFORMANCE).update();
-    }
-
-    @AfterEach
-    void cleanUp() {
-        for (String table : List.of("seller_violation", "dispute_evidence", "dispute", "refund", "settlement",
-                "chat_message", "chat_room", "`order`", "payment", "price_offer", "listing",
-                "performance_session", "performance", "idempotency_record", "notification_delivery",
-                "notification", "`user`")) {
-            jdbc.sql("DELETE FROM " + table).update();
-        }
     }
 
     @Test

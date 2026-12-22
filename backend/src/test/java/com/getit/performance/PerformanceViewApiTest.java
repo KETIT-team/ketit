@@ -34,7 +34,7 @@ class PerformanceViewApiTest {
 
     private static final long USER = 58001L;
     private static final long OTHER_USER = 58002L;
-    /** 순위용 합성 조회자. 이 클래스 대역(58xxx) 안이라 다른 테스트의 회원과 부딪히지 않는다. */
+    /** 순위용 합성 조회자. */
     private static final long EXTRA_VIEWER_BASE = 58011L;
     private static final long WITH_LISTING = 58101L;
     private static final long SOLD_OUT = 58102L;
@@ -59,33 +59,6 @@ class PerformanceViewApiTest {
 
     @BeforeEach
     void fixtures() {
-        // 이 테이블들은 다른 테스트와 공유한다. 우리가 넣은 것만 지우고, 회원은 있으면
-        // 다시 쓴다 — 통째로 비우면 같은 컨테이너를 쓰는 다른 클래스의 픽스처를 깬다.
-        // 회원 기준만으로는 부족하다. 순위 테스트가 만드는 합성 조회자(EXTRA_VIEWER_BASE~)의 행이
-        // 남아 아래 공연 삭제가 FK로 막힌다. 이 클래스가 쓰는 공연 여섯 개 기준으로도 지운다.
-        jdbc.sql("DELETE FROM performance_view WHERE user_id IN (:a, :b)")
-                .param("a", USER).param("b", OTHER_USER).update();
-        jdbc.sql("DELETE FROM performance_view WHERE performance_id IN (:a, :b, :c, :d, :e, :f)")
-                .param("a", WITH_LISTING).param("b", SOLD_OUT).param("c", MUSICAL).param("d", PLAY)
-                .param("e", CARD_NORMAL).param("f", CARD_DUTCH_ONLY).update();
-        jdbc.sql("DELETE FROM `user` WHERE id BETWEEN :from AND :to")
-                .param("from", EXTRA_VIEWER_BASE).param("to", EXTRA_VIEWER_BASE + 99).update();
-        jdbc.sql("DELETE FROM listing_dutch WHERE listing_id IN (SELECT id FROM listing WHERE seller_id = :seller)")
-                .param("seller", USER).update();
-        jdbc.sql("DELETE FROM listing WHERE seller_id = :seller").param("seller", USER).update();
-        jdbc.sql("DELETE FROM performance_session WHERE performance_id IN (:a, :b, :c, :d, :e, :f)")
-                .param("a", WITH_LISTING).param("b", SOLD_OUT).param("c", MUSICAL).param("d", PLAY)
-                .param("e", CARD_NORMAL).param("f", CARD_DUTCH_ONLY).update();
-        jdbc.sql("DELETE FROM performance WHERE id IN (:a, :b, :c, :d, :e, :f)")
-                .param("a", WITH_LISTING).param("b", SOLD_OUT).param("c", MUSICAL).param("d", PLAY)
-                .param("e", CARD_NORMAL).param("f", CARD_DUTCH_ONLY).update();
-
-        // 닉네임도 유니크다(`user.ux_user_nickname`). 고정 문자열을 쓰면 다른 테스트의
-        // 회원과 부딪힌다 — 실제로 `구매자`로 한 번 실패했다.
-        // 자식을 먼저 지웠으므로 회원도 지우고 새로 만든다. `INSERT IGNORE`로 두면 이메일
-        // 유니크에 걸려 조용히 무시될 수 있고, 그때 FK가 깨진 채로 테스트가 실패한다(실제로
-        // 그렇게 한 번 실패했다).
-        jdbc.sql("DELETE FROM `user` WHERE id IN (:a, :b)").param("a", USER).param("b", OTHER_USER).update();
         authorization = "Bearer " + tokens.issueAccessToken(USER, Role.USER);
         for (long id : new long[] { USER, OTHER_USER }) {
             jdbc.sql("""

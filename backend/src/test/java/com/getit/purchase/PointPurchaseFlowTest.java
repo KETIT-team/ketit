@@ -37,7 +37,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -89,7 +88,6 @@ class PointPurchaseFlowTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         insertUser(BUYER, "point-buyer@getit.test", "포인트구매자");
         insertUser(SELLER, "point-seller@getit.test", "포인트판매자");
         jdbc.sql("""
@@ -112,16 +110,6 @@ class PointPurchaseFlowTest {
                 .willReturn(new CardPaymentGateway.CardCancellation(ProviderOutcome.SUCCEEDED, "ck-card"));
         given(gateway.approve(anyString(), anyString(), anyString(), anyString(), anyInt()))
                 .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.SUCCEEDED, "pk-penalty"));
-    }
-
-    @AfterEach
-    void cleanUp() {
-        for (String table : List.of("point_transaction", "cancellation_penalty", "refund", "settlement",
-                "chat_message", "chat_room", "`order`", "payment", "price_offer", "listing", "payment_method",
-                "performance_session", "performance", "idempotency_record", "notification_delivery",
-                "notification", "`user`")) {
-            jdbc.sql("DELETE FROM " + table).update();
-        }
     }
 
     @Test

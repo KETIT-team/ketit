@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.getit.TestcontainersConfiguration;
 import com.getit.contract.PointService;
 import java.util.function.Consumer;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,18 +37,11 @@ class UserLostUpdateTest {
 
     @BeforeEach
     void setUp() {
-        cleanUp();
         jdbc.sql("""
                 INSERT INTO `user` (id, email, password_hash, nickname, profile_image_key, created_at, updated_at)
                 VALUES (:id, 'lost-update@getit.test', 'x', '옛닉네임', 'old-photo', NOW(6), NOW(6))
                 """).param("id", USER).update();
         newTransaction().executeWithoutResult(tx -> points.award(USER, 5_000, 1L));
-    }
-
-    @AfterEach
-    void cleanUp() {
-        jdbc.sql("DELETE FROM point_transaction WHERE user_id = :id").param("id", USER).update();
-        jdbc.sql("DELETE FROM `user` WHERE id = :id").param("id", USER).update();
     }
 
     @Test
