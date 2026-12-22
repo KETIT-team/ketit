@@ -41,11 +41,8 @@ public class PushSubscriptionService implements PushDeviceRegistry {
         this.currentUserProvider = currentUserProvider;
     }
 
-    // ponytail: read-then-write, not a real upsert. Two concurrent first-time registrations of
-    // the same endpoint can both see an empty findByEndpoint and both insert; one loses to the
-    // unique constraint and gets a 500. Same device, overlapping requests only, and the loser's
-    // browser will just retry the subscribe — self-healing. Upgrade to INSERT ... ON DUPLICATE
-    // KEY UPDATE if this ever shows up in practice.
+    // 읽고 나서 쓰는 방식이라 진짜 upsert는 아니다. 같은 기기가 첫 등록을 동시에 두 번 보내면 늦은 쪽은
+    // 유니크 제약에 걸려 409를 받는다. 행은 하나만 남고 화면이 다음에 다시 등록하므로 그대로 둔다.
     @Transactional
     public void register(PushSubscriptionRequest request) {
         validate(request);
@@ -57,7 +54,12 @@ public class PushSubscriptionService implements PushDeviceRegistry {
         if (sameEndpoint.isPresent()) {
             PushSubscription target = sameEndpoint.get();
             sameInstallation.filter(existing -> !existing.getId().equals(target.getId()))
-                    .ifPresent(subscriptions::delete);
+                    .ifPresent(existing -> {
+                        subscriptions.delete(existing);
+                        // Hibernate는 한 번에 내보낼 때 UPDATE를 DELETE보다 먼저 보낸다. 지우기 전에 소유자를
+                        // 바꾸면 (user_id, installation_id) 유니크에 걸리므로 삭제를 먼저 내보낸다.
+                        subscriptions.flush();
+                    });
             target.reassign(userId, request.installationId(), request.p256dh(), request.auth());
             return;
         }

@@ -210,6 +210,21 @@ class PushSubscriptionApiTest {
     }
 
     @Test
+    @DisplayName("다른 회원이 쓰던 endpoint로 내 기기를 다시 등록하면 옛 구독을 지우고 넘겨받는다 (ACC-PUSH-005)")
+    void takesOverEndpointWhileReplacingOwnSubscription() throws Exception {
+        String shared = "https://web.push.apple.com/shared";
+        register(ownerToken).andExpect(status().isNoContent());
+        register(otherToken, shared).andExpect(status().isNoContent());
+
+        // 회원의 옛 행 삭제와 상대 행의 소유자 변경이 한 트랜잭션에 있다. 변경이 삭제보다 먼저 나가면
+        // (user_id, installation_id) 유니크에 걸려 409가 된다.
+        register(ownerToken, shared).andExpect(status().isNoContent());
+
+        assertThat(ownerOf(shared)).isEqualTo(OWNER);
+        assertThat(countSubscriptions()).isZero();
+    }
+
+    @Test
     @DisplayName("같은 브라우저 설치의 endpoint가 바뀌면 기존 행을 교체한다")
     void replacesEndpointForSameInstallation() throws Exception {
         register(ownerToken).andExpect(status().isNoContent());
@@ -354,12 +369,17 @@ class PushSubscriptionApiTest {
 
     private org.springframework.test.web.servlet.ResultActions register(String token)
             throws Exception {
+        return register(token, ENDPOINT);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions register(String token, String endpoint)
+            throws Exception {
         return mockMvc.perform(post("/api/push/subscriptions")
                 .header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"endpoint":"%s","p256dh":"aGVsbG8","auth":"YXV0aA","installationId":"%s"}
-                        """.formatted(ENDPOINT, INSTALLATION)));
+                        """.formatted(endpoint, INSTALLATION)));
     }
 
     private long countSubscriptions() {
