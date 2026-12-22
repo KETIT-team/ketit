@@ -327,7 +327,7 @@ describe('AuthPage', () => {
     const user = userEvent.setup()
     renderAuth('/login')
 
-    await user.type(screen.getByLabelText('이메일'), 'msc503')
+    await user.type(screen.getByLabelText('이메일'), 'buyer')
     await user.type(screen.getByLabelText('비밀번호'), 'password123')
     await user.click(screen.getByRole('button', { name: '로그인' }))
 
@@ -339,11 +339,11 @@ describe('AuthPage', () => {
     const user = userEvent.setup()
     renderAuth('/login')
 
-    await user.type(screen.getByLabelText('이메일'), 'msc503')
+    await user.type(screen.getByLabelText('이메일'), 'buyer')
     await user.click(screen.getByRole('button', { name: '로그인' }))
     expect(await screen.findByText('이메일 형식이 올바르지 않습니다.')).toBeInTheDocument()
 
-    await user.type(screen.getByLabelText('이메일'), '@naver.com')
+    await user.type(screen.getByLabelText('이메일'), '@example.test')
 
     expect(screen.queryByText('이메일 형식이 올바르지 않습니다.')).not.toBeInTheDocument()
     // 비밀번호 쪽 오류는 그 칸을 고치기 전까지 남는다.
@@ -357,7 +357,7 @@ describe('AuthPage', () => {
     const user = userEvent.setup()
     renderAuth('/login')
 
-    await user.type(screen.getByLabelText('이메일'), 'msc503@naver.com')
+    await user.type(screen.getByLabelText('이메일'), 'buyer@example.test')
     await user.type(screen.getByLabelText('비밀번호'), 'wrongpassword')
     await user.click(screen.getByRole('button', { name: '로그인' }))
 
@@ -373,7 +373,7 @@ describe('AuthPage', () => {
     const user = userEvent.setup()
     renderAuth('/login')
 
-    await user.type(screen.getByLabelText('이메일'), 'msc503@naver.com')
+    await user.type(screen.getByLabelText('이메일'), 'buyer@example.test')
     await user.type(screen.getByLabelText('비밀번호'), 'password123')
     await user.click(screen.getByRole('button', { name: '로그인' }))
 
@@ -386,7 +386,7 @@ describe('AuthPage', () => {
     const user = userEvent.setup()
     renderAuth('/login')
 
-    await user.type(screen.getByLabelText('이메일'), 'msc503@naver.com')
+    await user.type(screen.getByLabelText('이메일'), 'buyer@example.test')
     await user.type(screen.getByLabelText('비밀번호'), 'password123')
     await user.click(screen.getByRole('button', { name: '로그인' }))
 
