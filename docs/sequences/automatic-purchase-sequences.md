@@ -94,7 +94,7 @@ sequenceDiagram
         else 명확한 거절
             TOSS-->>PM: 카드 정보 불일치·한도 초과 등. 문서화된 거절 코드
         else 응답 유실
-            TOSS--xPM: 타임아웃. 같은 provider_idempotency_key 로 재시도하는 것이 1차 복구 수단이다
+            TOSS--xPM: 타임아웃. 카드 원문을 저장하지 않으므로 서버가 다시 부르지 않는다
         end
     end
     rect rgb(226, 240, 255)
@@ -103,8 +103,8 @@ sequenceDiagram
             PM->>DB: UPDATE payment_method SET billing_key, masked_number. 이 시점부터 에이전트가 선택 가능
         else 명확한 거절
             PM->>DB: UPDATE payment_method SET status=REVOKED. billing_key NULL 그대로 감사 흔적만 남긴다
-        else 재시도로도 판별 불가
-            PM->>DB: payment_method 는 ACTIVE·billing_key NULL 로 유지. 503 PROVIDER_RESULT_UNKNOWN
+        else 응답 유실
+            PM->>DB: payment_method 는 ACTIVE·billing_key NULL 로 유지. 503 PROVIDER_RESULT_UNKNOWN. 다시 누르면 새 행·새 키로 발급
         end
         DB-->>PM: commit
     end

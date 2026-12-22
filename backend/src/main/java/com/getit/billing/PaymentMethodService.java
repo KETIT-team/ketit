@@ -21,6 +21,7 @@ import com.getit.contract.ProviderOutcome;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,7 +108,8 @@ public class PaymentMethodService {
         String cardNumber = requireValidCard(request.cardNumber(),
                 request.cardExpirationYear(), request.cardExpirationMonth());
 
-        // TX1 — 발급 전 행. 여기서 커밋해야 멱등키가 재시도 사이에 살아남는다.
+        // TX1 — 발급 전 행. 외부 호출을 트랜잭션 밖에서 하려고 먼저 커밋한다. 응답을 잃으면 빌링키 없는 이 행이
+        // 남고, 카드 원문이 없어 서버가 다시 부르지 못하므로 회원이 다시 누르면 새 행으로 발급한다.
         PaymentMethod pending = transactionTemplate.execute(status ->
                 paymentMethodRepository.save(PaymentMethod.pending(
                         userId,
@@ -338,10 +340,18 @@ public class PaymentMethodService {
             }
             throw PaymentMethodErrors.cardNotRegistrable();
         }
+        AtomicReference<ApiException> refusal = new AtomicReference<>();
         PaymentMethodResponse response = transactionTemplate.execute(status -> {
             PaymentMethod method = paymentMethodRepository.findByIdForUpdate(id).orElseThrow(PaymentMethodErrors::notFound);
             if (method.getStatus() == PaymentMethodStatus.REVOKED) {
                 // 발급이 나가 있는 동안 해지됐다. 해지된 행에 새 빌링키를 적으면 아무도 지우지 않는 키가 남는다.
+                refusal.set(PaymentMethodErrors.revoked());
+                return null;
+            }
+            if (replacement && paymentInProgressReader.hasInProgressPayment(id)) {
+                // 발급이 나가 있는 동안 자동구매가 옛 키로 승인을 보냈다. 지금 키를 바꾸면 응답을 잃은 승인을 다른
+                // 카드로 다시 보내게 된다(AP-PAY-002). 카드 행을 잠근 뒤라 이 뒤에 시작하는 결제는 새 키를 읽는다.
+                refusal.set(PaymentMethodErrors.paymentInProgress());
                 return null;
             }
             String maskedNumber = issued.maskedNumber() == null
@@ -358,7 +368,7 @@ public class PaymentMethodService {
         });
         if (response == null) {
             billingKeyGateway.delete(newProviderIdempotencyKey(), issued.billingKey());
-            throw PaymentMethodErrors.revoked();
+            throw refusal.get();
         }
         return response;
     }

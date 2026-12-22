@@ -603,6 +603,50 @@ class PaymentMethodApiTest {
     }
 
     @Test
+    @DisplayName("남의 카드는 바꿀 수 없다 — 403이고 발급도 부르지 않는다 (ACC-AUTH-004)")
+    void cannotReplaceOthersCard() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+
+        for (String body : List.of("{\"version\":0," + CARD + "}", "{\"version\":0,\"alias\":\"내 것\"}")) {
+            mockMvc.perform(patch("/api/payment-methods/" + id)
+                            .header("Authorization", "Bearer " + otherToken)
+                            .header("Idempotency-Key", "key-other-" + body.length())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(FakeGatewayConfig.ISSUE_CALLS).hasValue(1);
+        assertThat(billingKeyOf(id)).isEqualTo("billing-1");
+    }
+
+    @Test
+    @DisplayName("교체하다 서버가 꺼지면 쓰던 카드가 그대로 남는다")
+    void crashDuringReplacementKeepsTheOldCard() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        FakeGatewayConfig.DURING_ISSUE.set(() -> { throw new Error("서버가 꺼졌다"); });
+
+        mockMvc.perform(patchMethod(id, "key-crash", "{\"version\":0," + CARD + "}"))
+                .andExpect(status().isInternalServerError());
+
+        assertThat(billingKeyOf(id)).isEqualTo("billing-1");
+        assertThat(statusOf(id)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("교체 카드를 발급받는 사이 결제가 시작되면 쓰던 카드를 그대로 둔다 (AP-PAY-002)")
+    void replacementDoesNotSwapTheKeyUnderAStartedPayment() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        // 자동구매가 옛 빌링키로 승인을 보냈다. 키가 바뀌면 응답을 잃은 승인을 다른 카드로 다시 보내게 된다.
+        FakeGatewayConfig.DURING_ISSUE.set(() -> insertRequestedPayment(id));
+
+        mockMvc.perform(patchMethod(id, "key-swap", "{\"version\":0," + CARD + "}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_IN_PROGRESS"));
+
+        assertThat(billingKeyOf(id)).isEqualTo("billing-1");
+        assertThat(FakeGatewayConfig.DELETE_CALLS).as("쓰지 않을 새 빌링키는 제공자에서 지운다").hasValue(1);
+    }
+
+    @Test
     @DisplayName("카드 두 장을 동시에 해지해도 판매 중이면 한 장은 남는다 (ESCROW-PT-001)")
     void concurrentRevocationsLeaveOneCardWhileSelling() throws Exception {
         long first = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());

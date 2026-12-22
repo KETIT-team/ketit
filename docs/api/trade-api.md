@@ -439,10 +439,11 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 5. 명확한 실패(카드 정보 불일치·한도 초과 등 제공자의 명확한 거절)는 `payment_method`를 `REVOKED`로 남겨 감사 흔적을 유지한다. 요구사항 §3에 없는 중간 상태를 만들지 않기 위한 처리다.
 6. 등록 확정 시 알림과 발송 대기 항목을 트랜잭션 안에 저장하고, 발송은 커밋 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 수행한다(AP-NOTIFY-001).
 
-유실 응답 복구(mutation 재전송 없음)
+유실 응답 복구
 
-- 같은 `provider_idempotency_key`로 재시도하는 것이 1차 수단이다. 토스페이먼츠가 원 응답을 그대로 재생하므로 두 번째 빌링키 발급은 일어나지 않는다.
-- 그래도 판별 불가면 `UNKNOWN`으로 남기고 `503 PROVIDER_RESULT_UNKNOWN`을 반환한다. 응답을 저장하지 않으므로 같은 키의 재요청은 핸들러를 다시 타지만 같은 `Idempotency-Key`로 재시도하는 조회 전용 경로만 수행한다.
+- 토스페이먼츠의 응답을 잃으면 `503 PROVIDER_RESULT_UNKNOWN`을 반환한다. 행은 `billing_key` 없이 `ACTIVE`로 남는다. 결제수단을 고르는 곳은 모두 `billing_key IS NOT NULL`을 요구하므로 이 행으로는 결제도, 매물 등록 자격도, 페널티 청구도 되지 않는다.
+- 카드 원문을 저장하지 않으므로 서버가 스스로 다시 부르지 않는다. 회원이 다시 누르면 카드 정보를 새로 받아 **새 행과 새 `provider_idempotency_key`로 발급한다.** 503은 저장하지 않으므로 같은 `Idempotency-Key`로 다시 보내도 마찬가지다.
+- 첫 발급이 사실은 성공했다면 쓰지 않는 빌링키 하나가 토스페이먼츠에 남는다. 발급은 돈을 움직이지 않으므로 청구는 없다.
 
 **같은 카드의 중복 등록은 허용되며 무해하다.** GETIT은 카드번호를 저장하지 않으므로 **같은 카드인지 알 수 없고 알 필요도 없다.** 두 번 등록하면 서로 다른 빌링키 두 개가 생길 뿐이고, 각 결제수단은 독립적으로 승인·해지된다. 따라서 "이미 등록된 카드"를 뜻하는 오류는 이 엔드포인트에 존재하지 않는다.
 
@@ -566,7 +567,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 - `status = 'ACTIVE'`여야 한다. `REVOKED`는 나가는 전이가 없으므로 409 `PAYMENT_METHOD_REVOKED`다.
 - `revocation = 'DEFERRED'`(해지 지연 중)면 409 `PAYMENT_METHOD_REVOCATION_PENDING`이다.
-- 카드 교체는 이 결제수단에 `REQUESTED`·`UNKNOWN` 결제가 없어야 한다. 있으면 409 `PAYMENT_IN_PROGRESS`다. 직렬화 불변식을 카드 교체가 깨뜨리지 못하게 하는 규칙이다(AP-PAY-002).
+- 카드 교체는 이 결제수단에 `REQUESTED`·`UNKNOWN` 결제가 없어야 한다. 있으면 409 `PAYMENT_IN_PROGRESS`다. 직렬화 불변식을 카드 교체가 깨뜨리지 못하게 하는 규칙이다(AP-PAY-002). 새 빌링키를 발급받는 사이 결제가 시작돼도 같은 409이며, 쓰던 카드를 그대로 두고 새 빌링키를 지운다.
 
 부수 효과
 
@@ -575,8 +576,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 유실 응답 복구
 
-- 같은 `provider_idempotency_key`로 재시도하는 것이 1차 수단이다. 토스페이먼츠가 원 응답을 재생하므로 두 번째 발급은 일어나지 않는다.
-- 그래도 판별할 수 없으면 `UNKNOWN` → `REVIEW_REQUIRED`로 두고 503 `PROVIDER_RESULT_UNKNOWN`을 반환한다.
+- 토스페이먼츠의 응답을 잃으면 503 `PROVIDER_RESULT_UNKNOWN`을 반환하고 **쓰던 카드를 그대로 둔다.** 다시 요청하면 등록과 같이 새 키로 발급하며, 쓰지 않는 빌링키가 하나 남을 수 있다.
 
 오류
 
