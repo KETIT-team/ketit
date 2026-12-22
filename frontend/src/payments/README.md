@@ -24,7 +24,7 @@
 ## 2. 포인트 동시 사용과 최종 잔액
 
 - 화면의 `pointBalance`와 `maxPoints`는 입력 보조값일 뿐 승인값이 아니다.
-- 서버가 매물 선점 트랜잭션에서 `pointsUsed <= min(totalAmount, user.point_balance)`를 다시 확인한다.
+- 서버가 매물 선점 트랜잭션에서 `pointsUsed`가 `totalAmount`와 쓸 수 있는 포인트(잔액 − 끝나지 않은 결제가 쓰기로 한 포인트)를 넘지 않는지 다시 확인한다.
 - 다른 탭·주문이 먼저 포인트를 사용하면 서버의 `422 POINTS_INSUFFICIENT`를 표시하고 최신 프로필을 다시 조회한다. 프론트 계산만으로 재승인하거나 차액을 임의 조정하지 않는다.
 - 성공 결과 트랜잭션에서만 `PURCHASE_REDEMPTION`과 최종 `user.point_balance`가 갱신된다. 결제 실패·미확정 동안에는 차감 성공으로 표시하지 않는다.
 - 전액 환불 시 서버가 `REDEMPTION_REVERSED`로 사용 포인트 전액을 복원한다. 카드에는 실제 카드 청구분만 취소된다.
@@ -86,7 +86,7 @@
 - [x] 성공 후 프로필을 다시 읽어 포인트 잔액을 동기화한다.
 - [x] 인증 갱신 뒤 변경 요청을 자동 재전송하지 않는다.
 - [ ] 실제 토스 테스트 결제로 `paymentKey`·`orderId`·`amount` 왕복을 검증한다.
-- [ ] 동시 포인트 사용 두 요청의 `POINTS_INSUFFICIENT`와 최종 잔액을 서버 통합 테스트로 검증한다.
+- [x] 동시 포인트 사용 두 요청의 `POINTS_INSUFFICIENT`와 최종 잔액을 서버 통합 테스트로 검증한다(`PointPurchaseFlowTest`).
 - [ ] 판매자 카드 해지 정책 충돌을 정본 소유자가 해결한다.
 - [ ] 관리자 정산·환불 조회 경로와 식별자 계약을 정본 소유자가 확정한다.
 

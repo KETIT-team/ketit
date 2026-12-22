@@ -1486,7 +1486,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | `amount` | 조건부 | 클라이언트가 계산한 카드 청구액(위젯 경로에서는 위젯이 확정한 금액). 서버가 계산한 `totalAmount - pointsUsed`와 다르면 422 `AMOUNT_MISMATCH`. 카드 청구액이 0원이면 받지 않는다 |
 | `deliveryMethod` | Y | 매물의 `delivery` 배열에 포함된 값이어야 한다. 아니면 422 `DELIVERY_METHOD_NOT_ALLOWED` |
 | `expectedUnitPrice` | Y | 체결 시각에 계산한 단가와 다르면 409 `PRICE_CHANGED`(더치 하락 등) |
-| `pointsUsed` | N(기본 0) | 2026-09-01 신설(`ESCROW-PT-005`). `0 <= pointsUsed <= min(totalAmount, user.point_balance)` 위반은 422 `POINTS_INSUFFICIENT`. 실제 카드 청구액은 `totalAmount - pointsUsed`다 |
+| `pointsUsed` | N(기본 0) | 2026-09-01 신설(`ESCROW-PT-005`). `0 <= pointsUsed <= min(totalAmount, 쓸 수 있는 포인트)` 위반은 422 `POINTS_INSUFFICIENT`. 쓸 수 있는 포인트는 `user.point_balance`에서 그 회원의 끝나지 않은 결제가 쓰기로 한 포인트를 뺀 값이다. 실제 카드 청구액은 `totalAmount - pointsUsed`다 |
 
 응답 `201 Created` — 승인이 명확히 성공한 경우
 
@@ -1529,7 +1529,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 
 부수 효과와 순서
 
-1. 선점 트랜잭션: `listing FOR UPDATE` → `AVAILABLE` 확인 → `pointsUsed` 검증(`0 <= pointsUsed <= min(totalAmount, user.point_balance)`) → `listing PAYMENT_PENDING`, `payment REQUESTED`(`agent_id = NULL`. `payment_method_id`는 등록 카드로 청구할 때만 그 값이고 위젯 경로·청구액 0원은 NULL이다 — 자동구매 판별자는 `agent_id`뿐이다, AP-PAY-010) 생성. 단가·매수·거래방식·배송비·총액·`pointsUsed`를 스냅샷하고 `provider_order_id`에 **요청의 `Idempotency-Key`를 그대로** 적어 커밋한다(위 `orderId` 절). **`pointsUsed = totalAmount`(카드 청구액 0원)면 토스 확정 호출 자체를 건너뛰고 바로 3번으로 간다** — 이 경우 `paymentKey`도 받지 않는다.
+1. 선점 트랜잭션: `listing FOR UPDATE` → `AVAILABLE` 확인 → `pointsUsed` 검증(0보다 크면 구매자 `user` 행을 잠그고, 잔액에서 끝나지 않은 결제의 `points_used` 합을 뺀 값과 비교한다) → `listing PAYMENT_PENDING`, `payment REQUESTED`(`agent_id = NULL`. `payment_method_id`는 등록 카드로 청구할 때만 그 값이고 위젯 경로·청구액 0원은 NULL이다 — 자동구매 판별자는 `agent_id`뿐이다, AP-PAY-010) 생성. 단가·매수·거래방식·배송비·총액·`pointsUsed`를 스냅샷하고 `provider_order_id`에 **요청의 `Idempotency-Key`를 그대로** 적어 커밋한다(위 `orderId` 절). **`pointsUsed = totalAmount`(카드 청구액 0원)면 토스 확정 호출 자체를 건너뛰고 바로 3번으로 간다** — 이 경우 `paymentKey`도 받지 않는다.
 2. `provider_idempotency_key`를 커밋한 뒤 DB 트랜잭션 밖에서 승인을 **정확히 한 번** 호출한다 — 위젯 경로는 `POST /v1/payments/confirm(paymentKey, orderId = provider_order_id, amount = totalAmount - pointsUsed)`, 등록 카드 경로는 `POST /v1/billing/{billingKey}(customerKey, orderId = provider_order_id, amount = totalAmount - pointsUsed)`다. 빌링키는 결제수단 검증이 읽은 값을 그대로 쓰고 어떤 응답·로그에도 싣지 않는다(§1.8). 카드 청구액이 0원이면 이 단계 자체가 없다.
 3. 결과 트랜잭션: 성공(또는 카드 청구액 0원) → `payment SUCCEEDED` + `order PAID` + `listing SOLD` 원자적 기록. 카드로 낸 경우 응답의 `paymentKey`를 `payment.provider_payment_key`에 저장. `pointsUsed > 0`이면 같은 트랜잭션에서 `point_transaction`(`-pointsUsed`, `PURCHASE_REDEMPTION`)을 기록하고 `user.point_balance`를 갱신한다(`ESCROW-PT-005`). 명확한 실패 → `payment FAILED` + `listing AVAILABLE`, 포인트는 차감하지 않는다. 불명확 → `payment UNKNOWN`(`unknown_since` 기록) 후 §4.3의 공통 대사 경로로 넘어간다(이 경우도 포인트는 아직 차감하지 않고 대사 확정 시점에 처리한다).
 4. 알림은 결과 트랜잭션 안에 저장하고, 발송은 커밋 뒤 아웃박스 릴레이가 브로커로 옮기고 소비자가 수행한다(AP-NOTIFY-001·002). 성공 확정은 **구매자 결제 완료 알림과 판매자 판매 알림 두 건**이며, 판매자 알림은 결제 스냅샷 금액과 티켓 전달 안내를 담는다(AP-NOTIFY-004). 더치 매물이면 그 금액이 체결 시각의 하락가다.
@@ -1555,7 +1555,7 @@ JSON `camelCase`는 ERD `snake_case` 컬럼과 1:1로 대응한다(`maxUnitPrice
 | 422 | `AMOUNT_MISMATCH` | 요청의 `amount`가 서버 계산 `totalAmount - pointsUsed`와 다름 |
 | 422 | `VALIDATION_FAILED`(`PAYMENT_SOURCE_INVALID`) | 카드 청구액이 0보다 큰데 `paymentKey`·`paymentMethodId`가 둘 다 왔거나 둘 다 없음. `field = "paymentMethodId"`. **`AMOUNT_MISMATCH`가 먼저 판정된다** — 결제수단 없이 `amount`도 빠진 요청은 이 코드가 아니라 `AMOUNT_MISMATCH`다 |
 | 422 | `PAYMENT_DECLINED` | 제공자의 명확한 거절(§4.3 분류표). 그 밖의 응답은 거절이 아니라 `UNKNOWN`이다. `payment FAILED`, `listing AVAILABLE`로 복귀 |
-| 422 | `POINTS_INSUFFICIENT` | `pointsUsed`가 `totalAmount` 또는 보유 잔액을 초과. 카드 청구액이 0원인 결제는 선점 뒤 확정 시점에 잔액이 모자라도 이 코드이며, 그때 `payment FAILED`, `listing AVAILABLE`로 복귀한다 |
+| 422 | `POINTS_INSUFFICIENT` | `pointsUsed`가 `totalAmount` 또는 쓸 수 있는 포인트를 초과. 결과를 확인 중인 다른 결제가 쓰기로 한 포인트는 쓸 수 없다 |
 | 422 | `VALIDATION_FAILED` | 값 검증 실패 |
 | 503 | `PROVIDER_UNAVAILABLE` | 원 요청 미도달이 확인된 연결 실패. `payment FAILED`, `listing AVAILABLE` |
 

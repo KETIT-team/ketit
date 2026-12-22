@@ -89,7 +89,7 @@ GETIT의 거래 모델은 에스크로다. `카드 승인 → 판매자 발송·
 | ESCROW-PT-002 | Penalty charge failure follows the same idempotency-key retry then REVIEW_REQUIRED ladder as billing approvals, and the refund is unaffected by the penalty outcome. |
 | ESCROW-PT-003 | A penalty charge that reaches SUCCEEDED credits its full amount to the buyer as points; a charge that never succeeds credits nothing. |
 | ESCROW-PT-004 | A dispute refund approved (BUYER_WON) for a seller-fault reason charges the same penalty as a seller cancellation; FALSE_ADJACENCY is punished by suspension instead and OTHER by nothing. |
-| ESCROW-PT-005 | Manual and offer-price purchases accept optional points up to the lesser of the order total and the buyer's balance, reducing the card charge by that amount; a full refund of that order restores the points used. |
+| ESCROW-PT-005 | Manual and offer-price purchases accept optional points up to the lesser of the order total and the buyer's usable points (balance minus points committed to the buyer's still-unsettled payments), reducing the card charge by that amount; a full refund of that order restores the points used. |
 
 ## 4. 수동구매·제안가 결제 주문 생성
 
@@ -281,7 +281,8 @@ DISPUTED ──관리자 환불 거절(SELLER_WON)──> CONFIRMED
   - `FALSE_ADJACENCY`는 누적 위반 횟수에 따른 판매 정지(7일·30일·영구, `AP-ORDER-006`)로 처벌하므로 금전 페널티를 얹지 않는다 — 같은 사건에 두 처벌을 얹지 않는다.
   - `OTHER`는 판매자 귀책을 특정하지 못한 사유라 청구하지 않는다.
   - 2026-12-18 개정. 이전 문구는 "분쟁 판정에는 페널티를 적용하지 않는다"였고 근거를 "분쟁 패소는 이미 판매 정지 체계를 갖고 있다"고 적었으나, 판매 정지는 `FALSE_ADJACENCY`에만 걸려 나머지 사유의 패소에는 아무 처벌도 없었다.
-- **ESCROW-PT-005** 수동구매·제안가 결제는 보유 포인트와 주문 총액 중 작은 값까지를 결제에 사용할 수 있으며, 실제 카드 청구액은 총액에서 그만큼을 뺀 값이다. 그 주문이 전액 환불되면 사용한 포인트도 그대로 복원한다.
+- **ESCROW-PT-005** 수동구매·제안가 결제는 쓸 수 있는 포인트와 주문 총액 중 작은 값까지를 결제에 사용할 수 있으며, 실제 카드 청구액은 총액에서 그만큼을 뺀 값이다. 그 주문이 전액 환불되면 사용한 포인트도 그대로 복원한다.
+  - 쓸 수 있는 포인트는 잔액에서 그 회원의 아직 끝나지 않은 결제(`REQUESTED`·`UNKNOWN`·`REVIEW_REQUIRED`)가 쓰기로 한 포인트를 뺀 값이다. 차감은 성공 확정 때 하므로, 빼지 않으면 같은 포인트로 두 주문을 내고 늦은 쪽은 카드가 승인된 뒤에 환불된다. 결제가 실패로 끝나면 따로 되돌릴 것 없이 다시 쓸 수 있다(2026-12-22 개정).
   - 카드 청구액이 총액과 포인트 사용액의 차이이므로, 포인트를 총액만큼 쓰면 카드 청구액이 0이 되어 그 결제에는 토스 승인 호출 자체가 없다.
   - 자동구매 에이전트는 포인트 사용 대상이 아니다. 에이전트는 사람이 없는 상태에서 체결되므로 그 순간 포인트 사용 여부·금액을 판단할 주체가 없다.
   - 포인트 복원은 카드 취소와 별개의 로컬 연산이다 — 카드 쪽은 애초에 차감된 금액만 결제됐으므로 그 금액만 취소하면 되고, 포인트와 카드 금액이 겹치지 않아 이중 계산이 생기지 않는다.
@@ -325,7 +326,7 @@ DISPUTED ──관리자 환불 거절(SELLER_WON)──> CONFIRMED
 | AC-ESCROW-PT-002 | 판매자 카드가 한도 초과로 페널티 청구가 실패하는 취소 건 | 청구 시도 후 재시도, 그래도 판별 불가 | 환불은 이미 완료된 채 불변, 페널티 청구는 같은 `provider_idempotency_key`로 재시도 후 `REVIEW_REQUIRED`로 전환. 구매자 포인트 적립 0건 |
 | AC-ESCROW-PT-003 | 페널티 청구가 즉시 성공하는 건과, 재시도 끝에 나중에 성공하는 건 | 각 청구가 `SUCCEEDED`로 확정됨 | 두 건 모두 확정되는 그 트랜잭션에서 구매자에게 청구액 전액(10,000원)이 `point_transaction`(`PENALTY_COMPENSATION`)으로 적립되고 `user.point_balance`가 갱신됨 |
 | AC-ESCROW-PT-004 | 총액 213,000원 주문의 분쟁 셋 — 사유 `TICKET_NOT_DELIVERED`, `FALSE_ADJACENCY`, `OTHER` | 각각 관리자가 `BUYER_WON`으로 판정 | `TICKET_NOT_DELIVERED`는 같은 트랜잭션에 `cancellation_penalty` 21,300원(`REQUESTED`)이 생기고 판정 응답 `penalty`와 판매자 판정 알림에 그 금액이 실림. `FALSE_ADJACENCY`는 판매 정지(위반 누적에 따른 7일·30일·영구)만 적용되고 `cancellation_penalty` 0건. `OTHER`는 둘 다 0건. `SELLER_WON`은 사유와 무관하게 0건 |
-| AC-ESCROW-PT-005 | 보유 포인트 5,000원인 구매자와 총액 50,000원 매물, 그리고 보유 포인트 60,000원인 구매자와 총액 50,000원 매물 | 각각 `pointsUsed`로 5,000원과 50,000원을 실어 구매를 요청한 뒤, 두 주문 모두 판매자 취소로 환불됨 | 첫 요청은 카드 청구 45,000원(토스 승인 호출 있음), 둘째 요청은 카드 청구 0원(토스 승인 호출 없음, 포인트만으로 확정). 두 주문 모두 환불되면 사용한 포인트(5,000원·50,000원)가 각각 그대로 복원됨 |
+| AC-ESCROW-PT-005 | 보유 포인트 5,000원인 구매자와 총액 50,000원 매물, 그리고 보유 포인트 60,000원인 구매자와 총액 50,000원 매물 | 각각 `pointsUsed`로 5,000원과 50,000원을 실어 구매를 요청한 뒤, 두 주문 모두 판매자 취소로 환불됨 | 첫 요청은 카드 청구 45,000원(토스 승인 호출 있음), 둘째 요청은 카드 청구 0원(토스 승인 호출 없음, 포인트만으로 확정). 두 주문 모두 환불되면 사용한 포인트(5,000원·50,000원)가 각각 그대로 복원됨. 첫 요청의 결제가 아직 확인 중이면 같은 5,000원을 실은 다른 매물 구매는 422 `POINTS_INSUFFICIENT`이고 토스 승인 호출 0회 |
 
 ## 11. 미결 사항
 

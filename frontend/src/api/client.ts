@@ -24,7 +24,7 @@ const errorMessages: Record<string, string> = {
   RESERVATION_EXPIRED: '제안가 결제 예약 시간이 만료되었습니다.',
   PRICE_OFFER_NOT_PAYABLE: '현재 결제할 수 없는 가격제안입니다.',
   PAYMENT_DECLINED: '카드 승인이 거절되었습니다. 결제수단을 확인해주세요.',
-  POINTS_INSUFFICIENT: '사용 가능한 포인트가 변경되었습니다. 잔액을 다시 확인해주세요.',
+  POINTS_INSUFFICIENT: '쓸 수 있는 포인트가 모자랍니다. 결과를 확인 중인 결제에 쓴 포인트는 그 결제가 끝날 때까지 쓸 수 없습니다.',
   AMOUNT_MISMATCH: '결제 금액이 변경되었습니다. 결제 정보를 다시 확인해주세요.',
   // 이 503은 정산 계좌 1원 인증과 카드 등록에서만 나온다(구매는 미확정이면 202다). 화면마다 제 문구로 덮는다.
   PROVIDER_RESULT_UNKNOWN: '처리 결과를 확인하고 있습니다. 같은 내용을 바꾸지 말고 잠시 후 다시 확인해주세요.',

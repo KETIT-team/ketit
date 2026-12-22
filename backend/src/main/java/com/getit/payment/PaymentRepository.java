@@ -125,6 +125,19 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     List<Payment> findIssuedUnsettledBefore(@Param("threshold") Instant threshold, Limit limit);
 
     /**
+     * 아직 끝나지 않은 결제들이 쓰기로 한 포인트({@code ESCROW-PT-005}). 차감은 성공 확정 때 하므로 그때까지는
+     * 잔액에 남아 있다 — 빼고 보지 않으면 같은 포인트로 두 주문을 낸다. {@code ix_payment_buyer}를 탄다.
+     */
+    @Query("""
+            select coalesce(sum(p.pointsUsed), 0) from Payment p
+            where p.buyerId = :buyerId
+              and p.status in (com.getit.payment.PaymentStatus.REQUESTED,
+                               com.getit.payment.PaymentStatus.UNKNOWN,
+                               com.getit.payment.PaymentStatus.REVIEW_REQUIRED)
+            """)
+    int sumPointsOfUnsettled(@Param("buyerId") Long buyerId);
+
+    /**
      * 결제 하나를 배타 잠금으로 읽는다. {@code payment}에는 {@code version}이 없어(ERD §2) 결과를 적는 두 경로가
      * 겹치면 늦게 쓴 쪽이 이긴다 — 읽고-고쳐-쓰는 쪽은 이것으로 읽어 커밋된 결과 위에 낡은 판단을 쓰지 않는다.
      */

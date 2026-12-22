@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -30,6 +31,7 @@ import com.getit.refund.RefundRepository;
 import com.getit.refund.RefundStatus;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -193,7 +195,7 @@ class PointPurchaseFlowTest {
     void listingIsReleasedWhenPointsRunOutBeforeFinalize() throws Exception {
         givePoints(50_000);
         long listing = insertListing();
-        // 선점은 잔액을 확인만 한다. 그 뒤 다른 주문이 같은 포인트를 써 버린 상황이다.
+        // 앱 안에서는 생기지 않는다(선점이 다른 결제의 포인트를 뺀다). 확정이 실패해도 매물이 묶이지 않는지 보려고 만든다.
         willAnswer(invocation -> {
             Object claim = invocation.callRealMethod();
             jdbc.sql("UPDATE `user` SET point_balance = 0 WHERE id = :id").param("id", BUYER).update();
@@ -240,7 +242,80 @@ class PointPurchaseFlowTest {
         assertThat(balance()).isEqualTo(1_000);
     }
 
+    @Test
+    @DisplayName("결과를 확인 중인 결제에 쓴 포인트는 다른 주문에 쓸 수 없고, 나중에 성공으로 확정할 수 있다")
+    void pointsOfUnsettledPaymentAreHeld() throws Exception {
+        givePoints(5_000);
+        given(gateway.confirm(anyString(), eq("pk-lost"), anyString(), anyInt()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.UNKNOWN, null));
+        purchase(insertListing(), "point-held-1", partialPoints("pk-lost")).andExpect(status().isAccepted());
+        long underReview = jdbc.sql("SELECT id FROM payment").query(Long.class).single();
+
+        purchase(insertListing(), "point-held-2", partialPoints("pk-widget"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("POINTS_INSUFFICIENT"));
+
+        verify(gateway, never()).confirm(anyString(), eq("pk-widget"), anyString(), anyInt());
+        assertThat(finalizer.decideByAdmin(underReview, true, Instant.now())).isPresent();
+        assertThat(balance()).isZero();
+    }
+
+    @Test
+    @DisplayName("카드가 거절되면 그 결제에 쓰려던 포인트를 곧바로 다시 쓸 수 있다")
+    void pointsOfDeclinedPaymentAreReleased() throws Exception {
+        givePoints(5_000);
+        given(gateway.confirm(anyString(), eq("pk-declined"), anyString(), anyInt()))
+                .willReturn(new CardPaymentGateway.CardApproval(ProviderOutcome.FAILED, null));
+        purchase(insertListing(), "point-declined", partialPoints("pk-declined"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"));
+
+        purchase(insertListing(), "point-retry", partialPoints("pk-widget")).andExpect(status().isCreated());
+
+        assertThat(balance()).isZero();
+    }
+
+    /** 회원 행을 쥐고 두 구매가 모두 그 앞에 선 것을 본 뒤 놓는다. 스레드 순서와 무관하게 매번 같은 경합이 생긴다. */
+    @Test
+    @DisplayName("같은 포인트로 두 매물을 동시에 사면 하나만 되고, 진 쪽은 카드를 부르지 않는다")
+    void samePointsCannotPayTwoOrdersAtOnce() throws Exception {
+        givePoints(5_000);
+        long first = insertListing();
+        long second = insertListing();
+        List<Integer> statuses = new ArrayList<>();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            List<Future<Integer>> racers = new TransactionTemplate(transactionManager).execute(tx -> {
+                jdbc.sql("SELECT id FROM `user` WHERE id = :id FOR UPDATE")
+                        .param("id", BUYER).query(Long.class).single();
+                List<Future<Integer>> started = List.of(
+                        pool.submit(() -> purchase(first, "point-twice-1", partialPoints("pk-widget"))
+                                .andReturn().getResponse().getStatus()),
+                        pool.submit(() -> purchase(second, "point-twice-2", partialPoints("pk-widget"))
+                                .andReturn().getResponse().getStatus()));
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnUserRow() == 2);
+                return started;
+            });
+            for (Future<Integer> racer : racers) {
+                statuses.add(racer.get(30, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(201, 422);
+        verify(gateway, times(1)).confirm(anyString(), anyString(), anyString(), anyInt());
+        assertThat(balance()).isZero();
+        assertThat(jdbc.sql("SELECT status FROM listing ORDER BY status").query(String.class).list())
+                .containsExactly("AVAILABLE", "SOLD");
+    }
+
     // ---- 도우미 -----------------------------------------------------------
+
+    /** 50,000원 중 5,000원을 포인트로 내는 구매. */
+    private static String partialPoints(String paymentKey) {
+        return """
+                {"paymentKey":"%s","amount":45000,"deliveryMethod":"PIN","expectedUnitPrice":50000,"pointsUsed":5000}
+                """.formatted(paymentKey);
+    }
 
     private ResultActions purchase(long listing, String key, String body) throws Exception {
         return mockMvc.perform(post("/api/listings/" + listing + "/purchase")
