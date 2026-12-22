@@ -18,6 +18,7 @@ import com.getit.settlement.SettlementRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.skyscreamer.jsonassert.JSONAssert;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -367,6 +368,51 @@ class OrderStateApiTest {
     }
 
     @Test
+    @DisplayName("응답을 못 받고 같은 키로 다시 취소해도 환불과 페널티는 하나다 (ESCROW-PT-001)")
+    void cancelIsIdempotent() throws Exception {
+        String first = mockMvc.perform(cancel("cancel-idem", 0, "좌석이 겹쳤습니다."))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String again = mockMvc.perform(cancel("cancel-idem", 0, "좌석이 겹쳤습니다."))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        // 저장한 답은 MySQL JSON 컬럼을 거쳐 필드 순서가 바뀐다. 내용으로 견준다.
+        JSONAssert.assertEquals(first, again, true);
+        assertThat(refundRepository.findAll()).hasSize(1);
+        assertThat(penaltyRepository.findAll()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("보냄·받음을 다시 누르면 409이고 상대에게 알림이 한 번 더 가지 않는다")
+    void repeatedTicketMarksChangeNothing() throws Exception {
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(mark("ticket-sent", sellerToken))
+                    .andExpect(i == 0 ? status().isOk() : status().isConflict());
+        }
+        mockMvc.perform(mark("ticket-received", buyerToken)).andExpect(status().isConflict());
+
+        Order order = orderRepository.findById(orderId).orElseThrow();
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.TICKET_SENT);
+        assertThat(order.getVersion()).isEqualTo(1);
+        assertThat(jdbcClient.sql("SELECT type FROM notification").query(String.class).list())
+                .containsExactly("ORDER_TICKET_SENT");
+    }
+
+    @Test
+    @DisplayName("거래 당사자가 아니거나 상대편이면 주문을 움직일 수 없다 (ACC-AUTH-004)")
+    void onlyTheRightPartyMovesTheOrder() throws Exception {
+        mockMvc.perform(mark("ticket-received", sellerToken)).andExpect(status().isForbidden());
+        for (String action : java.util.List.of("ticket-sent", "ticket-received", "confirm", "cancel")) {
+            mockMvc.perform(post("/api/orders/" + orderId + "/" + action)
+                            .header("Authorization", "Bearer " + outsiderToken)
+                            .header("Idempotency-Key", "outsider-" + action)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(action.equals("cancel") ? "{\"version\":0,\"reason\":\"x\"}" : "{\"version\":0}"))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
+    }
+
+    @Test
     @DisplayName("티켓 전송 이후에는 취소할 수 없다")
     void cannotCancelAfterTicketSent() throws Exception {
         jdbcClient.sql("UPDATE `order` SET status = 'TICKET_SENT', version = 1 WHERE id = :id")
@@ -415,6 +461,13 @@ class OrderStateApiTest {
     }
 
     // ---- 도우미 -----------------------------------------------------------
+
+    private MockHttpServletRequestBuilder mark(String action, String token) {
+        return post("/api/orders/" + orderId + "/" + action)
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":0}");
+    }
 
     private MockHttpServletRequestBuilder confirm(String key, int version) {
         return post("/api/orders/" + orderId + "/confirm")

@@ -608,6 +608,31 @@ class PurchaseApiTest {
         assertThat(listingStatus(other)).isEqualTo("AVAILABLE");
     }
 
+    /** 요청 식별자는 클라이언트가 만든 값이라 남의 것과 겹칠 수 있다. 겹쳐도 남의 결제 상태를 보여 주지 않는다. */
+    @Test
+    @DisplayName("다른 회원이 쓴 키로 구매하면 그 결제를 보여 주지 않고 409다")
+    void keyOfAnotherBuyerIsNotReplayed() throws Exception {
+        confirmSucceeds();
+        String key = UUID.randomUUID().toString();
+        String payload = body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null);
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated());
+        insertUser(6020L, "stranger@getit.test", "남", 0);
+
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + tokenService.issueAccessToken(6020L, Role.USER))
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"))
+                .andExpect(jsonPath("$.paymentId").doesNotExist());
+    }
+
     // ---- 제안가 결제 -------------------------------------------------------
 
     @Test

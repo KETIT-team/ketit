@@ -209,6 +209,7 @@ class OfferApiTest {
         long d = offer(D, NEGOTIABLE, 60000);
 
         mvc.perform(accept(B, b, 0)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PRICE_OFFER_ACCESS_FORBIDDEN"));
+        mvc.perform(action(C, b, "reject")).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PRICE_OFFER_ACCESS_FORBIDDEN"));
         mvc.perform(accept(SELLER, b, 3)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         mvc.perform(action(SELLER, b, "accept").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
         mvc.perform(action(SELLER, b, "accept").contentType(MediaType.APPLICATION_JSON).content("{\"listingVersion\":-1}")).andExpect(status().isUnprocessableContent());

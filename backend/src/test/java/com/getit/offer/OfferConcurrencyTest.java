@@ -170,6 +170,35 @@ class OfferConcurrencyTest {
         assertThat(offerStatus(c)).isEqualTo("REJECTED");
     }
 
+    /** 같은 구매자가 제안을 두 번 눌러도 대기 중인 제안은 하나다(OFFER-OFFER-007). 매물 행을 쥐고 둘 다 기다리게 한 뒤 놓는다. */
+    @Test
+    void concurrentCreatesLeaveOnePendingOffer() throws Exception {
+        var body = JsonMapper.builder().build().readTree("{\"listingId\":" + LISTING + ",\"offeredPrice\":70000}");
+        List<Object> results = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            List<Future<Object>> started = tx().execute(status -> {
+                jdbc.sql("SELECT id FROM listing WHERE id = :id FOR UPDATE").param("id", LISTING).query(Long.class).single();
+                Callable<Object> create = () -> {
+                    try {
+                        return offers.create(B, body, Instant.now());
+                    } catch (ApiException e) {
+                        return e;
+                    }
+                };
+                List<Future<Object>> both = List.of(pool.submit(create), pool.submit(create));
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnListing() == 2);
+                return both;
+            });
+            for (Future<Object> future : started) {
+                results.add(future.get(20, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(count(results, OfferResponses.Offer.class)).isEqualTo(1);
+        assertThat(conflicts(results, "OFFER_ALREADY_PENDING")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM price_offer").query(Integer.class).single()).isEqualTo(1);
+    }
+
     /**
      * 제안가 결제가 거절돼 매물이 풀리면 그 제안은 끝난 것이다(OFFER-RESV-007). 살아 있으면 같은 구매자가 더 비싼 제안을
      * 새로 수락받은 뒤 옛 제안가로 결제할 수 있다.
