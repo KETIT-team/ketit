@@ -128,4 +128,4 @@ SMS(솔라피)와 웹 푸시(VAPID) 둘 다 같은 패턴이다 — 필요한 �
 
 ## 테스트
 
-1,282개 테스트, 126개 클래스, 실패 0건이 이 브랜치의 기준선이다(`cleanTest test`, 2026-12-21, 2차 점검 수정 후). Docker Desktop이 뜬 macOS에서 3분 7초가 걸렸고, GitHub Actions ubuntu 러너에서는 develop 기준 6분 13초였다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.
+1,346개 테스트, 128개 클래스, 실패 0건이 이 브랜치의 기준선이다(2026-12-22, 관리자 확인 목록 추가 후). Docker Desktop이 뜬 macOS에서 한 번에 돌리면(`cleanTest test`) 1,336개일 때 3분 31초, CI처럼 세 묶음(`-PtestGroup`)으로 나눠 동시에 돌리면 약 2분 40초가 걸렸고, GitHub Actions ubuntu 러너에서는 develop 기준 6분 13초였다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.

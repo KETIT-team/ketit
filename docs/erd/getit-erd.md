@@ -2,7 +2,7 @@
 
 > 파생 원본: `docs/superpowers/specs/2026-08-25-getit-design.md` (§§1–15, 특히 §10 테이블·§11 상태머신)
 > 제공자 계약: `docs/integrations/ssafy-card-payment-contract.md` (VERDICT: PASS, 2026-08-26)
-> 요구사항: `docs/requirements/automatic-purchase-requirements.md` (동결된 46개 `AP-*` ID)
+> 요구사항: `docs/requirements/automatic-purchase-requirements.md` (`AP-*` ID 51개)
 > 작성일: 2026-08-26 · 상태: 동결(freeze). 이 문서의 엔터티·컬럼·제약 이름은 API 명세와 시퀀스 다이어그램이 참조하는 유일한 정본이다.
 
 **이 문서는 GETIT 플랫폼 스키마 전체의 단일 정본이다.** 자동구매 영역이 가장 먼저 작성되어 그 부분이 문서의 뼈대를 이루지만, 계정·공연 카탈로그·매물·검색·채팅·주문 API 명세가 선언한 컬럼과 테이블도 여기에 합쳐 두며, 각 영역 문서는 이 문서를 참조할 뿐 자기 스키마를 따로 정의하지 않는다.
@@ -63,7 +63,7 @@
 | `idempotency_record` | HTTP 멱등키 범위와 재생용 원 응답 | API 필터 | 금융 변경 API의 재요청을 원 응답 재생 또는 409로 확정한다 |
 | `phone_verification` | 휴대전화 인증 코드 원문·목적·만료·조회 횟수 | 계정 서비스 | `account-api.md` §1.7이 선언. 자동구매는 `user.phone_number`의 인증 여부만 소비한다 |
 | `user_session` | 리프레시 토큰 해시·만료·폐기 시각 | 계정 서비스 | `account-api.md` §1.7이 선언. 자동구매 흐름은 이 테이블을 읽지 않는다 |
-| `performance_sync_run` | KOPIS 주간 적재 실행 1회의 통계와 실패 목록 | 적재 배치 | `performance-catalog-api.md` §1.3이 선언. 자동구매 경로에서 읽지 않는다 |
+| `performance_sync_run` | KOPIS 야간 적재 실행 1회의 통계와 실패 목록 | 적재 배치 | `performance-catalog-api.md` §1.3이 선언. 자동구매 경로에서 읽지 않는다 |
 | `chat_room` | 매물 × 구매자 하나의 대화방 | 구매자·판매자 | 공유 계약 §3이 선언. 주문 생성 트랜잭션이 방을 만들면서 `order_id`를 함께 채우며, `price_offer`와는 아무 연결이 없다(2026-09-01 개정) |
 | `chat_message` | 방 안의 텍스트·이미지 메시지 1건 | 발신 참여자 | 공유 계약 §3이 선언. 수정·삭제가 없어 `version`·`updated_at`이 없다 |
 | `chat_message_image` | 이미지 메시지의 파일 메타데이터 | 발신 참여자 | 공유 계약 §3이 선언. 파일은 앱 서버 로컬 디스크, DB에는 경로·원본명·MIME·크기만 남는다 |
@@ -1518,7 +1518,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 
 ## 6. 요구사항 추적
 
-동결된 46개 ID가 이 ERD의 어디에 실리는지 요약한다. ID의 규범 문장은 요구사항 정의서가 원본이다.
+`AP-*` ID가 이 ERD의 어디에 실리는지 요약한다. ID의 규범 문장은 요구사항 정의서가 원본이다.
 
 | 요구사항 | 지지하는 엔터티·컬럼·제약 |
 |---|---|

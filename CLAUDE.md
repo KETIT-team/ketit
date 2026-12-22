@@ -31,7 +31,7 @@ tmp/          로컬 임시 작업 산출물. Git 추적 제외 — 검색·grep
 
 | 경로 | 다루는 것 |
 |---|---|
-| `backend/CLAUDE.md` | 실행 명령, 패키지 구조, 트랜잭션 규약, 테스트 실행 방법(배포 서버에서 돈다) |
+| `backend/CLAUDE.md` | 실행 명령, 패키지 구조, 트랜잭션 규약, 테스트 실행 방법(로컬 Docker) |
 | `frontend/CLAUDE.md` | 실행 명령, 화면 구조, 공유 컴포넌트, 디자인 규칙 |
 
 AI 전용 디렉터리는 없고 앞으로도 만들 계획이 없다. 모델 호출은 백엔드 도메인 패키지 안에 들어 있다 — 검색 챗봇은 `com.getit.search.OpenAiSearchClient`, 티켓 OCR은 `com.getit.listing.ocr.OpenAiTicketReader`이고, 둘 다 SSAFY GMS 프록시를 거친 OpenAI Responses API를 쓴다(키 형식 `S15P22B105-<uuid>`, 기본 모델 `gpt-5.4-mini`). 키가 없으면 챗봇은 원문 전체를 검색어로 쓰는 대체 경로로 물러난다. 설정의 정본은 `backend/.env.example`이다.
