@@ -247,7 +247,9 @@ abstract class NotificationLatencyComparisonTest implements PerfPushSenderMock {
                 jdbc.sql("""
                         INSERT INTO push_subscription(user_id,endpoint,p256dh,auth,created_at)
                         VALUES(:id,:endpoint,'p256dh-value','auth-value',UTC_TIMESTAMP(6))
-                        """).param("id", id).param("endpoint", "https://push.test/endpoint/" + id).update();
+                        """).param("id", id)
+                        // 허용된 푸시 서비스 주소여야 발송기까지 간다. 발송기는 목이라 밖으로 나가지 않는다.
+                        .param("endpoint", "https://fcm.googleapis.com/fcm/send/perf-" + id).update();
             }
         }
         jdbc.sql("""
