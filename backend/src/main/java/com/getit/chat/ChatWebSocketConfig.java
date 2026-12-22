@@ -50,8 +50,8 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
         // 서버 하트비트. 없으면 서버가 CONNECTED에 0,0으로 답해 클라이언트(stompjs 기본 10초)의
-        // 하트비트 제안이 꺼진다. 그러면 와이파이가 끊긴 반쯤 죽은 연결이 nginx proxy_read_timeout
-        // (1시간)까지 남고, ChatRoomPresenceRegistry가 그 회원을 "방을 보고 있음"으로 둬서 채팅 푸시를
+        // 하트비트 제안이 꺼진다. 그러면 와이파이가 끊긴 반쯤 죽은 연결이 앞단 프록시의 읽기 제한
+        // 시간까지 남고, ChatRoomPresenceRegistry가 그 회원을 "방을 보고 있음"으로 둬서 채팅 푸시를
         // 보내지 않는다. 10초 주기면 30초 안에 끊긴 세션이 정리된다.
         registry.enableSimpleBroker("/sub")
                 .setHeartbeatValue(new long[] {heartbeat.toMillis(), heartbeat.toMillis()})

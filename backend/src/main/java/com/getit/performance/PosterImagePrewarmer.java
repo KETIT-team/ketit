@@ -25,8 +25,8 @@ public class PosterImagePrewarmer {
             initialDelayString = "${getit.poster.prewarm-initial-delay:PT5S}",
             fixedDelayString = "${getit.poster.prewarm-interval:PT6H}")
     public void schedulePrewarm() {
-        // Spring 기본 스케줄러는 한 스레드다. 14MB 원본 다운로드가 결제 대사·매물 만료를
-        // 막지 않도록 작업만 가상 스레드에 넘기고 즉시 반환한다.
+        // 스케줄러 스레드(8개)는 결제 대사·매물 만료와 나눠 쓴다. 14MB 원본 다운로드로 오래 붙잡지
+        // 않도록 작업만 가상 스레드에 넘기고 즉시 반환한다.
         if (!running.compareAndSet(false, true)) return;
         Thread.startVirtualThread(() -> {
             try {

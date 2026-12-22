@@ -45,7 +45,7 @@ public class SynopsisEmbeddingJob {
             initialDelayString = "${getit.search.synopsis-embedding.initial-delay:PT30S}",
             fixedDelayString = "${getit.search.synopsis-embedding.interval:PT10M}")
     public void schedule() {
-        // 스케줄러는 한 스레드이고 결제 대사·매물 만료가 같이 쓴다. 호출 수십 번을 여기서 기다리지 않는다.
+        // 스케줄러 스레드(8개)는 결제 대사·매물 만료와 나눠 쓴다. 호출 수십 번을 여기서 기다리지 않는다.
         if (!running.compareAndSet(false, true)) return;
         Thread.startVirtualThread(() -> {
             try {

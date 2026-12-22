@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/admin/performance-sync-runs")
-@Tag(name = "공연 적재 관리", description = "KOPIS 주간 적재 실행 기록 조회 API")
+@Tag(name = "공연 적재 관리", description = "KOPIS 야간 적재 실행 기록 조회 API")
 @SecurityRequirement(name = "bearerAuth")
 public class PerformanceSyncRunController {
 
