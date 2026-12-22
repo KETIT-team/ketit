@@ -1,6 +1,7 @@
 package com.getit.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -10,7 +11,10 @@ import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.jayway.jsonpath.JsonPath;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,6 +28,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 리뷰 계약. 정본은 docs/api/account-api.md §5와 {@code ACC-REV-001~006}·{@code ACC-VIBE-001}이다.
@@ -54,6 +59,9 @@ class ReviewApiTest {
 
     @Autowired
     private JwtTokenService tokenService;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private String buyerToken;
     private String otherBuyerToken;
@@ -168,6 +176,34 @@ class ReviewApiTest {
         // 50 + 5 + 5 = 60. 하나라도 유실되면 55다.
         assertThat(vibeOf(SELLER)).isEqualTo(60);
         assertThat(reviewScoreOf(SELLER)).isEqualTo("5.00");
+    }
+
+    @Test
+    @DisplayName("동시에 달린 두 리뷰의 점수가 평균에 모두 들어간다 (AC-ACC-REV-005)")
+    void concurrentReviewsAreBothCountedInAverage() throws Exception {
+        long firstOrder = insertOrder(BUYER, "CONFIRMED");
+        long secondOrder = insertOrder(OTHER_BUYER, "CONFIRMED");
+
+        // 판매자 행을 붙잡아 두 요청을 모두 잠금 앞에 세운다. 잠금 전 조회에서 스냅숏이 고정되면
+        // 나중에 풀려난 쪽이 앞 리뷰를 보지 못하고 자기 점수만으로 평균을 낸다.
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var requests = transactionTemplate.execute(status -> {
+                jdbcClient.sql("SELECT id FROM `user` WHERE id = :id FOR UPDATE")
+                        .param("id", SELLER).query(Long.class).single();
+                var first = pool.submit(() -> mockMvc.perform(write(buyerToken, firstOrder, 5, null))
+                        .andReturn().getResponse().getStatus());
+                var second = pool.submit(() -> mockMvc.perform(write(otherBuyerToken, secondOrder, 1, null))
+                        .andReturn().getResponse().getStatus());
+                await().atMost(Duration.ofSeconds(15)).until(() -> waitingOnUser() == 2);
+                return List.of(first, second);
+            });
+            for (var request : requests) {
+                assertThat(request.get(20, TimeUnit.SECONDS)).isEqualTo(201);
+            }
+        }
+
+        // (5 + 1) / 2 = 3.00. 한쪽만 세면 5.00이나 1.00이다.
+        assertThat(reviewScoreOf(SELLER)).isEqualTo("3.00");
     }
 
     @Test
@@ -399,6 +435,17 @@ class ReviewApiTest {
                 """).param("payment", paymentId).param("listing", listingId)
                 .param("buyer", buyerId).param("status", status).update();
         return jdbcClient.sql("SELECT MAX(id) FROM `order`").query(Long.class).single();
+    }
+
+    /** `user` 행 잠금을 기다리는 트랜잭션 수. */
+    private int waitingOnUser() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_NAME = 'user'
+                        """).query(Integer.class).single();
     }
 
     private void setVibe(long userId, int vibe) {
