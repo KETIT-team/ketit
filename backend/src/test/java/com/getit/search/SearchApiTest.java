@@ -361,6 +361,18 @@ class SearchApiTest {
                 "sellerAttestedAdjacent", "delivery", "unitPrice", "faceValue", "negotiable", "status", "version", "createdAt");
     }
 
+    /** 매물은 지하(-10층)부터 등록된다(LIST-REG-008). 필터가 보여 준 층은 그대로 골라져야 한다. */
+    @Test
+    void basementFloorOfferedAsOptionCanBeSelected() throws Exception {
+        listing(1, 56002, 30000); listing(2, 56002, 30000);
+        jdbc.sql("UPDATE listing SET floor = -1 WHERE id = 1").update();
+        mvc.perform(get("/api/search/filter-options")).andExpect(status().isOk())
+                .andExpect(values("/options/floors", "value", -1, 1))
+                .andExpect(jsonPath("$.options.floors[0].label").value("지하 1층 (B1)"));
+        mvc.perform(get("/api/search/listings").param("floors", "-1")).andExpect(status().isOk())
+                .andExpect(values("/items", "listingId", 1));
+    }
+
     @ParameterizedTest
     @CsvSource({"price,100", "maxPrice,100", "rowNo,1", "performanceId,1", "cursor,invalid"})
     void malformedSearchIs400(String key, String value) throws Exception {
@@ -370,7 +382,7 @@ class SearchApiTest {
 
     @ParameterizedTest
     @CsvSource({"limit,101", "limit,0", "limit,abc", "sort,PRICE_DESC", "time,NIGHT", "seatTypes,OTHER", "deliveryMethods,DELIVERY",
-            "maxFrontNumber,0", "quantity,-1", "floors,0", "dateFrom,2026-02-30", "adjacentOnly,1",
+            "maxFrontNumber,0", "quantity,-1", "floors,-11", "floors,100", "dateFrom,2026-02-30", "adjacentOnly,1",
             // 스키마에 있는 필드의 정수 아닌 값. 같은 필드가 값에 따라 400/422로 갈리던 결함(BE1 #8)
             "quantity,abc", "floors,1.5", "maxFrontNumber,no"})
     void invalidValueIs422(String key, String value) throws Exception {

@@ -98,7 +98,7 @@ public class SearchService {
                 b.qualifier(), (String) b.value(), ("RESERVED".equals(b.qualifier()) ? "지정석 " : "") + b.value(), b.count())).toList());
         if (!resolved.filters().standingOnly()) {
             options.put("floors", buckets.get(Facet.FLOOR).stream()
-                    .map(b -> new Option(b.value(), b.value() + "층 (" + b.value() + "F)", b.count())).toList());
+                    .map(b -> floorOption((Integer) b.value(), b.count())).toList());
         }
         options.put("zones", buckets.get(Facet.ZONE).stream().map(b -> new Option(b.value(), b.value().toString(), b.count())).toList());
         options.put("quantities", buckets.get(Facet.QUANTITY).stream().map(b -> new Option(b.value(), b.value() + "매", b.count())).toList());
@@ -195,5 +195,14 @@ public class SearchService {
     }
 
     private record Resolved(SearchFilters filters, Map<Facet, List<Bucket>> buckets, List<ClearedSelection> cleared) {
+    }
+
+    private static Option floorOption(int floor, long count) {
+        return new Option(floor, floorLabel(floor) + (floor < 0 ? " (B" + -floor + ")" : " (" + floor + "F)"), count);
+    }
+
+    /** 지하는 음수로 저장한다({@code LIST-REG-008}). 화면에는 티켓에 적힌 대로 "지하 1층"으로 보인다. */
+    static String floorLabel(int floor) {
+        return floor < 0 ? "지하 " + -floor + "층" : floor + "층";
     }
 }

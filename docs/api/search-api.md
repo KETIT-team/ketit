@@ -169,7 +169,7 @@ DUTCH 매물의 유효단가는 페이지마다 다시 계산되므로, 페이�
 | `time` | enum | N | `MORNING` \| `AFTERNOON` \| `EVENING` |
 | `seatTypes` | 콤마 목록 | N | `RESERVED` \| `STANDING` |
 | `seatGrades` | 콤마 목록 | N | 각 30자 이하 문자열. 값 존재 여부는 옵션 집계가 보장한다 |
-| `floors` | 콤마 목록(정수) | N | 1 이상 정수 |
+| `floors` | 콤마 목록(정수) | N | -10~99 정수. 지하는 음수다(`LIST-REG-008`) |
 | `zones` | 콤마 목록 | N | 각 30자 이하 문자열 |
 | `maxFrontNumber` | 정수 | N | 1 이상 |
 | `quantity` | 정수 | N | 1 이상 |
@@ -487,7 +487,7 @@ Structured Outputs로 강제하는 스키마는 아래 열아홉 키로 **고정
 | `time` | `string` \| `null` | `MORNING` \| `AFTERNOON` \| `EVENING` | 공연 일시 |
 | `seatTypes` | `string[]` | `RESERVED` \| `STANDING` | 좌석유형+등급 |
 | `seatGrades` | `string[]` | 각 1–30자 | 좌석유형+등급 |
-| `floors` | `integer[]` | 각 1 이상 | 층 |
+| `floors` | `integer[]` | 각 -10~99 | 층. 지하는 음수 |
 | `zones` | `string[]` | 각 1–30자 | 구역 |
 | `maxFrontNumber` | `integer` \| `null` | 1 이상 | 앞번호 상한 |
 | `quantity` | `integer` \| `null` | 1 이상 | 수량 |

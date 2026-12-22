@@ -18,6 +18,7 @@ import { ErrorState, FieldErrors, LoadingState } from '../features/common/AsyncS
 import ChoiceChips from '../features/common/ChoiceChips'
 import { chipClass } from '../features/common/choiceChipStyles'
 import { formatSeoul, recordAt } from '../features/common/datetime'
+import { floorLabel } from '../features/common/floorLabel'
 import OptionPicker from '../features/common/OptionPicker'
 import PickerField from '../features/common/PickerField'
 import TextField from '../features/common/TextField'
@@ -96,9 +97,12 @@ function frontNumberSummary(min: string, max: string) {
 
 /** 같은 요약의 층 판. 하한·상한이 같으면 `2~2층`이 아니라 `2층`으로 적는다. */
 function floorRangeSummary(min: string, max: string) {
-  if (min && max) return min === max ? `${min}층` : `${min}~${max}층`
-  if (min) return `${min}층 이상`
-  if (max) return `${max}층 이하`
+  if (min && max) {
+    if (min === max) return floorLabel(min)
+    return Number(min) < 0 ? `${floorLabel(min)}~${floorLabel(max)}` : `${min}~${max}층`
+  }
+  if (min) return `${floorLabel(min)} 이상`
+  if (max) return `${floorLabel(max)} 이하`
   return ''
 }
 
@@ -118,7 +122,7 @@ function seatSummary(listing: ListingDetail) {
   return [
     sessionTime(listing.sessionStartsAt),
     listing.seatGrade,
-    listing.seatType === 'RESERVED' && listing.floor !== null ? `${listing.floor}층` : '',
+    listing.seatType === 'RESERVED' && listing.floor !== null ? floorLabel(listing.floor) : '',
     `${listing.quantity}매`,
   ].filter(Boolean).join(' · ')
 }

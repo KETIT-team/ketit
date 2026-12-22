@@ -25,7 +25,8 @@ import ChoiceChips from '../common/ChoiceChips'
 import { chipClass } from '../common/choiceChipStyles'
 import PickerField from '../common/PickerField'
 import { DatePicker, DutchPreview, FloorStepper, GradePicker, Label, NumberCells, Question, SaleTypeTiles, ShowCard, StepBar, Stepper, TimePicker, ToggleChip } from './sellControls'
-import { dateLabel, fieldClass, floorLabel, intervalLabel, sessionLabel } from './sellControlUtils'
+import { floorLabel } from '../common/floorLabel'
+import { dateLabel, fieldClass, intervalLabel, sessionLabel } from './sellControlUtils'
 
 /** 배송은 제공하지 않는다(2026-09-18 결정). 전달은 당사자가 PIN·현장·직접 협의로 알아서 한다. 옛 매물이 SHIPPING을 갖고 있으면 그 칩만 읽기용으로 보인다. */
 const deliveryOptions = [['PIN', '모바일 PIN'], ['ONSITE', '현장 전달'], ['OTHER', '직접 협의']] as const
