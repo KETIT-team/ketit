@@ -31,6 +31,12 @@ public class SettlementScheduler {
     /** 미확정으로 적힌 뒤 이만큼 지난 건부터 대사한다. 늦게 도착하는 응답을 먼저 기다린다. */
     private static final Duration UNKNOWN_GRACE = Duration.ofMinutes(1);
 
+    /**
+     * 이체를 보낸 뒤 이만큼 지나도 결과가 없으면 끊긴 것으로 본다. 정상 응답을 기다리는 이체도 같은
+     * 모양이라, 제공자 호출 제한 시간(연결 5초·응답 15초)보다 훨씬 길어야 한다.
+     */
+    private static final Duration STARTED_UNSETTLED_GRACE = Duration.ofMinutes(5);
+
     private final SettlementRepository settlementRepository;
     private final SettlementExecutor executor;
 
@@ -49,6 +55,43 @@ public class SettlementScheduler {
             } catch (RuntimeException e) {
                 // 한 건이 터져도 나머지를 계속한다. 다음 주기에 다시 집힌다.
                 log.warn("정산 이체에 실패했다. settlement={}", settlement.getId(), e);
+            }
+        }
+    }
+
+    /**
+     * 이체를 보낸 직후 서버가 죽어 결과를 적지 못한 정산을 대사로 넘긴다({@code AP-ORDER-008}).
+     *
+     * <p>{@link #reconcileUnknown}은 {@code UNKNOWN}만 보는데, 서버가 죽으면 {@code UNKNOWN}으로 적을
+     * 틈도 없다. 여기서 옮겨 주지 않으면 아무도 다시 보지 않는다.
+     */
+    @Scheduled(fixedDelayString = "${getit.scheduling.settlement-interrupted-interval:PT1M}")
+    public void reconcileStartedUnsettled() {
+        Instant startedBefore = Instant.now().minus(STARTED_UNSETTLED_GRACE);
+        for (Settlement settlement :
+                settlementRepository.findStartedUnsettledBefore(startedBefore, Limit.of(BATCH))) {
+            try {
+                log.warn("이체를 보내고 결과를 적지 못한 정산을 대사로 넘긴다. settlement={}", settlement.getId());
+                executor.markInterrupted(settlement.getId(), startedBefore);
+            } catch (RuntimeException e) {
+                log.warn("정산 미확정 전환에 실패했다. settlement={}", settlement.getId(), e);
+            }
+        }
+    }
+
+    /**
+     * 실패한 정산을 다시 보낼 때가 됐는지 본다({@code AP-ORDER-008}). 다시 연 건은 같은 주기의 다음
+     * {@link #transferDue}가 새 작업으로 보낸다.
+     */
+    @Scheduled(fixedDelayString = "${getit.scheduling.settlement-retry-interval:PT1M}")
+    public void retryFailed() {
+        Instant now = Instant.now();
+        for (Settlement settlement : settlementRepository.findRetryable(
+                now.minus(SettlementPolicy.RETRY_BACKOFF_BASE), SettlementPolicy.SELLER_FIXABLE_CODES, BATCH)) {
+            try {
+                executor.retryIfDue(settlement.getId(), now);
+            } catch (RuntimeException e) {
+                log.warn("실패한 정산을 다시 열지 못했다. settlement={}", settlement.getId(), e);
             }
         }
     }

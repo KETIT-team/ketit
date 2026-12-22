@@ -80,4 +80,22 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
     int deleteIfUnchanged(@Param("id") Long id, @Param("nextAttemptAt") Instant nextAttemptAt,
             @Param("attemptCount") int attemptCount, @Param("title") String title,
             @Param("body") String body, @Param("path") String path);
+
+    /**
+     * 전송 방식이 {@code db}일 때 발송 결과를 적으려고 다시 잡는다. 읽은 뒤 바뀌지 않은 줄만 잠가
+     * 돌려준다 — 비교 기준은 {@link #deleteIfUnchanged}와 같다. 보내는 동안 같은 채팅방의 새 메시지로
+     * 내용이 바뀌었으면({@link #refreshContent}) 비어 있고, 그 줄은 다음 주기에 새 내용으로 나간다.
+     */
+    @Query(value = """
+            SELECT * FROM notification_delivery
+             WHERE id = :id AND next_attempt_at = :nextAttemptAt
+               AND attempt_count = :attemptCount AND abandoned_at IS NULL
+               AND CAST(title AS BINARY) = CAST(:title AS BINARY)
+               AND CAST(body AS BINARY) = CAST(:body AS BINARY)
+               AND CAST(path AS BINARY) <=> CAST(:path AS BINARY)
+             FOR UPDATE
+            """, nativeQuery = true)
+    Optional<NotificationDelivery> findUnchangedForUpdate(@Param("id") Long id,
+            @Param("nextAttemptAt") Instant nextAttemptAt, @Param("attemptCount") int attemptCount,
+            @Param("title") String title, @Param("body") String body, @Param("path") String path);
 }

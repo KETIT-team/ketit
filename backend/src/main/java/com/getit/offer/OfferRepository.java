@@ -33,7 +33,8 @@ class OfferRepository {
     Optional<Listing> listing(long id) { return listing("id = :id", id, false); }
     Optional<Listing> lockListing(long id) { return listing("id = :id", id, true); }
     Optional<Listing> lockListingForOffer(long offerId) {
-        // 외부 쿼리의 listing 행만 잠근다. 먼저 제안을 읽어 RR 스냅샷을 만드는 것을 피한다.
+        // 외부 쿼리의 listing 행만 잠근다. 안쪽 조회는 잠금 없는 읽기라, 기본 격리 수준이면 여기서 스냅숏이
+        // 고정된다. 잠금을 기다린 뒤 다른 제안까지 읽어야 하는 수락은 READ_COMMITTED로 연다(OfferService.accept).
         return listing("id = (SELECT listing_id FROM price_offer WHERE id = :id)", offerId, true);
     }
 
@@ -128,17 +129,17 @@ class OfferRepository {
     }
 
     /**
-     * 예약 창이 끝났는데 매물이 이미 다른 경로로 예약을 벗어난 {@code ACCEPTED} 제안. 제안가 결제가
-     * 실패로 확정돼 매물이 {@code AVAILABLE}로 복귀한 경우(OFFER-RESV-007)가 여기 잡힌다.
-     * {@code PAYMENT_PENDING}은 대사 결말을 기다리므로 건드리지 않는다.
+     * 매물이 이미 다른 경로로 예약을 벗어난 {@code ACCEPTED} 제안. 제안가 결제가 실패로 확정돼 매물이
+     * {@code AVAILABLE}로 복귀한 경우(OFFER-RESV-007)가 여기 잡힌다. 수락과 예약, 결제 확정과 {@code PAID}는
+     * 각각 한 트랜잭션이라 정상 제안은 잡히지 않는다. {@code PAYMENT_PENDING}은 대사 결말을 기다리므로
+     * 건드리지 않는다.
      */
-    List<Long> orphanedAcceptedOffers(Instant now, int limit) {
+    List<Long> orphanedAcceptedOffers(int limit) {
         return jdbc.sql("""
                 SELECT o.id FROM price_offer o JOIN listing l ON l.id = o.listing_id
-                WHERE o.status = 'ACCEPTED' AND o.expires_at <= :now
-                  AND l.status NOT IN ('RESERVED', 'PAYMENT_PENDING')
+                WHERE o.status = 'ACCEPTED' AND l.status NOT IN ('RESERVED', 'PAYMENT_PENDING')
                 ORDER BY o.expires_at, o.id LIMIT :limit
-                """).param("now", Utc.toDb(now)).param("limit", limit).query(Long.class).list();
+                """).param("limit", limit).query(Long.class).list();
     }
 
     String listingStatus(long listingId) {

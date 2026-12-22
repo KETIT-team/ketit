@@ -117,7 +117,7 @@ class PushConsumerTest {
     @Test
     @DisplayName("보낸 뒤 ACK한다")
     void sendsThenAcks() {
-        subscribe("https://push.example/ok");
+        subscribe("https://fcm.googleapis.com/fcm/send/ok");
         when(sender.send(any(), anyString())).thenReturn(201);
 
         publish(message(UUID.randomUUID().toString()));
@@ -142,7 +142,7 @@ class PushConsumerTest {
     @Test
     @DisplayName("일시 실패는 같은 키로 아웃박스에 되돌리고 ACK한다")
     void transientFailureReturnsToOutbox() {
-        subscribe("https://push.example/down");
+        subscribe("https://fcm.googleapis.com/fcm/send/down");
         when(sender.send(any(), anyString())).thenReturn(503);
         String key = UUID.randomUUID().toString();
 
@@ -158,7 +158,7 @@ class PushConsumerTest {
     @Test
     @DisplayName("410이면 구독을 지우고(ACC-PUSH-002) ACK한다")
     void goneSubscriptionDeletedAndAcked() {
-        subscribe("https://push.example/gone");
+        subscribe("https://fcm.googleapis.com/fcm/send/gone");
         when(sender.send(any(), anyString())).thenReturn(410);
 
         publish(message(UUID.randomUUID().toString()));
@@ -187,7 +187,7 @@ class PushConsumerTest {
     @Test
     @DisplayName("DB가 배달 한도보다 오래 끊겨도 DLQ로 보내지 않고, 돌아오면 보낸다")
     void dbOutageLongerThanDeliveryLimitIsNotDeadLettered() {
-        subscribe("https://push.example/db-down");
+        subscribe("https://fcm.googleapis.com/fcm/send/db-down");
         when(sender.send(any(), anyString())).thenReturn(201);
         // 배달 한도 3을 넘는 6번 동안 DB 연결을 못 얻는다. 리포지터리는 인터페이스라 callRealMethod가
         // 안 되므로, 마지막 실패에서 스텁을 지워 이후 호출이 진짜 빈으로 가게 한다.

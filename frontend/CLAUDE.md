@@ -38,7 +38,7 @@ src/test/       vitest setup
 public/sw.js    웹 푸시 서비스워커
 ```
 
-`features/`는 `account admin-disputes agents chat common disputes home-dutch market my notifications offers points profile reverse reviews search sell ticket trade`다. **`README.md`가 있는 기능은 그게 그 기능의 지침이다** — `admin-disputes` `chat` `home-dutch` `offers` `points` `profile` `reviews`, 그리고 `common/MOBILE_UI.md`·`common/FileAttachment.md`.
+`features/`는 `account admin-disputes admin-review agents chat common disputes home-dutch market my notifications offers points profile reverse reviews search sell ticket trade`다. **`README.md`가 있는 기능은 그게 그 기능의 지침이다** — `admin-disputes` `admin-review` `chat` `home-dutch` `offers` `points` `profile` `reviews`, 그리고 `common/MOBILE_UI.md`·`common/FileAttachment.md`.
 
 **daisyUI 5를 쓰지만 `dock` 하나만 켜 두었다.** 하단 탭의 고정 위치·safe-area 높이·균등 분배·활성 밑줄이 그 컴포넌트 CSS에 있다. 기본 테마는 끄고 색은 `index.css`에서 daisyUI 변수에 우리 토큰을 연결했다 — 전체를 켜면 쓰지 않는 CSS가 78kB 들어온다.
 
@@ -88,6 +88,7 @@ public/sw.js    웹 푸시 서비스워커
 | 검색 `/search` | 헤더 돋보기 | 헤더 `티켓 검색` · 헤더 검색창(xl 이상) · 푸터 · 공연 상세의 `이 공연 티켓 찾기` · 챗봇 화면 |
 | 알림 `/notifications` | 헤더 종 | 헤더 종 |
 | **운영 관리** `/admin/disputes` | `ADMIN`만 본다. MY 홈 프로필 카드 바로 아래 한 줄(2026-09-28, S15P21B105-399). 헤더는 좁고 하단 탭 다섯은 모든 사용자의 것이라 탭을 늘리지 않는다 | `ADMIN`만 본다. 헤더 오른쪽 `MY` 앞 `운영 관리` — 관리자 헤더의 `사용자 서비스 보기`와 같은 자리다. MY 홈의 같은 줄도 보인다 |
+| 대금 확인 `/admin/reviews` | 운영 관리 하단 메뉴 넷 가운데 하나. `ADMIN`만 본다 | 운영 관리 왼쪽 메뉴 |
 
 **구매 관리(`/my/purchases`)가 구매 쪽 단일 진입점이다**(2026-09-21 결정, 2026-09-23 확장). 한 줄 탭 셋 — `진행 중`·`지난 거래`·`가격제안`. 가격제안을 별도 화면으로 두지 않는다: 제안은 아직 주문이 되지 않은 구매라 구매자가 "내가 뭘 사고 있나"를 보는 곳이 둘로 갈릴 이유가 없다. 옛 `/my/offers`는 `?tab=offers`로 리다이렉트한다. **자동구매 목록은 여기 없다** — 하단 탭 `/agents`가 목록이다(2026-09-23, S15P21B105-283). 구매 관리 안에 두었더니 MY → 구매 관리 → 자동구매로 깊어졌다는 피드백을 받았다. 옛 `?tab=agents` 링크는 `/agents`로 리다이렉트한다. `관람 예정`·`지난 관람`을 `진행 중`·`지난 거래`로 고친 것은 그 탭들이 관람이 아니라 거래 상태를 가르기 때문이다. 그래서 기준도 공연 시각이 아니라 주문 상태다 — ERD §3 order 전이표에서 더 나갈 곳이 없는 상태만 `지난 거래`이고, 분쟁·환불 진행 중은 공연이 지나도 `진행 중`이다(`features/my/derive.ts`의 `isClosedOrder`, S15P21B105-319). **판매자가 받은 제안은 여기 없다** — 판매 관리의 매물 카드가 맡는다(판매자가 알고 싶은 것은 "몇 건 왔나"가 아니라 "어느 매물에 왔나"다).
 

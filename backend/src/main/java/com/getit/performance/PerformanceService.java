@@ -71,7 +71,7 @@ public class PerformanceService {
         PerformanceCursor cursor = cursorCodec.decodePerformance(rawCursor);
 
         List<Performance> fetched = performanceRepository.search(
-                condition.q(),
+                literal(condition.q()),
                 condition.genre(),
                 condition.startsFrom(),
                 condition.startsTo(),
@@ -267,12 +267,17 @@ public class PerformanceService {
         return new SearchCondition(q, genre, startsFrom, startsTo);
     }
 
+    /** {@code LIKE}의 {@code %}와 {@code _}를 글자 그대로 찾게 한다. 이스케이프 문자는 쿼리의 {@code ESCAPE '!'}와 같다. */
+    private static String literal(String q) {
+        return q == null ? null : q.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+    }
+
     private LocalDate parseDate(String field, String raw, List<FieldErrorItem> errors) {
         if (raw == null) {
             return null;
         }
         try {
-            return LocalDate.parse(raw);
+            return CatalogDates.parse(raw);
         } catch (DateTimeParseException e) {
             errors.add(new FieldErrorItem(
                     field, "INVALID_FORMAT", "날짜는 YYYY-MM-DD 형식으로 입력해 주세요."));

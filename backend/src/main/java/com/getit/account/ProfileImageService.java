@@ -8,7 +8,9 @@ import java.util.UUID;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
@@ -28,28 +30,40 @@ public class ProfileImageService {
     private final UserRepository userRepository;
     private final UserImageStorage storage;
     private final CurrentUserProvider currentUserProvider;
+    private final TransactionTemplate inTransaction;
 
     public ProfileImageService(
             UserRepository userRepository,
             UserImageStorage storage,
-            CurrentUserProvider currentUserProvider) {
+            CurrentUserProvider currentUserProvider,
+            PlatformTransactionManager transactionManager) {
         this.userRepository = userRepository;
         this.storage = storage;
         this.currentUserProvider = currentUserProvider;
+        this.inTransaction = new TransactionTemplate(transactionManager);
     }
 
-    @Transactional
+    /**
+     * 사진 변환을 <b>트랜잭션을 열기 전에</b> 끝낸다. 변환은 수백 ms~수 초라 안에서 하면 그동안 DB
+     * 연결을 쥐고, 가상 스레드에서는 연결 풀이 사실상 유일한 동시성 상한이라 느린 업로드 몇 개로 풀이
+     * 마른다(backend/CLAUDE.md 운영 제약). 트랜잭션은 파일 쓰기와 키 갱신만 감싼다.
+     */
     public ProfileImageResponse upload(MultipartFile image) {
-        User user = requireCurrentUser();
-        String previousKey = user.getProfileImageKey();
-        String newKey = UUID.randomUUID().toString();
+        Long userId = currentUserProvider.requireUserId();
+        byte[] jpeg = storage.convert(image);
+        return inTransaction.execute(status -> {
+            User user = userRepository.findById(userId)
+                    .orElseThrow(() -> ApiException.of(ErrorCode.NOT_FOUND));
+            String previousKey = user.getProfileImageKey();
+            String newKey = UUID.randomUUID().toString();
 
-        storage.store(newKey, image);
-        user.changeProfileImageKey(newKey);
-        userRepository.saveAndFlush(user);
-        deleteAfterCommit(previousKey);
+            storage.write(newKey, jpeg);
+            user.changeProfileImageKey(newKey);
+            userRepository.saveAndFlush(user);
+            deleteAfterCommit(previousKey);
 
-        return new ProfileImageResponse(ProfileImageResponse.urlOf(newKey), user.getVersion());
+            return new ProfileImageResponse(ProfileImageResponse.urlOf(newKey), user.getVersion());
+        });
     }
 
     /**

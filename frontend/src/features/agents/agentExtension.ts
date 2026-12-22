@@ -59,3 +59,27 @@ export const extensionBlockedMessages: Record<Extract<ExtensionPlan, { ok: false
   MAX_WINDOW: '이미 최대로 연장했어요. 만료는 지금부터 24시간까지만 늘릴 수 있어요.',
   FINAL_SESSION: '공연 마지막 회차가 시작하기 전까지만 기다릴 수 있어요.',
 }
+
+export type RecreatePlan =
+  | { ok: true; expiresAt: Date }
+  | { ok: false; reason: 'SESSION_STARTED' | 'FINAL_SESSION_STARTED' }
+
+/**
+ * `같은 조건으로 다시 등록`이 보낼 만료 시각.
+ *
+ * <p>서버는 재등록 만료도 등록과 같은 `min(now + 24h, 마지막 회차 시작)`으로 요청 시각에 검증하고, 고른 회차가
+ * 이미 시작했으면 거절한다(trade-api.md recreate, AP-REG-003). 지금부터 1시간을 걸되 상한을 넘으면 상한까지만
+ * 건다. 고른 회차나 공연 마지막 회차가 이미 시작했으면(1분도 남지 않았으면) 누를 때마다 422라 이유를 돌려준다.
+ * 회차를 모르면(`null`) 24시간만 본다 — 그 경우의 초과는 서버가 막는다.
+ */
+export function planRecreate(now: number, finalSessionStartsAt?: string | null, pinnedSessionStartsAt?: string | null): RecreatePlan {
+  if (pinnedSessionStartsAt && new Date(pinnedSessionStartsAt).getTime() <= now) return { ok: false, reason: 'SESSION_STARTED' }
+  const { cap } = expiryCap(now, finalSessionStartsAt)
+  if (cap - now < MIN_GAIN_MS) return { ok: false, reason: 'FINAL_SESSION_STARTED' }
+  return { ok: true, expiresAt: new Date(Math.min(now + EXTEND_STEP_MS, cap)) }
+}
+
+export const recreateBlockedMessages: Record<Extract<RecreatePlan, { ok: false }>['reason'], string> = {
+  SESSION_STARTED: '고른 회차가 시작해 다시 등록할 수 없어요',
+  FINAL_SESSION_STARTED: '마지막 회차가 시작해 다시 등록할 수 없어요',
+}

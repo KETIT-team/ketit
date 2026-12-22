@@ -17,6 +17,7 @@ const errorMessages: Record<string, string> = {
   VERSION_CONFLICT: '다른 곳에서 카드 정보가 변경되었습니다. 최신 목록을 다시 불러왔습니다.',
   PAYMENT_METHOD_REVOKED: '이미 해지된 카드입니다.',
   PAYMENT_METHOD_REVOCATION_PENDING: '결제 완료를 기다리며 해지가 보류 중인 카드입니다.',
+  PAYMENT_METHOD_REQUIRED_FOR_SALE: '판매 중인 티켓이나 끝나지 않은 판매가 있어 마지막 카드는 삭제할 수 없습니다. 카드 교체를 이용해주세요.',
   PAYMENT_IN_PROGRESS: '이 카드로 진행 중인 결제가 있어 지금은 교체할 수 없습니다.',
   CARD_NUMBER_INVALID: '카드번호가 올바르지 않습니다. 카드에 적힌 16자리를 한 자리씩 다시 확인해주세요.',
   CARD_EXPIRED: '유효기간이 지난 카드입니다. 다른 카드를 등록해주세요.',

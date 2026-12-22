@@ -58,7 +58,8 @@ describe('admin dispute review', () => {
   it('renders detail, related members and no unnecessary personal fields', async () => {
     open('/admin/disputes/88'); await screen.findByText('구매자 예시'); await screen.findByText('판매자 예시')
     expect(screen.getByText(/통로를 사이에 둔/)).toBeInTheDocument()
-    expect(screen.getByText('version 0 · orderVersion 2')).toBeInTheDocument()
+    // 충돌 뒤 다시 읽었는지 확인하는 표지일 뿐이다. 화면 낭독기가 `version 0`을 읽어 주면 안 된다.
+    expect(screen.getByText('version 0 · orderVersion 2')).not.toBeVisible()
     expect(screen.queryByText('preview@example.test')).not.toBeInTheDocument()
   })
   it('loads the linked trade chat as read-only dispute evidence', async () => {
@@ -105,6 +106,28 @@ describe('admin dispute review', () => {
     fireEvent.click(screen.getByRole('link', { name: '분쟁 목록으로' }))
     await screen.findByRole('link', { name: '예시 공연 89' })
     expect(screen.queryByRole('link', { name: '예시 공연 88' })).not.toBeInTheDocument()
+  })
+  // 판정은 되돌릴 수 없다. 판매자에게 무엇이 걸리는지 모르고 누르면 안 된다(ESCROW-PT-004·AP-ORDER-006).
+  it('환불 승인 확인창이 판매자 귀책 사유면 페널티 금액을 말한다', async () => {
+    const detail = preview.api.detail
+    vi.spyOn(preview.api, 'detail').mockImplementation(async (token, id) => ({ ...await detail(token, id), reason: 'TICKET_NOT_DELIVERED' }))
+    open('/admin/disputes/88')
+    fireEvent.click(await screen.findByRole('button', { name: '전액 환불 승인' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('판매자 카드에 페널티 20,300원(결제 총액의 10%)을 청구합니다.')
+  })
+  it('환불 승인 확인창이 허위 연석이면 판매 정지를 말하고 페널티는 말하지 않는다', async () => {
+    open('/admin/disputes/88')
+    fireEvent.click(await screen.findByRole('button', { name: '전액 환불 승인' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('판매자에게 판매 정지가 걸립니다.')
+    expect(dialog).not.toHaveTextContent('페널티')
+  })
+  it('기타 사유의 환불 승인과 환불 거절은 판매자 처분을 말하지 않는다', async () => {
+    const detail = preview.api.detail
+    vi.spyOn(preview.api, 'detail').mockImplementation(async (token, id) => ({ ...await detail(token, id), reason: 'OTHER' }))
+    open('/admin/disputes/88')
+    fireEvent.click(await screen.findByRole('button', { name: '전액 환불 승인' }))
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/페널티|판매 정지/)
   })
   it('blocks pending duplicates and keeps success unconfirmed', async () => {
     let finish!: (r: DecisionResult) => void

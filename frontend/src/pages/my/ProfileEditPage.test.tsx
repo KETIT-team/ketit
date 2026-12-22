@@ -16,6 +16,7 @@ describe('ProfileEditPage 휴대전화 인증', () => {
     render(<MemoryRouter><ProfileEditPage /></MemoryRouter>)
 
     await user.type(await screen.findByLabelText('휴대전화번호'), '01012345678')
+    await user.type(screen.getByLabelText('현재 비밀번호'), 'preview-pw')
     await user.click(screen.getByRole('button', { name: '인증 코드 받기' }))
 
     expect(await screen.findByText('GETIT 482913')).toBeInTheDocument()
@@ -38,6 +39,7 @@ describe('ProfileEditPage 휴대전화 인증', () => {
     await user.clear(nickname)
     await user.type(nickname, '바꾸는중')
     await user.type(screen.getByLabelText('휴대전화번호'), '01012345678')
+    await user.type(screen.getByLabelText('현재 비밀번호'), 'preview-pw')
     await user.click(screen.getByRole('button', { name: '인증 코드 받기' }))
     await user.click(await screen.findByRole('button', { name: '인증 확인' }))
 

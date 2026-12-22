@@ -25,7 +25,8 @@ import ChoiceChips from '../common/ChoiceChips'
 import { chipClass } from '../common/choiceChipStyles'
 import PickerField from '../common/PickerField'
 import { DatePicker, DutchPreview, FloorStepper, GradePicker, Label, NumberCells, Question, SaleTypeTiles, ShowCard, StepBar, Stepper, TimePicker, ToggleChip } from './sellControls'
-import { dateLabel, fieldClass, floorLabel, intervalLabel, sessionLabel } from './sellControlUtils'
+import { floorLabel } from '../common/floorLabel'
+import { dateLabel, fieldClass, intervalLabel, sessionLabel } from './sellControlUtils'
 
 /** 배송은 제공하지 않는다(2026-09-18 결정). 전달은 당사자가 PIN·현장·직접 협의로 알아서 한다. 옛 매물이 SHIPPING을 갖고 있으면 그 칩만 읽기용으로 보인다. */
 const deliveryOptions = [['PIN', '모바일 PIN'], ['ONSITE', '현장 전달'], ['OTHER', '직접 협의']] as const
@@ -115,7 +116,7 @@ const objectParticle = (word: string) => {
 }
 
 export default function ListingEditor({ api, token, eligibility, original, onSaved, onReload }: {
-  api: ListingWorkspace; token: string; eligibility: SellerEligibility; original?: Listing; onSaved: (id: number) => void; onReload: () => void
+  api: ListingWorkspace; token: string; eligibility: SellerEligibility; original?: Listing; onSaved: (saved: Listing) => void; onReload: () => void
 }) {
   const onlyDescription = !!original && original.status !== 'AVAILABLE'
   const minStep = onlyDescription ? 3 : original ? 1 : 0
@@ -382,7 +383,7 @@ export default function ListingEditor({ api, token, eligibility, original, onSav
       saved.current = true
       submission.current = null
       clearListingDraft(draftKey)
-      onSaved(result.listingId)
+      onSaved(result)
     } catch (error) {
       // 4xx는 서버가 결과를 확정한 응답이고 그 응답이 키에 묶여 재생된다. 키를 들고 있으면 조건을
       // 채우고 돌아와 다시 눌러도 같은 거절만 돌아온다. 처리 중 충돌만은 같은 키로 다시 보내야 한다.

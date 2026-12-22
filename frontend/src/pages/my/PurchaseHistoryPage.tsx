@@ -91,17 +91,12 @@ function MockPurchaseHistoryPage() {
   )
 }
 
-const orderStatusText: Record<BuyerOrderItem['status'], string> = {
-  PAID: '양도 대기', TICKET_SENT: '양도 확인 대기', CONFIRMED: '구매 확정',
-  REFUND_PENDING: '환불 진행 중', CANCELLED: '취소됨', DISPUTED: '분쟁 접수됨', REFUNDED: '환불 완료',
-}
-
 export function ApiOrderCard({ order }: { order: BuyerOrderItem }) {
   const startsAt = sessionAt(order.listing.sessionStartsAt)
   return <article className="grid gap-2 rounded-md bg-surface p-4 shadow-sm">
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0"><h2 className="truncate font-bold">{order.listing.performanceTitle}</h2><p className="mt-1 text-xs text-ink-secondary">{startsAt}{order.listing.venueName ? ` · ${order.listing.venueName}` : ''}</p></div>
-      <span className="shrink-0 rounded-pill bg-green-soft px-2 py-1 text-xs font-bold text-brand-green">{orderStatusText[order.status]}</span>
+      <span className="shrink-0 rounded-pill bg-green-soft px-2 py-1 text-xs font-bold text-brand-green">{orderStatusLabel[order.status]}</span>
     </div>
     <div className="flex items-end justify-between gap-3"><p className="text-xs text-ink-secondary">{order.listing.seatGrade} · {order.quantity}매</p><strong className="text-lg">{order.totalAmount.toLocaleString('ko-KR')}원</strong></div>
     <div className={`mt-1 grid gap-2 ${order.status === 'CONFIRMED' ? 'grid-cols-2' : ''}`}>

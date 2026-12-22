@@ -1,6 +1,8 @@
 package com.getit.offer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.error.ApiException;
@@ -139,6 +141,93 @@ class OfferConcurrencyTest {
         assertThat(jdbc.sql("SELECT version FROM listing WHERE id = :id").param("id", LISTING).query(Integer.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT COUNT(*) FROM price_offer WHERE listing_id = :l AND status = 'ACCEPTED'").param("l", LISTING).query(Integer.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT COUNT(*) FROM price_offer WHERE listing_id = :l AND status = 'REJECTED'").param("l", LISTING).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    /**
+     * 수락이 매물 잠금을 기다리는 동안 들어온 제안도 함께 거절된다(OFFER-OFFER-009). 잠금 전에 스냅숏이 고정되면 그 제안을
+     * 보지 못해, 팔린 매물에 PENDING이 남고 구매자는 거절 알림을 받지 못한다.
+     */
+    @Test
+    void acceptRejectsAnOfferCommittedWhileItWaitedForTheListing() throws Exception {
+        long b = offer(B, 80000);
+        var mapper = JsonMapper.builder().build();
+        var late = mapper.readTree("{\"listingId\":" + LISTING + ",\"offeredPrice\":70000}");
+
+        long c;
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            List<Future<OfferResponses.Accepted>> accepted = new ArrayList<>();
+            c = tx().execute(status -> {
+                long id = offers.create(C, late, Instant.now()).priceOfferId();
+                accepted.add(pool.submit(() ->
+                        offers.accept(SELLER, b, mapper.readTree("{\"listingVersion\":0}"), Instant.now())));
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnListing() == 1);
+                return id;
+            });
+            assertThat(accepted.getFirst().get(20, TimeUnit.SECONDS).status()).isEqualTo(OfferStatus.ACCEPTED);
+        }
+
+        assertThat(offerStatus(b)).isEqualTo("ACCEPTED");
+        assertThat(offerStatus(c)).isEqualTo("REJECTED");
+    }
+
+    /** 같은 구매자가 제안을 두 번 눌러도 대기 중인 제안은 하나다(OFFER-OFFER-007). 매물 행을 쥐고 둘 다 기다리게 한 뒤 놓는다. */
+    @Test
+    void concurrentCreatesLeaveOnePendingOffer() throws Exception {
+        var body = JsonMapper.builder().build().readTree("{\"listingId\":" + LISTING + ",\"offeredPrice\":70000}");
+        List<Object> results = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            List<Future<Object>> started = tx().execute(status -> {
+                jdbc.sql("SELECT id FROM listing WHERE id = :id FOR UPDATE").param("id", LISTING).query(Long.class).single();
+                Callable<Object> create = () -> {
+                    try {
+                        return offers.create(B, body, Instant.now());
+                    } catch (ApiException e) {
+                        return e;
+                    }
+                };
+                List<Future<Object>> both = List.of(pool.submit(create), pool.submit(create));
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnListing() == 2);
+                return both;
+            });
+            for (Future<Object> future : started) {
+                results.add(future.get(20, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(count(results, OfferResponses.Offer.class)).isEqualTo(1);
+        assertThat(conflicts(results, "OFFER_ALREADY_PENDING")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM price_offer").query(Integer.class).single()).isEqualTo(1);
+    }
+
+    /**
+     * 제안가 결제가 거절돼 매물이 풀리면 그 제안은 끝난 것이다(OFFER-RESV-007). 살아 있으면 같은 구매자가 더 비싼 제안을
+     * 새로 수락받은 뒤 옛 제안가로 결제할 수 있다.
+     */
+    @Test
+    void acceptingANewOfferEndsTheOneWhosePaymentFailed() {
+        var mapper = JsonMapper.builder().build();
+        long cheap = offer(B, 50000);
+        offers.accept(SELLER, cheap, mapper.readTree("{\"listingVersion\":0}"), Instant.now());
+        jdbc.sql("UPDATE listing SET status = 'AVAILABLE', reserved_buyer_id = NULL, reserved_until = NULL WHERE id = :id")
+                .param("id", LISTING).update();
+
+        long higher = offer(B, 80000);
+        offers.accept(SELLER, higher, mapper.readTree("{\"listingVersion\":1}"), Instant.now());
+
+        assertThat(offerStatus(cheap)).isEqualTo("EXPIRED");
+        assertThat(offerStatus(higher)).isEqualTo("ACCEPTED");
+        assertThatThrownBy(() -> tx().execute(status -> payable.requirePayable(cheap, B)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("PRICE_OFFER_NOT_PAYABLE"));
+    }
+
+    private int waitingOnListing() {
+        return jdbc.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'listing'
+                        """).query(Integer.class).single();
     }
 
     /** 만료 시각이 지난 예약에서 결제 선점과 만료 처리가 동시에 들어오면 한쪽만 성립한다. 어느 쪽이든 상태는 정합이다. */

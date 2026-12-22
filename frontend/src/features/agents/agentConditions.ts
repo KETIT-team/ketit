@@ -1,5 +1,6 @@
 import type { AutomaticPurchase } from '../../api/commerce'
 import { sessionAt, sessionShort } from '../common/datetime'
+import { floorLabel } from '../common/floorLabel'
 
 const won = (value: number) => `${value.toLocaleString('ko-KR')}원`
 
@@ -15,9 +16,12 @@ function frontNumber(agent: AutomaticPurchase): string {
 /** 층 범위. 열과 같은 접미사 꼴이다(`1~3층`). */
 export function floorRange(agent: AutomaticPurchase): string {
   const { minFloor: min, maxFloor: max } = agent
-  if (min !== null && max !== null) return min === max ? `${min}층` : `${min}~${max}층`
-  if (min !== null) return `${min}층 이상`
-  if (max !== null) return `${max}층 이하`
+  if (min !== null && max !== null) {
+    if (min === max) return floorLabel(min)
+    return min < 0 ? `${floorLabel(min)}~${floorLabel(max)}` : `${min}~${max}층`
+  }
+  if (min !== null) return `${floorLabel(min)} 이상`
+  if (max !== null) return `${floorLabel(max)} 이하`
   return ''
 }
 

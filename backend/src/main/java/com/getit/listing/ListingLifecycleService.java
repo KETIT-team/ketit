@@ -26,10 +26,12 @@ public class ListingLifecycleService {
     private final MatchClaimService matching;
     private final EntityManager em;
     private final ApplicationEventPublisher events;
+    private final SellerEligibilityReader eligibility;
 
     public ListingLifecycleService(ListingRepository listings, CurrentUserProvider user, JdbcClient jdbc,
-            ListingStateService states, MatchClaimService matching, EntityManager em, ApplicationEventPublisher events) {
-        this.listings=listings; this.user=user; this.jdbc=jdbc; this.states=states; this.matching=matching; this.em=em; this.events=events;
+            ListingStateService states, MatchClaimService matching, EntityManager em, ApplicationEventPublisher events,
+            SellerEligibilityReader eligibility) {
+        this.eligibility=eligibility; this.listings=listings; this.user=user; this.jdbc=jdbc; this.states=states; this.matching=matching; this.em=em; this.events=events;
     }
 
     @Transactional
@@ -52,6 +54,8 @@ public class ListingLifecycleService {
         Listing listing=owned(id);
         if(version==null) throw missingVersion();
         states.reactivate(id,version);
+        // 숨긴 동안에는 마지막 카드도 해지할 수 있다. 되살릴 때 다시 본다.
+        eligibility.requireActivePaymentMethod(listing.getSellerId());
         var payment=matching.claimBestAgent(id,Instant.now());
         em.refresh(listing);
         return new ListingService.Claimed(id,payment);

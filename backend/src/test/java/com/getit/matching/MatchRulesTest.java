@@ -432,7 +432,7 @@ class MatchRulesTest {
         ListingRow build() {
             return new ListingRow(500L, 20L, 100L, dutch == null ? "FIXED" : "DUTCH", quantity,
                     seatType, "VIP", floor, zone, rowNoNum, entryNumbers, seatNumbers, adjacent, delivery,
-                    price, NOW, score, dutch);
+                    price, NOW, score, dutch, "AVAILABLE");
         }
     }
 }

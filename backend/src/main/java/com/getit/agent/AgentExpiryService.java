@@ -2,6 +2,7 @@ package com.getit.agent;
 
 import com.getit.contract.NotificationService;
 import com.getit.matching.MatchingRepository;
+import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,14 +35,14 @@ public class AgentExpiryService {
      * 한 건을 만료한다. 실패해도 다른 건과 함께 롤백되지 않도록 트랜잭션을 따로 연다.
      *
      * <p>알림은 <b>영향 행이 1일 때만</b> 보낸다. 0행이면 그 에이전트는 만료된 것이 아니라
-     * 매칭에 선점된 것이고 곧 체결 또는 실패 알림을 따로 받는다 — 여기서 만료 알림까지 보내면
-     * 사용자에게 모순된 두 알림이 간다.
+     * 매칭에 선점됐거나 사용자가 방금 연장한 것이다. 선점된 것은 곧 체결 또는 실패 알림을 따로
+     * 받으므로, 여기서 만료 알림까지 보내면 사용자에게 모순된 두 알림이 간다.
      *
      * @return 실제로 만료됐으면 {@code true}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean expire(Long agentId) {
-        if (matchingRepository.expireAgent(agentId) == 0) {
+        if (matchingRepository.expireAgent(agentId, Instant.now()) == 0) {
             return false;
         }
         agentRepository.findById(agentId).ifPresent(agent -> notificationService.notify(

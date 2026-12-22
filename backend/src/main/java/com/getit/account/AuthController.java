@@ -10,6 +10,7 @@ import com.getit.account.dto.TokenResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -53,9 +54,9 @@ public class AuthController {
 
     @PostMapping("/login")
     @Operation(summary = "로그인",
-            description = "액세스 토큰(24시간)과 리프레시 토큰(14일)을 발급합니다.")
-    public TokenResponse login(@Valid @RequestBody LoginRequest request) {
-        return authService.login(request);
+            description = "액세스 토큰(24시간)과 리프레시 토큰(14일)을 발급합니다. 한 주소에서 10분 동안 같은 계정을 10번 틀리면 429입니다.")
+    public TokenResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
+        return authService.login(request, http.getRemoteAddr());
     }
 
     @PostMapping("/refresh")

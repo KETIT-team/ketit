@@ -816,6 +816,7 @@ describe('티켓 상세에서 들어온 자동구매 등록', () => {
     const router = createMemoryRouter([
       { path: '/agents', element: <p>자동구매 목록</p> },
       { path: '/listings/777', element: <p>티켓 상세</p> },
+      { path: '/trade/:orderId', element: <p>주문 상세</p> },
       { path: '*', element: <ApiAgentCreatePage /> },
     ], { initialEntries: ['/listings/777', path] })
     render(<RouterProvider router={router} />)
@@ -860,6 +861,25 @@ describe('티켓 상세에서 들어온 자동구매 등록', () => {
     expect(await screen.findByText('자동구매 목록')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/agents')
     expect(screen.queryByRole('dialog', { name: '입력 중인 내용을 삭제할까요?' })).not.toBeInTheDocument()
+  })
+
+  // 응답의 status는 즉시 탐색까지 끝난 값이다. 바로 결제됐는데 "등록했습니다"만 보이면 산 줄 모른다.
+  it.each([
+    ['DONE', 33, '/trade/33', '조건에 맞는 티켓이 있어 바로 결제했어요.'],
+    ['PAYMENT_FAILED', null, '/agents?sub=ended', '조건에 맞는 티켓을 찾았지만 구매하지 못했어요. 아래에서 이유를 확인해 주세요.'],
+    ['PAYMENT_PENDING', null, '/agents', '조건에 맞는 티켓을 찾아 결제 결과를 확인하고 있어요.'],
+    ['ACTIVE', null, '/agents', '자동구매를 등록했습니다.'],
+  ])('등록 응답이 %s면 그 결과를 알린다', async (status, orderId, destination, notice) => {
+    stubApi([])
+    vi.spyOn(tradeApi, 'createAutomaticPurchase').mockResolvedValue({ ...agent, status, orderId } as never)
+    const user = userEvent.setup()
+    const router = renderWithHistory('/agents/new?listing=777')
+    await pickCard(user)
+    await user.type(await screen.findByLabelText('장당 최대가격'), '9000')
+    await user.click(screen.getByRole('button', { name: '자동구매 등록하기' }))
+
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(destination))
+    expect(router.state.location.state).toEqual({ notice })
   })
 })
 
@@ -964,7 +984,7 @@ describe('ApiAgentListPage', () => {
         }
         return new Response(JSON.stringify({ ...agent, version: serverVersion + 1 }))
       }
-      if (url.endsWith('/api/automatic-purchases')) {
+      if (url.split('?')[0].endsWith('/api/automatic-purchases')) {
         return new Response(JSON.stringify({ items: [{ ...agent, version: serverVersion }], nextCursor: null, hasNext: false }))
       }
       if (url.endsWith('/api/performances/101')) return new Response(JSON.stringify(performance))
@@ -997,7 +1017,7 @@ describe('ApiAgentListPage', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input); requests.push({ url, init })
       if (url.includes('/api/automatic-purchases') && init?.method === 'DELETE') { cancelled = true; return new Response(JSON.stringify({ id: 4821, status: 'CANCELLED', version: 1 })) }
-      if (url.endsWith('/api/automatic-purchases')) return new Response(JSON.stringify({ items: cancelled ? [] : [agent], nextCursor: null, hasNext: false }))
+      if (url.split('?')[0].endsWith('/api/automatic-purchases')) return new Response(JSON.stringify({ items: cancelled ? [] : [agent], nextCursor: null, hasNext: false }))
       if (url.endsWith('/api/performances/101')) return new Response(JSON.stringify(performance))
       if (url.includes('/api/performances/101/sessions')) return new Response(JSON.stringify({ items: [], nextCursor: null, hasNext: false }))
       return new Response(null, { status: 404 })
@@ -1084,6 +1104,28 @@ describe('결과를 모르는 재시도가 자동구매를 두 건 만들지 않
       .filter(({ url, init }) => url.endsWith('/api/automatic-purchases') && init?.method === 'POST')
       .map(({ init }) => JSON.parse(String(init?.body)).expiresAt)
     expect(expiries[1]).toBe(expiries[0])
+  })
+
+  // 서버는 4xx도 키에 묶어 재생한다(trade-api §1.5). 다른 탭에서 진행 중 자동구매를 취소하고 돌아와 다시
+  // 눌러도 같은 키면 저장된 409만 돌아온다.
+  it('거절(4xx)된 뒤 다시 누르면 새 멱등키와 지금 기준 만료 시각을 보낸다', async () => {
+    const requests = mockCreate(() => new Response(JSON.stringify({ code: 'AGENT_ALREADY_ACTIVE_FOR_PERFORMANCE', message: 'server' }), { status: 409 }))
+    const user = userEvent.setup()
+    render(<MemoryRouter><ApiAgentCreatePage /></MemoryRouter>)
+    await fillAndSubmit(user)
+    await waitFor(() => expect(postKeys(requests)).toHaveLength(1))
+
+    const realNow = Date.now.bind(Date)
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 90_000)
+    await user.click(screen.getByRole('button', { name: '자동구매 등록하기' }))
+    await waitFor(() => expect(postKeys(requests)).toHaveLength(2))
+
+    const [first, second] = postKeys(requests)
+    expect(second).not.toBe(first)
+    const expiries = requests
+      .filter(({ url, init }) => url.endsWith('/api/automatic-purchases') && init?.method === 'POST')
+      .map(({ init }) => Date.parse(JSON.parse(String(init?.body)).expiresAt))
+    expect(expiries[1]).toBeGreaterThan(expiries[0])
   })
 
   it('조건을 바꿔 다시 등록하면 새 멱등키를 쓴다', async () => {

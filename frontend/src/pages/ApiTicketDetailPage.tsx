@@ -16,6 +16,8 @@ import DutchPriceBlock from '../features/ticket/DutchPriceBlock'
 import { sessionAt } from '../features/common/datetime'
 import { seatLabel } from '../features/ticket/seatLabel'
 import { listingStatusLabel } from '../features/ticket/listingStatus'
+import { useAcceptedOffer } from '../features/ticket/useAcceptedOffer'
+import { formatSeoul } from '../features/common/datetime'
 
 const deliveryInfo = {
   PIN: { label: '모바일 PIN', fee: 0 },
@@ -36,6 +38,8 @@ export default function ApiTicketDetailPage() {
   // 티켓을 본 것도 그 공연을 본 것이다(`PERF-VIEW-001`). 홈 카드는 공연 상세를 거치지 않고
   // 여기로 온다 — 기록하지 않으면 홈에서 본 공연이 최근 본 공연에 남지 않는다.
   usePerformanceViewLog(data?.listing.performanceId ?? null)
+  // 내 가격제안이 수락되어 예약된 매물이면 결제로 보낸다(OFFER-RESV-001). 수락 알림을 놓친 사람이 여기로 온다.
+  const acceptedOffer = useAcceptedOffer(token, listingId, data?.listing.status === 'RESERVED')
   // 챗봇 결과에서 온 경우에만 대화로 돌려보낸다. 직접·검색 진입은 종전처럼 공연 상세가 상위다.
   useBackBarParent(chatSearchReturnTo(location.state) ?? (data ? `/performances/${data.listing.performanceId}` : null))
   // 자동인하로 가격이 내려간 것을 이 화면에 머무는 동안 본 적이 있는지. 처음 받은 가격에는
@@ -171,6 +175,9 @@ export default function ApiTicketDetailPage() {
           {/* 일반 매물도 같은 자리에 둔다 — 이 가격이 비싸면 "같은 좌석이 더 싸게 나오면"을 걸 곳이 여기뿐이다.
               같은 매물의 회차·좌석을 채워 연다(`?listing=`). */}
           <Link to={`/agents/new?listing=${listing.listingId}`} className="flex min-h-11 items-center justify-center text-sm font-bold text-ink underline underline-offset-4">{dropping ? '원하는 가격이 되면 자동구매' : '더 싸게 나오면 자동구매'}</Link>
+        </div> : acceptedOffer ? <div className="grid gap-2">
+          <p role="status" className="rounded-md bg-green-soft p-4 text-center text-sm font-bold text-ink">내 가격제안이 수락됐어요. {formatSeoul(acceptedOffer.expiresAt!, { hour: 'numeric', minute: '2-digit' })}까지 결제하지 않으면 제안이 만료돼요.</p>
+          <Link to={`/checkout/${listing.listingId}?priceOfferId=${acceptedOffer.priceOfferId}`} className="flex min-h-[52px] items-center justify-center rounded-md bg-ink px-4 text-center text-base font-bold text-surface">{won(acceptedOffer.offeredPrice * listing.quantity)} 제안가 결제하기</Link>
         </div> : <div className="grid gap-2">
           <p role="status" className="rounded-md bg-soft p-4 text-center text-sm font-bold text-ink-secondary">현재 {statusLabel[listing.status]} 상태라 구매할 수 없어요.</p>
           {/* 팔린 매물은 조건을 옮겨 올 매물이 없으니 공연만 채워 연다. */}

@@ -53,6 +53,10 @@ public class Payment extends BaseTimeEntity {
     @Column(name = "shipping_fee", nullable = false)
     private int shippingFee;
 
+    /** 선점할 때 정해진 거래방식({@code ESCROW-AMT-001}). V27 전에 만든 결제만 {@code null}이다. */
+    @Column(name = "delivery_method", length = 20)
+    private String deliveryMethod;
+
     @Column(name = "total_amount", nullable = false)
     private int totalAmount;
 
@@ -113,6 +117,7 @@ public class Payment extends BaseTimeEntity {
             int unitPrice,
             int quantity,
             int shippingFee,
+            String deliveryMethod,
             String providerOrderId) {
 
         Payment payment = new Payment();
@@ -123,6 +128,7 @@ public class Payment extends BaseTimeEntity {
         payment.unitPrice = unitPrice;
         payment.quantity = quantity;
         payment.shippingFee = shippingFee;
+        payment.deliveryMethod = deliveryMethod;
         payment.totalAmount = unitPrice * quantity + shippingFee;
         payment.pointsUsed = 0;
         payment.providerOrderId = providerOrderId;
@@ -157,6 +163,7 @@ public class Payment extends BaseTimeEntity {
             int unitPrice,
             int quantity,
             int shippingFee,
+            String deliveryMethod,
             int pointsUsed,
             String providerOrderId,
             String idempotencyKey,
@@ -169,6 +176,7 @@ public class Payment extends BaseTimeEntity {
         payment.unitPrice = unitPrice;
         payment.quantity = quantity;
         payment.shippingFee = shippingFee;
+        payment.deliveryMethod = deliveryMethod;
         payment.totalAmount = unitPrice * quantity + shippingFee;
         payment.pointsUsed = pointsUsed;
         payment.providerOrderId = providerOrderId;
@@ -187,6 +195,19 @@ public class Payment extends BaseTimeEntity {
     public void markProviderIdempotencyKey(String key) {
         if (providerIdempotencyKey == null) {
             providerIdempotencyKey = key;
+        }
+    }
+
+    /**
+     * 성공으로 확정된 결제에 나중에 찾은 {@code paymentKey}를 적는다. 이미 있으면 덮어쓰지 않는다 —
+     * 다른 키로 바꾸면 취소가 엉뚱한 결제를 가리킨다.
+     *
+     * <p>관리자 대사로 성공을 확정하면 키 없이 남는다(제공자 키는 그 명령으로 들어오지 않는다).
+     * 환불이 그 결제를 취소하려 할 때 주문 조회로 찾아 여기 적는다.
+     */
+    public void recordProviderPaymentKey(String providerPaymentKey) {
+        if (this.providerPaymentKey == null) {
+            this.providerPaymentKey = providerPaymentKey;
         }
     }
 
@@ -253,6 +274,10 @@ public class Payment extends BaseTimeEntity {
 
     public int getShippingFee() {
         return shippingFee;
+    }
+
+    public String getDeliveryMethod() {
+        return deliveryMethod;
     }
 
     public int getTotalAmount() {

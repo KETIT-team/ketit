@@ -36,7 +36,7 @@ public class PerformanceViewRepository {
                         """)
                 .param("userId", userId)
                 .param("performanceId", performanceId)
-                .param("since", since)
+                .param("since", Utc.toDb(since))
                 .query(Integer.class)
                 .single();
         return count > 0;
@@ -47,20 +47,22 @@ public class PerformanceViewRepository {
      * 조회가 많아도 살 수 없으면 목록이 쓸모없다. {@code genre}가 {@code null}이면 전체를
      * 대상으로 한다(`PERF-VIEW-005`).
      *
-     * <p>조회 집계와 매물 집계를 각각 묶은 뒤 조인한다. 한 쿼리에서 두 축을 같이 세면
-     * 조회 수가 매물 수만큼 부풀려진다.
+     * <p>순위에 오를 공연을 먼저 {@code limit}개로 자르고, 매물은 그 공연들 것만 센다. 전체
+     * 매물을 공연별로 센 뒤 자르면 결과에 나오지 않을 공연까지 매번 다 읽는다. 거래 가능 여부와
+     * 장르는 자르기 <b>전에</b> 거른다 — 뒤에 거르면 자리가 비어 {@code limit}보다 적게 나온다.
      *
-     * <p>바깥 쿼리에는 원래 {@code WHERE}가 없다. {@code JdbcClient}는 명명 파라미터라
-     * 조건부 필터는 SQL 문자열 분기가 되고, 분기하지 않은 문자열에는 {@code genre}
-     * 파라미터를 바인딩하지 않는다.
+     * <p>조회 집계와 매물 집계는 따로 묶는다. 한 쿼리에서 두 축을 같이 세면 조회 수가 매물
+     * 수만큼 부풀려진다.
+     *
+     * <p>{@code JdbcClient}는 명명 파라미터라 조건부 필터는 SQL 문자열 분기가 되고, 분기하지
+     * 않은 문자열에는 {@code genre} 파라미터를 바인딩하지 않는다.
      *
      * <p>{@code dutch_listing_count}·{@code lowest_normal_price} 식은
      * {@code com.getit.search.SearchRepository#rollupByPerformance}와 같다 —
      * {@code GET /api/performances}가 같은 이름으로 돌려주는 값과 어긋나면 화면마다 매물 수가
      * 달라진다.
-     */
-    /**
-     * 적격 매물 집계에서 <b>지난 회차를 직접 뺀다</b>({@code s.starts_at > :now}). 그 매물은
+     *
+     * <p>적격 매물 판정과 집계에서 <b>지난 회차를 직접 뺀다</b>({@code s.starts_at > :now}). 그 매물은
      * {@code LIST-STATE-008}에 따라 스케줄러가 {@code deleted_at}을 채워 빼 주지만, 스케줄러는
      * 60초 주기라 그 사이에 이미 시작한 공연이 순위에 남고 스케줄러가 멈추면 계속 남는다.
      * {@code PERF-VIEW-002}가 말하는 것은 "<b>지금</b> 거래 가능한 매물"이므로 조회 시점에 직접
@@ -68,32 +70,38 @@ public class PerformanceViewRepository {
      * 이미 같은 조건을 직접 본다.
      */
     List<PopularRow> popular(Instant since, Instant now, int limit, String genre) {
-        String genreFilter = genre == null ? "" : " WHERE p.genre = :genre";
+        String genreFilter = genre == null ? "" : " AND p.genre = :genre";
         var spec = jdbc.sql("""
                         SELECT p.id AS performance_id, p.title, p.genre, p.venue_name, p.poster_url,
                                p.starts_on, p.ends_on,
-                               v.viewer_count, a.listing_count, a.dutch_listing_count,
+                               top.viewer_count, a.listing_count, a.dutch_listing_count,
                                a.lowest_normal_price, a.lowest_unit_price
-                        FROM (SELECT performance_id, COUNT(DISTINCT user_id) AS viewer_count
-                              FROM performance_view
-                              WHERE viewed_at >= :since
-                              GROUP BY performance_id) v
-                        JOIN performance p ON p.id = v.performance_id
-                        JOIN (SELECT s.performance_id,
-                                     COUNT(*) AS listing_count,
-                                     SUM(CASE WHEN l.type = 'DUTCH' THEN 1 ELSE 0 END) AS dutch_listing_count,
-                                     MIN(CASE WHEN l.type = 'NORMAL' THEN l.price END) AS lowest_normal_price,
-                                     MIN(%s) AS lowest_unit_price
-                              FROM listing l
-                              JOIN performance_session s ON s.id = l.session_id
-                              LEFT JOIN listing_dutch d ON d.listing_id = l.id
-                              WHERE l.status = 'AVAILABLE' AND l.deleted_at IS NULL AND s.starts_at > :now
-                              GROUP BY s.performance_id) a ON a.performance_id = p.id%s
-                        ORDER BY v.viewer_count DESC, p.id ASC
-                        LIMIT :limit
-                        """.formatted(UNIT_PRICE, genreFilter))
-                .param("since", since)
-                .param("now", now)
+                        FROM (SELECT v.performance_id, v.viewer_count
+                              FROM (SELECT performance_id, COUNT(DISTINCT user_id) AS viewer_count
+                                    FROM performance_view
+                                    WHERE viewed_at >= :since
+                                    GROUP BY performance_id) v
+                              JOIN performance p ON p.id = v.performance_id
+                              WHERE EXISTS (SELECT 1 FROM performance_session s
+                                            JOIN listing l ON l.session_id = s.id
+                                            WHERE s.performance_id = v.performance_id AND s.starts_at > :now
+                                              AND %1$s)%2$s
+                              ORDER BY v.viewer_count DESC, v.performance_id ASC
+                              LIMIT :limit) top
+                        JOIN performance p ON p.id = top.performance_id
+                        JOIN LATERAL (SELECT COUNT(*) AS listing_count,
+                                             SUM(CASE WHEN l.type = 'DUTCH' THEN 1 ELSE 0 END) AS dutch_listing_count,
+                                             MIN(CASE WHEN l.type = 'NORMAL' THEN l.price END) AS lowest_normal_price,
+                                             MIN(%3$s) AS lowest_unit_price
+                                      FROM performance_session s
+                                      JOIN listing l ON l.session_id = s.id
+                                      LEFT JOIN listing_dutch d ON d.listing_id = l.id
+                                      WHERE s.performance_id = top.performance_id AND s.starts_at > :now
+                                        AND %1$s) a
+                        ORDER BY top.viewer_count DESC, p.id ASC
+                        """.formatted(ListingSql.AVAILABLE, genreFilter, UNIT_PRICE))
+                .param("since", Utc.toDb(since))
+                .param("now", Utc.toDb(now))
                 .param("limit", limit);
         if (genre != null) {
             spec = spec.param("genre", genre);
@@ -134,8 +142,8 @@ public class PerformanceViewRepository {
                         GROUP BY p.genre
                         ORDER BY COUNT(DISTINCT p.id) DESC, p.genre ASC
                         """)
-                .param("since", since)
-                .param("now", now)
+                .param("since", Utc.toDb(since))
+                .param("now", Utc.toDb(now))
                 .query((rs, rowNum) -> new GenreCount(rs.getString("genre"), rs.getLong("performance_count")))
                 .list();
     }

@@ -82,7 +82,7 @@ public class UserProfileService {
         // 고치지 않고 저장하는 것이 정상 사용이고, 그때마다 version을 올리면 다른 화면이
         // 들고 있던 토큰이 이유 없이 무효가 된다.
         if (!nickname.equals(user.getNickname())) {
-            if (userRepository.existsByNickname(nickname)) {
+            if (userRepository.existsByNicknameAndIdNot(nickname, user.getId())) {
                 throw AuthErrors.nicknameDuplicate();
             }
             user.changeNickname(nickname);

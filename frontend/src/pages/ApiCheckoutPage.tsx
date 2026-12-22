@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError, createIdempotencyKey, priceOffersApi, tradeApi, type PaymentMethod, type PaymentStatus, type PriceOffer } from '../api'
 import { useListingDetail } from '../api/useListingDetail'
@@ -14,6 +14,7 @@ import { deliveryLabel } from '../features/common/deliveryLabels'
 import { sessionAt } from '../features/common/datetime'
 import { seatLabel } from '../features/ticket/seatLabel'
 import { listingStatusLabel } from '../features/ticket/listingStatus'
+import PaymentStatusPanel from '../features/trade/PaymentStatusPanel'
 
 const ATTEMPT_KEY = 'ketit.checkout.attempt'
 /** 주문 화면이 토스트로 띄우는 완료 안내. */
@@ -174,6 +175,13 @@ export default function ApiCheckoutPage() {
     await refreshUser().catch(() => undefined)
     navigate(`/trade/${orderId}`, { replace: true, state: { notice: COMPLETED_NOTICE } })
   }
+  const completeRef = useRef(complete)
+  useEffect(() => { completeRef.current = complete })
+
+  // 결과를 기다리던 결제가 확정되면 주문으로 간다. 청구 없이 끝났으면 시도 기록(멱등키)을 버린다 — 5xx 뒤
+  // 같은 키로 다시 산 요청은 앞 결제의 상태를 돌려주므로(trade-api §1.5) 키를 지키면 같은 실패만 재생된다.
+  const paid = useCallback((orderId: number) => { void completeRef.current(orderId) }, [])
+  const settled = useCallback(() => writeAttempt(null), [])
 
   const confirmPurchase = async (attempt: CheckoutAttempt, paymentKey?: string, paymentMethodId?: number) => {
     if (!token || submitting) return
@@ -300,7 +308,7 @@ export default function ApiCheckoutPage() {
     return <div className="flex w-full flex-col gap-5">
       <div><p className="text-xs font-bold text-brand-green">KETIT SAFE PAY</p><h1 className="sr-only">결제 승인 확인</h1></div>
       {!detail.loading && <p role="note" className="rounded-md bg-orange-soft p-4 text-sm font-semibold">매물 정보를 불러오지 못했지만 결제는 이미 진행됐어요.</p>}
-      {paymentStatus && <section role="status" className="rounded-md border border-green-line bg-green-soft p-4"><h2 className="font-bold">결제 결과 확인 중</h2><p className="mt-1 text-sm">{paymentStatus.nextAction}</p><p className="mt-2 text-xs text-ink-secondary">결제 번호 {paymentStatus.id} · 중복 결제를 시도하지 마세요.</p></section>}
+      {paymentStatus && token && <PaymentStatusPanel token={token} status={paymentStatus} onPaid={paid} onSettled={settled} />}
       {error && <ErrorState error={error instanceof ApiError ? new Error(error.userMessage) : error} title="결제를 처리하지 못했어요." />}
       {callbackConfirm}
     </div>
@@ -342,7 +350,7 @@ export default function ApiCheckoutPage() {
       {widgetError && <ErrorState error={widgetError} title="결제창을 불러오지 못했어요." />}</section>}
     {callbackCode && <p role="alert" className="rounded-md bg-orange-soft p-4 text-sm font-semibold">{callbackMessage || '결제가 취소됐거나 실패했어요.'} 청구되지 않았으니 다시 결제할 수 있어요.</p>}
     {callbackPaymentKey && !validCallback && <p role="alert" className="rounded-md bg-orange-soft p-4 text-sm font-semibold">결제 정보가 현재 주문과 일치하지 않습니다. URL 정보만으로 주문을 확정하지 않았습니다.</p>}
-    {paymentStatus && <section role="status" className="rounded-md border border-green-line bg-green-soft p-4"><h2 className="font-bold">결제 결과 확인 중</h2><p className="mt-1 text-sm">{paymentStatus.nextAction}</p><p className="mt-2 text-xs text-ink-secondary">결제 번호 {paymentStatus.id} · 중복 결제를 시도하지 마세요.</p></section>}
+    {paymentStatus && token && <PaymentStatusPanel token={token} status={paymentStatus} onPaid={paid} onSettled={settled} />}
     {error && <ErrorState error={error instanceof ApiError ? new Error(error.userMessage) : error} title="결제를 처리하지 못했어요." />}
     {validCallback && callbackAttempt ? callbackConfirm : !callbackPaymentKey && (blockedStatus
       // 상세와 같은 안내다. 팔린 매물에 결제 버튼을 두면 누를 때마다 409 LISTING_NOT_AVAILABLE이다.

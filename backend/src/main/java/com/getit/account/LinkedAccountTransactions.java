@@ -7,10 +7,13 @@ import com.getit.contract.NotificationService;
 import com.getit.contract.ProviderOutcome;
 import com.getit.finance.FinancialOperation;
 import com.getit.finance.FinancialOperationRepository;
+import com.getit.finance.FinancialOperationStatus;
 import com.getit.finance.OperationType;
 import com.getit.finance.OwnerType;
 import java.time.Instant;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -117,6 +120,35 @@ public class LinkedAccountTransactions {
         return operationRepository.save(operation);
     }
 
+    /**
+     * 코드 검증 한 번의 마커를 적는다. 그 코드의 횟수를 다 썼으면 적지 않는다({@code ACC-BANK-003}).
+     *
+     * <p><b>횟수를 세는 일과 마커를 적는 일이 한 트랜잭션이어야 한다.</b> 먼저 세고 나중에 적으면, 한꺼번에 보낸
+     * 요청이 모두 "아직 0번 틀렸다"를 읽고 5번보다 많은 코드를 시험한다. 송금 작업 행을 잠가 같은 코드의 검증을
+     * 한 줄로 세우고, <b>답을 기다리는 검증도 함께 센다</b> — 그것까지 틀리면 한도를 넘기 때문이다.
+     *
+     * @return 제공자에 보내도 되는 마커. 횟수를 다 썼으면 빈 값
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<FinancialOperation> startCheck(Long accountId, Long openOperationId, int maxFailures) {
+        // 잠금이 첫 조회여야 한다. 일반 조회를 먼저 하면 스냅숏이 고정돼 앞 요청이 적은 마커가 보이지 않는다.
+        operationRepository.findByIdForUpdate(openOperationId).orElseThrow();
+        long used = operationRepository
+                .findByOwnerTypeAndOwnerIdOrderByIdAsc(OwnerType.LINKED_ACCOUNT, accountId).stream()
+                .filter(o -> o.getOperationType() == OperationType.ACCOUNT_AUTH_CHECK)
+                .filter(o -> openOperationId.equals(o.getParentOperationId()))
+                .filter(o -> o.getStatus() == FinancialOperationStatus.FAILED
+                        || o.getStatus() == FinancialOperationStatus.STARTED)
+                .count();
+        if (used >= maxFailures) {
+            return Optional.empty();
+        }
+        FinancialOperation check = FinancialOperation.prepared(
+                OwnerType.LINKED_ACCOUNT, accountId, OperationType.ACCOUNT_AUTH_CHECK, openOperationId);
+        check.start(Instant.now());
+        return Optional.of(operationRepository.save(check));
+    }
+
     /** 호출 결과를 마커에 남긴다. {@code UNKNOWN}은 관리자 대사({@code S15P21B105-42})가 해소한다. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void settleOperation(Long operationId, ProviderOutcome outcome) {
@@ -134,12 +166,16 @@ public class LinkedAccountTransactions {
      * <p>한 트랜잭션이어야 인증 완료 계좌가 0건이거나 2건인 순간이 생기지 않는다. 기존 행은
      * <b>지우지 않고</b> 인증만 해제한다 — {@code settlement.linked_account_id}가 그 행을 FK로
      * 참조하므로, 그 계좌로 이미 나간 정산이 있으면 삭제가 막힌다({@code AC-ACC-BANK-004}가
-     * 교체 전 정산이 A로 실행된 경우를 명시한다). 남은 행은 {@code pending}으로 보이며 사용자가
-     * 다시 인증할 수 있다.
+     * 교체 전 정산이 A로 실행된 경우를 명시한다). 남은 행은 받을 코드가 없어 {@code pending}으로
+     * 보이지 않고, 같은 번호를 다시 연결하면 그 행으로 1원 인증을 다시 시작한다.
+     *
+     * <p>같은 회원의 두 계좌가 동시에 확정되면 서로의 결과를 보지 못해 둘 다 인증된 채 남는다. 그래서 회원 행을
+     * 잠가 한 줄로 세운다. 기다리는 동안 커밋된 결과가 보이도록 {@code READ_COMMITTED}로 읽는다.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public LinkedAccountResponse markVerified(Long accountId) {
         LinkedAccount account = linkedAccountRepository.findById(accountId).orElseThrow();
+        userRepository.findByIdForUpdate(account.getUserId()).orElseThrow();
         linkedAccountRepository.findFirstByUserIdAndVerifiedAtIsNotNull(account.getUserId())
                 .filter(previous -> !previous.getId().equals(accountId))
                 .ifPresent(LinkedAccount::unverify);

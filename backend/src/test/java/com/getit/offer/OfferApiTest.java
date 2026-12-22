@@ -209,6 +209,7 @@ class OfferApiTest {
         long d = offer(D, NEGOTIABLE, 60000);
 
         mvc.perform(accept(B, b, 0)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PRICE_OFFER_ACCESS_FORBIDDEN"));
+        mvc.perform(action(C, b, "reject")).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PRICE_OFFER_ACCESS_FORBIDDEN"));
         mvc.perform(accept(SELLER, b, 3)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         mvc.perform(action(SELLER, b, "accept").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
         mvc.perform(action(SELLER, b, "accept").contentType(MediaType.APPLICATION_JSON).content("{\"listingVersion\":-1}")).andExpect(status().isUnprocessableContent());
@@ -329,9 +330,8 @@ class OfferApiTest {
         mvc.perform(accept(SELLER, b, 0)).andExpect(status().isOk());
         jdbc.sql("UPDATE listing SET status = 'AVAILABLE', reserved_buyer_id = NULL, reserved_until = NULL WHERE id = :id").param("id", NEGOTIABLE).update();
 
+        // 예약 시각(10분)이 남았어도 기다리지 않는다. 결제가 실패로 확정된 순간 끝난 제안이다.
         scheduler.tick(Instant.now());
-        assertThat(offerStatus(b)).isEqualTo("ACCEPTED");
-        scheduler.tick(Instant.now().plus(Duration.ofMinutes(11)));
         assertThat(offerStatus(b)).isEqualTo("EXPIRED");
         verify(matching, never()).matchForListing(anyLong());
     }
@@ -350,5 +350,21 @@ class OfferApiTest {
         assertThat(offerStatus(c)).isEqualTo("REJECTED");
         assertThat(offerStatus(bOther)).isEqualTo("PENDING");
         mvc.perform(accept(SELLER, b, 0)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PRICE_OFFER_NOT_TRANSITIONABLE"));
+    }
+
+    /** AC-OFFER-OFFER-015: 수락은 지금 매물 조건으로 제안을 다시 검사한다 — 수정 이벤트를 놓친 경로의 방어선이다. */
+    @Test
+    void acceptRechecksTheListingTerms() throws Exception {
+        long b = offer(B, NEGOTIABLE, 80000);
+        long c = offer(C, OTHER, 70000);
+
+        jdbc.sql("UPDATE listing SET negotiable = FALSE WHERE id = :id").param("id", NEGOTIABLE).update();
+        mvc.perform(accept(SELLER, b, 0)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("OFFER_NOT_ALLOWED"));
+        assertThat(listingStatus(NEGOTIABLE)).isEqualTo("AVAILABLE");
+
+        jdbc.sql("UPDATE listing SET price = 70000 WHERE id = :id").param("id", OTHER).update();
+        mvc.perform(accept(SELLER, c, 0)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("OFFER_NOT_ALLOWED"));
+        assertThat(offerStatus(c)).isEqualTo("PENDING");
+        assertThat(listingStatus(OTHER)).isEqualTo("AVAILABLE");
     }
 }

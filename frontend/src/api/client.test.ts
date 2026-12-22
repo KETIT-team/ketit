@@ -115,3 +115,16 @@ describe('apiRequest error contract', () => {
     expect(refresh).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('공통 오류 문구', () => {
+  // 서버 메시지를 덮는 문구는 그 코드가 나오는 모든 화면에 맞아야 한다.
+  it('주문 상태 충돌은 문제 신고 화면만의 말이 아니다', () => {
+    // ORDER_NOT_MUTABLE은 수령·전달·구매확정 등 주문 상태를 바꾸는 모든 명령이 낸다.
+    expect(new ApiError(409, 'ORDER_NOT_MUTABLE', '지금은 이 주문의 상태를 바꿀 수 없습니다.').userMessage).not.toMatch(/문제 신고/)
+  })
+
+  it('제공자 결과 미확정은 결제 문구가 아니다', () => {
+    // 이 503은 정산 계좌 1원 인증과 카드 등록에서만 나온다. 구매는 미확정이면 202다.
+    expect(new ApiError(503, 'PROVIDER_RESULT_UNKNOWN', '인증 결과를 확인하지 못했습니다.').userMessage).not.toMatch(/결제/)
+  })
+})

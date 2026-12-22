@@ -1,5 +1,8 @@
 package com.getit.search;
 
+import static com.getit.listing.ListingValidator.MAX_FLOOR;
+import static com.getit.listing.ListingValidator.MIN_FLOOR;
+
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
 import com.getit.common.error.FieldErrorItem;
@@ -33,7 +36,7 @@ public final class SearchQuery {
         String time = oneOf(values.get("time"), "time", Set.of("MORNING", "AFTERNOON", "EVENING"));
         List<String> types = enums(values.get("seatTypes"), "seatTypes", Set.of("RESERVED", "STANDING"));
         List<String> grades = strings(values.get("seatGrades"), "seatGrades", 30);
-        List<Integer> floors = csv(values.get("floors")).stream().map(v -> positive(v, "floors")).toList();
+        List<Integer> floors = csv(values.get("floors")).stream().map(SearchQuery::floor).toList();
         List<String> zones = strings(values.get("zones"), "zones", 30);
         // SRCH-FLT-010: enum이 아니라 performance.genre 적재 문자열이다. 상한은 그 컬럼 길이와 같다.
         List<String> genres = strings(values.get("genres"), "genres", 50);
@@ -98,15 +101,21 @@ public final class SearchQuery {
     }
 
     private static Integer positive(String raw, String field) {
-        if (raw == null) {
-            return null;
-        }
+        return raw == null ? null : integer(raw, field, 1, Integer.MAX_VALUE);
+    }
+
+    /** 지하는 음수다. 등록할 때와 같은 범위여야 필터가 보여 준 층을 그대로 고를 수 있다({@code LIST-REG-008}). */
+    private static Integer floor(String raw) {
+        return integer(raw, "floors", MIN_FLOOR, MAX_FLOOR);
+    }
+
+    private static int integer(String raw, String field, int min, int max) {
         if (!raw.matches("-?[0-9]+")) {
             throw invalid(field);
         }
         try {
             int value = Integer.parseInt(raw);
-            if (value < 1) {
+            if (value < min || value > max) {
                 throw invalid(field);
             }
             return value;

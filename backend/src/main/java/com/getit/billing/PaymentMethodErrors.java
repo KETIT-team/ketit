@@ -33,6 +33,16 @@ public final class PaymentMethodErrors {
     }
 
     /**
+     * 팔고 있는 매물이나 끝나지 않은 판매 주문이 있는 판매자의 마지막 카드다({@code ESCROW-PT-001}).
+     *
+     * <p>막다른 길이 아니다. 카드 교체(PATCH)는 그대로 되고, 다른 카드를 먼저 등록해도 된다.
+     */
+    public static ApiException requiredForSale() {
+        return ApiException.of(HttpStatus.CONFLICT, "PAYMENT_METHOD_REQUIRED_FOR_SALE",
+                "판매 중인 티켓이나 끝나지 않은 판매가 있어 마지막 카드는 삭제할 수 없습니다. 다른 카드로 바꿔 주세요.");
+    }
+
+    /**
      * 같은 결제수단에 {@code REQUESTED}·{@code UNKNOWN} 결제가 있다.
      *
      * <p>카드 교체가 직렬화 불변식을 깨뜨리지 못하게 막는 규칙이다({@code AP-PAY-002}).

@@ -19,11 +19,24 @@ import java.nio.charset.StandardCharsets;
  */
 public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
 
+    /**
+     * 본문 상한. 멱등키를 받는 요청은 모두 짧은 JSON이라 1MB면 넉넉하다. 파일 업로드는 멱등키를 쓰지 않는다.
+     */
+    static final int MAX_BODY_BYTES = 1024 * 1024;
+
     private final byte[] body;
 
+    /** @throws BodyTooLargeException 본문이 {@link #MAX_BODY_BYTES}를 넘을 때. 넘는 순간 읽기를 멈춘다 */
     public CachedBodyHttpServletRequest(HttpServletRequest request) throws IOException {
         super(request);
-        this.body = request.getInputStream().readAllBytes();
+        // Content-Length는 보낸 쪽이 적은 값이고 chunked 요청에는 없다. 실제로 읽은 양으로 판정한다.
+        this.body = request.getInputStream().readNBytes(MAX_BODY_BYTES + 1);
+        if (body.length > MAX_BODY_BYTES) {
+            throw new BodyTooLargeException();
+        }
+    }
+
+    static final class BodyTooLargeException extends IOException {
     }
 
     public byte[] body() {

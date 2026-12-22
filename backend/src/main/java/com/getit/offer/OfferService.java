@@ -14,8 +14,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
@@ -44,14 +46,16 @@ public class OfferService {
     private final OfferEventPublisher events;
     private final OfferCursorCodec cursors;
     private final com.getit.contract.NotificationService notifications;
+    private final OfferExpiryService expiry;
 
     OfferService(OfferRepository offers, ListingStateService states, OfferEventPublisher events, OfferCursorCodec cursors,
-            com.getit.contract.NotificationService notifications) {
+            com.getit.contract.NotificationService notifications, OfferExpiryService expiry) {
         this.offers = offers;
         this.states = states;
         this.events = events;
         this.cursors = cursors;
         this.notifications = notifications;
+        this.expiry = expiry;
     }
 
     // ---- POST /api/price-offers ------------------------------------------------------------
@@ -142,7 +146,14 @@ public class OfferService {
 
     // ---- accept / reject / withdraw --------------------------------------------------------
 
-    @Transactional
+    /**
+     * 수락. 나머지 {@code PENDING}을 같은 트랜잭션에서 모두 거절한다(OFFER-OFFER-009).
+     *
+     * <p><b>{@code READ_COMMITTED}인 이유가 있다.</b> 매물 잠금을 기다리는 동안 커밋된 제안도 거절해야 하는데, 기본
+     * 격리 수준에서는 첫 조회의 스냅숏에 없어 보이지 않는다. 그 제안은 팔린 매물에 {@code PENDING}으로 남는다. 제안을
+     * 잠금 읽기로 다시 읽는 방법은 쓰지 않았다 — 옆 매물의 제안 구간까지 갭 잠금이 걸려 서로 교착할 수 있다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OfferResponses.Accepted accept(long sellerId, long priceOfferId, JsonNode body, Instant now) {
         int version = AcceptRequest.parse(body);
         OfferRepository.Listing listing = offers.lockListingForOffer(priceOfferId).orElseThrow(OfferErrors::notFound);
@@ -159,6 +170,12 @@ public class OfferService {
         if (listing.version() != version) {
             throw ApiException.of(ErrorCode.VERSION_CONFLICT);
         }
+        if (!stillFits(row.price(), listing)) {
+            // 매물 수정이 제안을 거절했어야 한다(OFFER-OFFER-015). 그 경로를 놓친 수정이 있어도
+            // 공개가 이상의 제안가나 제안을 끈 매물의 예약은 만들지 않는다.
+            throw OfferErrors.conflict("OFFER_NOT_ALLOWED");
+        }
+        expiry.expireLeftovers(listing.id(), now);
         Instant expires = now.plus(RESERVATION);
         if (offers.transition(priceOfferId, OfferStatus.PENDING, OfferStatus.ACCEPTED, expires, now) == 0) {
             throw OfferErrors.notTransitionable();
@@ -214,6 +231,38 @@ public class OfferService {
                 remaining, OfferResponses.seoul(now));
     }
 
+    /**
+     * OFFER-OFFER-015 — 판매 조건이 바뀐 매물에서 지금 조건으로 받을 수 없게 된 {@code PENDING}을 거절한다.
+     *
+     * <p>남겨 두면 판매자가 공개가 이상의 제안을 수락해 구매자가 공개가보다 비싸게 사거나, 제안을 끈 매물이
+     * 제안으로 예약된다. 구매자도 한 매물에 {@code PENDING} 하나뿐이라(OFFER-OFFER-007) 직접 철회하기
+     * 전까지 새 제안을 못 낸다. 아직 맞는 제안은 그대로 둔다 — 설명만 고친 것으로 제안을 잃지 않게 한다.
+     */
+    @Transactional
+    public void rejectPendingThatNoLongerFit(long listingId, Instant now) {
+        OfferRepository.Listing listing = offers.listing(listingId).orElse(null);
+        if (listing == null) {
+            return;
+        }
+        for (OfferRepository.Row row : offers.byStatus(listingId, OfferStatus.PENDING)) {
+            if (stillFits(row.price(), listing)) {
+                continue;
+            }
+            if (offers.transition(row.id(), OfferStatus.PENDING, OfferStatus.REJECTED, null, now) == 1) {
+                events.afterCommit(listingId, row.id(), "REJECTED", row.price(), OfferStatus.REJECTED, null, now);
+                notifyRejected(row.buyerId(), row.id());
+            }
+        }
+    }
+
+    /** 생성 때와 같은 조건(OFFER-OFFER-003·004)을 지금 매물로 다시 본다. 1,000원 단위는 제안가 자체의 성질이라 빼도 된다. */
+    private static boolean stillFits(int offeredPrice, OfferRepository.Listing listing) {
+        return "NORMAL".equals(listing.type())
+                && listing.negotiable()
+                && offeredPrice < listing.price()
+                && offeredPrice >= ListingContextReader.minOfferedPrice(listing.faceValue());
+    }
+
     /** OFFER-OFFER-013 — 발행자의 트랜잭션에 합류해 같은 트랜잭션에서 거절한다. */
     @Transactional
     public void rejectPendingForListing(long listingId, Instant now) {
@@ -241,7 +290,8 @@ public class OfferService {
         notifications.notifyPush(sellerId, "OFFER_RECEIVED", row.id(),
                 "새 가격제안이 도착했습니다",
                 money(row.price()) + "원 제안이 들어왔습니다. 수락하거나 거절해 주세요.",
-                "/tickets/" + row.listingId() + "/offers");
+                // 역할 없이 열면 화면은 구매자 관점이라 받은 제안이 보이지 않는다.
+                "/tickets/" + row.listingId() + "/offers?role=SELLER");
     }
 
     /**
@@ -299,6 +349,14 @@ public class OfferService {
             throw OfferErrors.reservationExpired();
         }
         return new PriceOfferService.PayableOffer(row.id(), row.listingId(), row.buyerId(), row.price());
+    }
+
+    /** 수락은 매물을 예약하므로 한 매물에 {@code ACCEPTED}는 하나뿐이다. 남의 제안·다른 단가는 거른다. */
+    public Optional<Long> findAccepted(Long listingId, Long buyerId, int unitPrice) {
+        return offers.byStatus(listingId, OfferStatus.ACCEPTED).stream()
+                .filter(row -> row.buyerId() == buyerId && row.price() == unitPrice)
+                .map(OfferRepository.Row::id)
+                .findFirst();
     }
 
     /** 호출자의 주문 생성 트랜잭션 안이다. 대사로 늦게 확정된 결제도 여기 오므로 {@code expires_at}은 보지 않는다(OFFER-RESV-007). */

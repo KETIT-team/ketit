@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.time.Utc;
 import com.getit.common.security.JwtTokenService;
@@ -23,6 +24,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 자동구매 에이전트 API의 계약. 정본은 docs/api/trade-api.md §3이다.
@@ -48,6 +51,9 @@ class AgentApiTest {
     private static final long CARD = 9201L;
     private static final long OTHER_CARD = 9202L;
     private static final long REVOKED_CARD = 9203L;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private MockMvc mockMvc;
@@ -273,6 +279,27 @@ class AgentApiTest {
     }
 
     @Test
+    @DisplayName("이미 시작한 회차를 지목하면 422다 — 잡을 수 없는 자동구매가 공연당 한 자리를 차지하지 않는다")
+    void startedSessionRejected() throws Exception {
+        long started = SESSION + 1;
+        jdbcClient.sql("""
+                INSERT INTO performance_session (id, performance_id, starts_at, created_at)
+                VALUES (:id, :performanceId, DATE_SUB(NOW(6), INTERVAL 1 HOUR), NOW(6))
+                """).param("id", started).param("performanceId", PERFORMANCE).update();
+        String body = """
+                {"performanceId":%d,"sessionId":%d,"maxUnitPrice":120000,"quantity":1,
+                 "paymentMethodId":%d,"seatType":null,"seatGrades":[],"minFloor":null,"maxFloor":null,
+                 "zones":[],"adjacentOnly":false,"deliveryMethods":["PIN"],"expiresAt":"%s"}
+                """;
+
+        mockMvc.perform(createRequest(body.formatted(PERFORMANCE, started, CARD, plusHoursKst(3))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field=='sessionId' && @.code=='SESSION_ALREADY_STARTED')]").exists());
+        mockMvc.perform(createRequest(body.formatted(PERFORMANCE, SESSION, CARD, plusHoursKst(3))))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
     @DisplayName("구역은 열한 개째부터 422다 — 후보 없는 공연의 직접 입력 상한이 서버에도 있다")
     void zoneCountCapped() throws Exception {
         String many = """
@@ -358,6 +385,17 @@ class AgentApiTest {
     @Test
     @DisplayName("타인 소유 결제수단은 존재를 숨기지 않고 403이다")
     void othersPaymentMethodIsForbidden() throws Exception {
+        mockMvc.perform(createRequest(body(OTHER_CARD, 50000, 1, null, "[]", "", false)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    /** 관리자도 남의 카드로 자동구매를 걸 수 없다 — 걸리면 남의 카드가 관리자의 구매로 승인된다. */
+    @Test
+    @DisplayName("관리자도 남의 결제수단으로는 등록할 수 없다 — 403")
+    void adminCannotUseOthersPaymentMethod() throws Exception {
+        TestAdmins.grant(jdbcClient, OWNER);
+        token = tokenService.issueAccessToken(OWNER, Role.ADMIN);
         mockMvc.perform(createRequest(body(OTHER_CARD, 50000, 1, null, "[]", "", false)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
@@ -461,6 +499,27 @@ class AgentApiTest {
         mockMvc.perform(get("/api/automatic-purchases/999999").header("Authorization", "Bearer " + token))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("AGENT_NOT_FOUND"));
+    }
+
+    /** 내 카드가 걸린 조건이다. 읽기뿐 아니라 바꾸는 요청도 남의 것이면 하나도 되지 않는다. */
+    @Test
+    @DisplayName("타인의 자동구매는 수정·연장·취소·재생성이 모두 403이고 그대로 남는다")
+    void othersCannotChangeMyAgent() throws Exception {
+        long agentId = createAgent();
+        String later = plusHoursKst(6);
+
+        for (var request : java.util.List.of(
+                patch("/api/automatic-purchases/" + agentId).content("{\"version\":0,\"maxUnitPrice\":1000000}"),
+                post("/api/automatic-purchases/" + agentId + "/extend").content("{\"version\":0,\"expiresAt\":\"" + later + "\"}"),
+                delete("/api/automatic-purchases/" + agentId + "?version=0"),
+                post("/api/automatic-purchases/" + agentId + "/recreate").header("Idempotency-Key", "others-recreate")
+                        .content("{\"expiresAt\":\"" + later + "\"}"))) {
+            mockMvc.perform(request.header("Authorization", "Bearer " + otherToken).contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isForbidden());
+        }
+
+        org.assertj.core.api.Assertions.assertThat(jdbcClient.sql("SELECT CONCAT(status, '/', version) FROM agent").query(String.class).list())
+                .containsExactly("ACTIVE/0");
     }
 
     @Test
@@ -702,6 +761,44 @@ class AgentApiTest {
         org.assertj.core.api.Assertions.assertThat(statuses).containsOnlyOnce(201);
         org.assertj.core.api.Assertions.assertThat(statuses).filteredOn(s -> s != 201).containsOnly(409);
         org.assertj.core.api.Assertions.assertThat(countAgents()).isEqualTo(1);
+    }
+
+    /** 두 기기에서 "다시 등록"을 함께 누른 경우다. 회원 행을 쥐고 둘 다 기다리게 한 뒤 놓는다. */
+    @Test
+    @DisplayName("같은 원본의 재생성이 동시에 와도 하나만 생긴다 (AP-REG-007)")
+    void concurrentRecreationsCreateOnlyOne() throws Exception {
+        long source = createAgent();
+        jdbcClient.sql("UPDATE agent SET status = 'PAYMENT_FAILED' WHERE id = :id").param("id", source).update();
+        java.util.List<Integer> statuses = new java.util.ArrayList<>();
+
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var racers = new TransactionTemplate(transactionManager).execute(tx -> {
+                jdbcClient.sql("SELECT u.id FROM `user` u JOIN agent a ON a.user_id = u.id WHERE a.id = :id FOR UPDATE OF u")
+                        .param("id", source).query(Long.class).single();
+                var started = java.util.stream.Stream.of("recreate-race-1", "recreate-race-2")
+                        .map(key -> pool.submit(() -> mockMvc.perform(recreate(source, key))
+                                .andReturn().getResponse().getStatus()))
+                        .toList();
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10))
+                        .until(() -> waitingOnUser() == 2);
+                return started;
+            });
+            for (var racer : racers) {
+                statuses.add(racer.get(30, java.util.concurrent.TimeUnit.SECONDS));
+            }
+        }
+
+        org.assertj.core.api.Assertions.assertThat(statuses).containsExactlyInAnyOrder(201, 409);
+        org.assertj.core.api.Assertions.assertThat(countAgents()).isEqualTo(2);
+    }
+
+    private int waitingOnUser() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'user'
+                        """).query(Integer.class).single();
     }
 
     // ---- 목록에서 숨김(AP-REG-011) -----------------------------------------

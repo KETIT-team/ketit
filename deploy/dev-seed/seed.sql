@@ -25,6 +25,9 @@
 -- 그래서 넣은 지 하루가 지나면 인기 순위가 비고, 그때는 위 TRUNCATE 후 다시 실행한다.
 SET @pw = '$2a$10$mRewjOwFQ9.tDFZicSE5XOumPrYF2GGPUxu44iDwtbV3.C18xwyQ2'; -- getit-demo-2026
 SET @now = UTC_TIMESTAMP(6);
+-- 공연·회차 날짜는 오늘(KST) 기준 상대값이다. 날짜를 박아 두면 지난 뒤로는 ListingScheduler가
+-- 매물을 5초 안에 모두 내려 화면이 빈다.
+SET @today = DATE(CONVERT_TZ(@now, '+00:00', '+09:00'));
 
 INSERT INTO user (email, password_hash, nickname, phone_number, phone_verified_at, seller_status, role, point_balance, created_at, updated_at) VALUES
  ('seller01@local.test', @pw, '티켓요정',   '01011110001', @now, 'ACTIVE', 'USER',  5000, @now, @now),
@@ -34,39 +37,40 @@ INSERT INTO user (email, password_hash, nickname, phone_number, phone_verified_a
  ('admin01@local.test',  @pw, '운영자로컬', '01011110005', @now, 'ACTIVE', 'ADMIN',    0, @now, @now);
 
 INSERT INTO performance (kopis_id, title, genre, venue_name, poster_url, starts_on, ends_on, seat_scale, created_at, updated_at) VALUES
- ('LOCAL0001', '레미제라블 [서울]',        '뮤지컬',              '블루스퀘어 신한카드홀', NULL, '2026-09-01', '2026-12-20', 1760, @now, @now),
- ('LOCAL0002', '오페라의 유령 [대학로]',   '뮤지컬',              '샤롯데씨어터',          NULL, '2026-09-10', '2026-11-30',  1240, @now, @now),
- ('LOCAL0003', '위키드',                   '뮤지컬',              '예술의전당 오페라극장', NULL, '2026-10-01', '2027-01-15',  2280, @now, @now),
- ('LOCAL0004', '2026 윈터 콘서트',         '대중음악',            'KSPO DOME',             NULL, '2026-09-20', '2026-12-25', 12000, @now, @now),
- ('LOCAL0005', '인디밴드 라이브 vol.12',   '대중음악',            '롤링홀',                NULL, '2026-09-15', '2026-10-31',   400, @now, @now),
- ('LOCAL0006', '라이어 1탄',               '연극',                '대학로 TOM 2관',        NULL, '2026-09-05', '2026-12-31',   280, @now, @now),
- ('LOCAL0007', '햄릿',                     '연극',                '국립극장 달오름',       NULL, '2026-10-05', '2026-11-20',   520, @now, @now),
- ('LOCAL0008', '신년 기획 클래식 음악회',  '서양음악(클래식)',    '롯데콘서트홀',          NULL, '2026-10-10', '2026-12-30',  2036, @now, @now),
- ('LOCAL0009', '호두까기인형',             '무용(서양/한국무용)', '세종문화회관 대극장',   NULL, '2026-11-01', '2026-12-28',  3022, @now, @now);
+ ('LOCAL0001', '레미제라블 [서울]',        '뮤지컬',              '블루스퀘어 신한카드홀', NULL, DATE_ADD(@today, INTERVAL -21 DAY), DATE_ADD(@today, INTERVAL 89 DAY), 1760, @now, @now),
+ ('LOCAL0002', '오페라의 유령 [대학로]',   '뮤지컬',              '샤롯데씨어터',          NULL, DATE_ADD(@today, INTERVAL -12 DAY), DATE_ADD(@today, INTERVAL 69 DAY),  1240, @now, @now),
+ ('LOCAL0003', '위키드',                   '뮤지컬',              '예술의전당 오페라극장', NULL, DATE_ADD(@today, INTERVAL 9 DAY), DATE_ADD(@today, INTERVAL 115 DAY),  2280, @now, @now),
+ ('LOCAL0004', '2026 윈터 콘서트',         '대중음악',            'KSPO DOME',             NULL, DATE_ADD(@today, INTERVAL -2 DAY), DATE_ADD(@today, INTERVAL 94 DAY), 12000, @now, @now),
+ ('LOCAL0005', '인디밴드 라이브 vol.12',   '대중음악',            '롤링홀',                NULL, DATE_ADD(@today, INTERVAL -7 DAY), DATE_ADD(@today, INTERVAL 39 DAY),   400, @now, @now),
+ ('LOCAL0006', '라이어 1탄',               '연극',                '대학로 TOM 2관',        NULL, DATE_ADD(@today, INTERVAL -17 DAY), DATE_ADD(@today, INTERVAL 100 DAY),   280, @now, @now),
+ ('LOCAL0007', '햄릿',                     '연극',                '국립극장 달오름',       NULL, DATE_ADD(@today, INTERVAL 13 DAY), DATE_ADD(@today, INTERVAL 59 DAY),   520, @now, @now),
+ ('LOCAL0008', '신년 기획 클래식 음악회',  '서양음악(클래식)',    '롯데콘서트홀',          NULL, DATE_ADD(@today, INTERVAL 18 DAY), DATE_ADD(@today, INTERVAL 99 DAY),  2036, @now, @now),
+ ('LOCAL0009', '호두까기인형',             '무용(서양/한국무용)', '세종문화회관 대극장',   NULL, DATE_ADD(@today, INTERVAL 40 DAY), DATE_ADD(@today, INTERVAL 97 DAY),  3022, @now, @now);
 
 -- 회차. KST 벽시계 값을 UTC로 바꿔 저장한다.
 INSERT INTO performance_session (performance_id, starts_at, created_at)
 SELECT p.id, CONVERT_TZ(d.kst, '+09:00', '+00:00'), @now
 FROM performance p
 JOIN (
-  SELECT 'LOCAL0001' k, '2026-09-26 19:30:00' kst UNION ALL SELECT 'LOCAL0001', '2026-10-03 14:00:00' UNION ALL
-  SELECT 'LOCAL0002',   '2026-09-24 20:00:00'     UNION ALL SELECT 'LOCAL0002', '2026-10-08 19:00:00' UNION ALL
-  SELECT 'LOCAL0003',   '2026-10-05 19:30:00'     UNION ALL SELECT 'LOCAL0003', '2026-10-17 15:00:00' UNION ALL
-  SELECT 'LOCAL0004',   '2026-09-23 18:00:00'     UNION ALL SELECT 'LOCAL0004', '2026-10-11 18:00:00' UNION ALL
-  SELECT 'LOCAL0005',   '2026-09-25 20:00:00'     UNION ALL
-  SELECT 'LOCAL0006',   '2026-09-27 16:00:00'     UNION ALL SELECT 'LOCAL0006', '2026-10-09 20:00:00' UNION ALL
-  SELECT 'LOCAL0007',   '2026-10-06 19:30:00'     UNION ALL
-  SELECT 'LOCAL0008',   '2026-10-12 17:00:00'     UNION ALL
-  SELECT 'LOCAL0009',   '2026-11-07 19:00:00'
+  SELECT 'LOCAL0001' k, CONCAT(DATE_ADD(@today, INTERVAL 4 DAY), ' 19:30:00') kst UNION ALL SELECT 'LOCAL0001', CONCAT(DATE_ADD(@today, INTERVAL 11 DAY), ' 14:00:00') UNION ALL
+  SELECT 'LOCAL0002',   CONCAT(DATE_ADD(@today, INTERVAL 2 DAY), ' 20:00:00')     UNION ALL SELECT 'LOCAL0002', CONCAT(DATE_ADD(@today, INTERVAL 16 DAY), ' 19:00:00') UNION ALL
+  SELECT 'LOCAL0003',   CONCAT(DATE_ADD(@today, INTERVAL 13 DAY), ' 19:30:00')     UNION ALL SELECT 'LOCAL0003', CONCAT(DATE_ADD(@today, INTERVAL 25 DAY), ' 15:00:00') UNION ALL
+  SELECT 'LOCAL0004',   CONCAT(DATE_ADD(@today, INTERVAL 1 DAY), ' 18:00:00')     UNION ALL SELECT 'LOCAL0004', CONCAT(DATE_ADD(@today, INTERVAL 19 DAY), ' 18:00:00') UNION ALL
+  SELECT 'LOCAL0005',   CONCAT(DATE_ADD(@today, INTERVAL 3 DAY), ' 20:00:00')     UNION ALL
+  SELECT 'LOCAL0006',   CONCAT(DATE_ADD(@today, INTERVAL 5 DAY), ' 16:00:00')     UNION ALL SELECT 'LOCAL0006', CONCAT(DATE_ADD(@today, INTERVAL 17 DAY), ' 20:00:00') UNION ALL
+  SELECT 'LOCAL0007',   CONCAT(DATE_ADD(@today, INTERVAL 14 DAY), ' 19:30:00')     UNION ALL
+  SELECT 'LOCAL0008',   CONCAT(DATE_ADD(@today, INTERVAL 20 DAY), ' 17:00:00')     UNION ALL
+  SELECT 'LOCAL0009',   CONCAT(DATE_ADD(@today, INTERVAL 46 DAY), ' 19:00:00')
 ) d ON d.k = p.kopis_id;
 
--- 매물. 전부 AVAILABLE이고 좌석은 지정석이다.
+-- 매물. 전부 AVAILABLE이고 좌석은 지정석이다. seat_numbers는 정수 배열이고 길이가 quantity와 같다(ERD §3.6).
+-- 구역은 화면이 단위를 붙이므로 이름만 적는다(A구역 → A).
 INSERT INTO listing (seller_id, session_id, type, quantity, seat_type, seat_grade, floor, zone, row_no,
                      seat_numbers, delivery, price, face_value, negotiable, description, status, created_at, updated_at)
 SELECT
   CASE WHEN (s.id % 2) = 0 THEN u1.id ELSE u2.id END,
   s.id, 'NORMAL', n.q, 'RESERVED', n.grade, 1, n.zone, n.row_no,
-  JSON_ARRAY(CONCAT(n.row_no, '-', n.seat)), JSON_ARRAY('PIN', 'ONSITE'),
+  IF(n.q = 2, JSON_ARRAY(n.seat, n.seat + 1), JSON_ARRAY(n.seat)), JSON_ARRAY('PIN', 'ONSITE'),
   n.price, n.face, 0, NULL, 'AVAILABLE',
   DATE_SUB(@now, INTERVAL n.age_min MINUTE), DATE_SUB(@now, INTERVAL n.age_min MINUTE)
 FROM performance_session s
@@ -74,34 +78,34 @@ JOIN performance p ON p.id = s.performance_id
 JOIN user u1 ON u1.email = 'seller01@local.test'
 JOIN user u2 ON u2.email = 'seller02@local.test'
 JOIN (
-  SELECT 'LOCAL0001' k, 2 q, 'VIP석' grade, 'A구역' zone, '3' row_no, 12 seat, 132000 price, 150000 face,  40 age_min UNION ALL
-  SELECT 'LOCAL0001',   1,   'R석',        'B구역',      '7',         4,     88000,        110000,       180 UNION ALL
-  SELECT 'LOCAL0002',   2,   'R석',        '1층',        '5',         21,    72000,         90000,        25 UNION ALL
-  SELECT 'LOCAL0002',   1,   'S석',        '2층',        '11',        3,     49000,         70000,       300 UNION ALL
-  SELECT 'LOCAL0003',   2,   'VIP석',      'A구역',      '2',         8,    155000,        180000,        10 UNION ALL
-  SELECT 'LOCAL0003',   1,   'R석',        'C구역',      '14',        30,    96000,        140000,       420 UNION ALL
+  SELECT 'LOCAL0001' k, 2 q, 'VIP석' grade, 'A' zone, '3' row_no, 12 seat, 132000 price, 150000 face,  40 age_min UNION ALL
+  SELECT 'LOCAL0001',   1,   'R석',        'B',      '7',         4,     88000,        110000,       180 UNION ALL
+  SELECT 'LOCAL0002',   2,   'R석',        'A',        '5',         21,    72000,         90000,        25 UNION ALL
+  SELECT 'LOCAL0002',   1,   'S석',        'B',        '11',        3,     49000,         70000,       300 UNION ALL
+  SELECT 'LOCAL0003',   2,   'VIP석',      'A',      '2',         8,    155000,        180000,        10 UNION ALL
+  SELECT 'LOCAL0003',   1,   'R석',        'C',      '14',        30,    96000,        140000,       420 UNION ALL
   SELECT 'LOCAL0004',   2,   '지정석',     '플로어',     'F2',        55,   121000,        143000,        55 UNION ALL
-  SELECT 'LOCAL0004',   1,   '지정석',     '2층',        '9',         17,    77000,         99000,       600 UNION ALL
-  SELECT 'LOCAL0005',   2,   '전석',       '스탠딩존',   '1',         6,     36000,         44000,        90 UNION ALL
-  SELECT 'LOCAL0006',   2,   'R석',        '1층',        '4',         9,     35000,         50000,       150 UNION ALL
-  SELECT 'LOCAL0007',   1,   'S석',        '1층',        '8',         14,    42000,         60000,       210 UNION ALL
-  SELECT 'LOCAL0008',   2,   'R석',        '1층',        '6',         22,    58000,         80000,       330 UNION ALL
-  SELECT 'LOCAL0009',   2,   'S석',        '2층',        '10',        5,     64000,         90000,       480
+  SELECT 'LOCAL0004',   1,   '지정석',     'B',        '9',         17,    77000,         99000,       600 UNION ALL
+  SELECT 'LOCAL0005',   2,   '전석',       'A',   '1',         6,     36000,         44000,        90 UNION ALL
+  SELECT 'LOCAL0006',   2,   'R석',        'A',        '4',         9,     35000,         50000,       150 UNION ALL
+  SELECT 'LOCAL0007',   1,   'S석',        'A',        '8',         14,    42000,         60000,       210 UNION ALL
+  SELECT 'LOCAL0008',   2,   'R석',        'A',        '6',         22,    58000,         80000,       330 UNION ALL
+  SELECT 'LOCAL0009',   2,   'S석',        'B',        '10',        5,     64000,         90000,       480
 ) n ON n.k = p.kopis_id AND s.id = (SELECT MIN(s2.id) FROM performance_session s2 WHERE s2.performance_id = p.id);
 
 -- 자동인하 매물 셋. 시작가에서 단계적으로 내려간다.
 INSERT INTO listing (seller_id, session_id, type, quantity, seat_type, seat_grade, floor, zone, row_no,
                      seat_numbers, delivery, price, face_value, negotiable, description, status, created_at, updated_at)
 SELECT u.id, s.id, 'DUTCH', 1, 'RESERVED', d.grade, 1, d.zone, d.row_no,
-       JSON_ARRAY(CONCAT(d.row_no, '-', d.seat)), JSON_ARRAY('PIN'), NULL, d.face, 0, NULL, 'AVAILABLE',
+       JSON_ARRAY(d.seat), JSON_ARRAY('PIN'), NULL, d.face, 0, NULL, 'AVAILABLE',
        DATE_SUB(@now, INTERVAL d.age_min MINUTE), DATE_SUB(@now, INTERVAL d.age_min MINUTE)
 FROM performance_session s
 JOIN performance p ON p.id = s.performance_id
 JOIN user u ON u.email = 'seller02@local.test'
 JOIN (
-  SELECT 'LOCAL0001' k, 'R석' grade, 'C구역' zone, '9' row_no, 31 seat, 110000 face, 120000 start_price, 78000 floor_price, 3000 step_amount, 30 step_min, 120 age_min UNION ALL
-  SELECT 'LOCAL0003',   'S석',       'D구역',      '18',        7,     120000,       132000,               85000,          4000,             45,          75 UNION ALL
-  SELECT 'LOCAL0004',   '지정석',    '3층',        '21',        12,     99000,        94000,               55000,          2500,             20,         200
+  SELECT 'LOCAL0001' k, 'R석' grade, 'C' zone, '9' row_no, 31 seat, 110000 face, 108000 start_price, 78000 floor_price, 3000 step_amount, 30 step_min, 120 age_min UNION ALL
+  SELECT 'LOCAL0003',   'S석',       'D',      '18',        7,     120000,       117000,               85000,          4000,             45,          75 UNION ALL
+  SELECT 'LOCAL0004',   '지정석',    'C',        '21',        12,     99000,        94000,               55000,          2500,             20,         200
 ) d ON d.k = p.kopis_id AND s.id = (SELECT MIN(s2.id) FROM performance_session s2 WHERE s2.performance_id = p.id);
 
 INSERT INTO listing_dutch (listing_id, start_price, floor_price, step_amount, step_interval_sec, started_at)
@@ -110,8 +114,8 @@ FROM listing l
 JOIN performance_session s ON s.id = l.session_id
 JOIN performance p ON p.id = s.performance_id
 JOIN (
-  SELECT 'LOCAL0001' k, 120000 start_price, 78000 floor_price, 3000 step_amount, 30 step_min, 120 age_min UNION ALL
-  SELECT 'LOCAL0003',   132000,             85000,             4000,             45,           75 UNION ALL
+  SELECT 'LOCAL0001' k, 108000 start_price, 78000 floor_price, 3000 step_amount, 30 step_min, 120 age_min UNION ALL
+  SELECT 'LOCAL0003',   117000,             85000,             4000,             45,           75 UNION ALL
   SELECT 'LOCAL0004',    94000,             55000,             2500,             20,          200
 ) d ON d.k = p.kopis_id
 WHERE l.type = 'DUTCH';

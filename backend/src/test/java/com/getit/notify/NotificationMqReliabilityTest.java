@@ -517,7 +517,7 @@ class NotificationMqReliabilityTest {
         jdbc.sql("""
                 INSERT INTO push_subscription(user_id,endpoint,p256dh,auth,created_at)
                 VALUES(:id,:endpoint,'p256dh-value','auth-value',:now)
-                """).param("id", userId).param("endpoint", "https://push.test/endpoint/" + userId)
+                """).param("id", userId).param("endpoint", "https://fcm.googleapis.com/fcm/send/" + userId)
                 .param("now", Utc.toDb(Instant.now())).update();
     }
 

@@ -4,7 +4,6 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Component;
 
@@ -22,8 +21,14 @@ class WebPushSender {
     /** 폰이 꺼져 있어도 24시간 안에 켜지면 전달된다. 설계 §5.2의 값이다. */
     private static final int TTL_SECONDS = 86400;
 
-    /** FCM·APNs는 보통 수백 ms 안에 답한다. 넘으면 실패로 보고 대기줄의 재시도(5분 뒤)에 맡긴다. */
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
+    /**
+     * 요청 하나를 기다리는 상한. 문자 발송의 응답 대기와 같은 값이다.
+     *
+     * <p>대기줄을 한 줄씩 보내므로 한 곳이 응답하지 않으면 뒤의 알림이 문자까지 멈춘다.
+     * 라이브러리가 {@code HttpRequest}를 안에서 만들어 요청 제한 시간을 넣을 자리가 없어서,
+     * 비동기로 보내고 여기까지만 기다린다. 넘기면 요청을 취소하고 실패로 센다.
+     */
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
     private final nl.martijndwars.webpush.PushService pushService;
 
@@ -41,13 +46,12 @@ class WebPushSender {
                             .payload(payloadJson)
                             .ttl(TTL_SECONDS)
                             .build();
-            // 요청 전체 상한. 연결 뒤 응답을 끝없이 미루는 호스트도 끊는다(연결 타임아웃만으로는 못 막는다).
-            CompletableFuture<HttpResponse<Void>> pending = pushService.sendAsync(notification);
+            CompletableFuture<HttpResponse<Void>> response = pushService.sendAsync(notification);
             try {
-                return pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).statusCode();
-            } catch (TimeoutException e) {
-                pending.cancel(true);
-                throw e;
+                return response.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).statusCode();
+            } finally {
+                // 끝난 요청이면 아무 일도 하지 않는다. 시간을 넘긴 요청은 연결까지 정리한다.
+                response.cancel(true);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

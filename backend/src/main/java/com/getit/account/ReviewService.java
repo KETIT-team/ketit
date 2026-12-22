@@ -18,6 +18,7 @@ import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -68,17 +69,19 @@ public class ReviewService {
      * 리뷰 1건 작성. 주문당 하나이며 그 주문의 구매자만 쓸 수 있다({@code ACC-REV-001}).
      *
      * <p>수정·삭제 경로는 존재하지 않는다({@code ACC-REV-004}).
+     *
+     * <p><b>{@code READ_COMMITTED}인 이유가 있다.</b> 기본 격리 수준은 첫 조회 시점의 스냅숏을 끝까지 쓴다. 판매자
+     * 행의 잠금을 기다리는 동안 앞 리뷰가 커밋돼도 평균을 낼 때 보이지 않아, 나중 리뷰가 자기 점수만으로 낸 평균이
+     * 남는다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ReviewResponse write(Long orderId, WriteReviewRequest request) {
         Long reviewerId = currentUserProvider.requireUserId();
         ReviewableOrder order = orderReader.find(orderId)
                 .orElseThrow(ReviewErrors::orderNotFound);
         // 판매자와 제3자는 403이다 — 존재를 은닉하는 404로 바꾸지 않는다.
         //
-        // requireOwner를 쓰지 않는 이유는 그것이 ADMIN을 통과시키기 때문이다. §5의 액터는
-        // "USER(그 주문의 구매자)"뿐이고, 관리자가 남의 이름으로 리뷰를 쓰면 review_score가
-        // 오염된다. 관리자 열람 경로와는 다른 문제다.
+        // §5의 액터는 "USER(그 주문의 구매자)"뿐이다. 관리자도 남의 주문에는 쓸 수 없다.
         if (!order.buyerId().equals(reviewerId)) {
             throw ApiException.of(ErrorCode.FORBIDDEN);
         }

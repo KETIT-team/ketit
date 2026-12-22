@@ -5,7 +5,7 @@
 - `/my/points`는 기존 MY 포인트 메뉴에서 진입한다. KETIT 공통 카드·Button·AsyncState를 재사용한다.
 - 실제 모드의 잔액은 GET /api/users/me의 pointBalance, 내역은 GET /api/users/me/points의 items를 사용한다. limit=20과 불투명 cursor만 전송한다.
 - 원장 합산, 충전·출금, 수정·삭제, 임의 거래 필터는 없다. 서버의 최신순 정렬과 금액 부호를 그대로 표시한다.
-- PENALTY_COMPENSATION은 판매 취소 보상 적립, PURCHASE_REDEMPTION은 구매 사용, REDEMPTION_REVERSED는 환불 사용분 복원이다. refId를 모두 주문 ID로 해석하지 않는다.
+- PENALTY_COMPENSATION은 판매자 페널티 보상 적립(판매자 취소와 판매자 귀책 분쟁 환불 둘 다, `ESCROW-PT-004` — 원장 줄로는 둘을 가를 수 없어 둘에 맞는 말을 쓴다), PURCHASE_REDEMPTION은 구매 사용, REDEMPTION_REVERSED는 환불 사용분 복원이다. refId를 모두 주문 ID로 해석하지 않는다.
 - 화면 진입·새로고침 버튼은 첫 페이지와 잔액을 다시 조회한다. 결제/취소 화면에서 돌아오면 화면이 새로 열리므로 같은 방식이다. 백그라운드 원장 계산이나 무한 폴링은 없다.
 - 탭 표시 복귀(`visibilitychange` → visible)와 bfcache 복원(`pageshow`의 `persisted`)도 다시 조회한다. 둘이 연달아 와도 1초 안의 복귀와 조회 중인 복귀는 한 번으로 센다. 창 `focus`는 듣지 않는다 — 알림을 보고 돌아올 때 세 신호가 겹쳐 요청이 2~3번 나갔다(#354).
 - 복귀 재조회는 보던 위치를 바꾸지 않는다. 1페이지면 잔액과 첫 페이지를 다시 받아 새 내역을 반영하고, 다음 페이지로 넘어가 있으면 잔액만 새로 받고 보던 페이지는 그대로 둔다. 새 내역은 1페이지로 돌아가면(이전 페이지·새로고침) 그때 받는다. 조회 중에는 이전 잔액·내역을 그린 채로 둔다.

@@ -116,7 +116,7 @@ class OfferNotificationTest {
     }
 
     @Test
-    @DisplayName("제안 도착 알림은 알림함 목록에서도 그 매물의 제안 화면 경로를 싣는다")
+    @DisplayName("제안 도착 알림은 그 매물의 제안 화면을 판매자 관점으로 여는 경로를 싣는다")
     void receivedNotificationCarriesTheListingOffersPath() throws Exception {
         long offerId = offer(BUYER_A, 90000);
 
@@ -125,11 +125,12 @@ class OfferNotificationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].type").value("OFFER_RECEIVED"))
                 .andExpect(jsonPath("$.items[0].refId").value(offerId))
-                .andExpect(jsonPath("$.items[0].path").value("/tickets/" + LISTING + "/offers"));
+                // 역할이 없으면 화면은 구매자 관점으로 열려 "아직 가격제안이 없어요"를 보인다.
+                .andExpect(jsonPath("$.items[0].path").value("/tickets/" + LISTING + "/offers?role=SELLER"));
         // 푸시 클릭 대상과 알림함 경로가 같다.
         assertThat(jdbc.sql("SELECT path FROM notification_delivery WHERE user_id = :id")
                 .param("id", SELLER).query(String.class).single())
-                .isEqualTo("/tickets/" + LISTING + "/offers");
+                .isEqualTo("/tickets/" + LISTING + "/offers?role=SELLER");
     }
 
     @Test

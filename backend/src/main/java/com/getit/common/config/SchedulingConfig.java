@@ -31,7 +31,7 @@ public class SchedulingConfig {
      * <p><b>이 빈이 없으면 배경 작업이 채팅 브로커의 스레드를 빌려 쓴다.</b> STOMP 설정
      * ({@code @EnableWebSocketMessageBroker})이 {@code messageBrokerTaskScheduler}
      * (스레드 = vCPU 수)를 {@code TaskScheduler} 빈으로 등록한다. 그러면 Boot는 자기 스케줄러를
-     * 만들지 않고({@code @ConditionalOnMissingBean(TaskScheduler)}), {@code @Scheduled} 17개가
+     * 만들지 않고({@code @ConditionalOnMissingBean(TaskScheduler)}), {@code @Scheduled}가 모두
      * 타입으로 찾은 그 풀에서 돈다. 토스가 느려져 대사·환불 루프가 그 몇 개 스레드를 붙잡으면
      * 알림 발송·매물 만료·가격제안 예약 만료(OFFER-RESV-003)까지 멈춘다.
      *

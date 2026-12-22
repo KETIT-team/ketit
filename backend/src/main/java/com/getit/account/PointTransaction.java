@@ -11,9 +11,8 @@ import jakarta.persistence.Table;
 /**
  * 포인트 원장 1행. 스키마 정본은 docs/erd/getit-erd.md §3.27이다.
  *
- * <p><b>이 영역은 원장을 읽기만 한다.</b> 적립·사용·복원을 쓰는 것은 주문 취소와 구매 결제
- * 경로({@code ESCROW-PT-003}·{@code ESCROW-PT-005})이며 이 엔터티에 세터를 두지 않는다.
- * 원장 행은 수정·삭제되지 않는다.
+ * <p><b>이 엔터티는 읽기 전용이다.</b> 쓰기는 {@link PointLedgerService} 한 곳이 잔액과 함께 하므로
+ * 세터를 두지 않는다. 원장 행은 수정·삭제되지 않는다.
  *
  * <p>잔액은 여기 합계가 아니라 {@code user.point_balance} 캐시가 준다. 둘이 어긋나면 캐시가
  * 틀린 것이고, 그 검증을 테스트가 한다.

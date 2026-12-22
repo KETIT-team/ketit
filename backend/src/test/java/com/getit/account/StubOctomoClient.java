@@ -1,5 +1,7 @@
 package com.getit.account;
 
+import com.getit.common.error.ApiException;
+import com.getit.common.error.ErrorCode;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -13,10 +15,16 @@ public class StubOctomoClient implements OctomoClient {
 
     private final Set<String> delivered = new HashSet<>();
     private int existsCalls;
+    private boolean unavailable;
 
     /** 그 번호에서 그 본문의 문자가 도착했다고 친다. */
     public void deliver(String mobileNum, String text) {
         delivered.add(mobileNum + "|" + text);
+    }
+
+    /** 다음 조회 한 번은 제공자가 답하지 않는다. */
+    public void failNextLookup() {
+        unavailable = true;
     }
 
     public int existsCalls() {
@@ -25,12 +33,17 @@ public class StubOctomoClient implements OctomoClient {
 
     public void reset() {
         delivered.clear();
+        unavailable = false;
         existsCalls = 0;
     }
 
     @Override
     public boolean messageExists(String mobileNum, String text) {
         existsCalls++;
+        if (unavailable) {
+            unavailable = false;
+            throw ApiException.of(ErrorCode.PROVIDER_UNAVAILABLE);
+        }
         return delivered.contains(mobileNum + "|" + text);
     }
 

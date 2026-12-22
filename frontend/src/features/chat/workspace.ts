@@ -51,16 +51,25 @@ export const chatWorkspace = USE_MOCK_API ? createChatPreview() : chatApi
 export const chatTransport = USE_MOCK_API ? previewTransport : connectChat
 
 // No order->room endpoint exists: resolve the identifiers returned by the authorized list.
+// 목록에 없으면 내가 삭제한 방에서도 찾는다 — 삭제는 거래가 끝난 방을 내 목록에서만 빼는 것이라(OFFER-CHAT-011)
+// 주문 화면의 채팅 버튼은 그 방에도 가야 한다.
 export async function findOrderRoom(token: string, orderId: number) {
+  const visible = await scanRooms(token, orderId, false)
+  if (visible !== null) return visible
+  const deleted = await scanRooms(token, orderId, true)
+  if (deleted !== null) return deleted
+  throw new ApiError(404, 'CHAT_ROOM_NOT_FOUND', '이 주문의 채팅방을 찾을 수 없습니다.')
+}
+
+async function scanRooms(token: string, orderId: number, hidden: boolean): Promise<number | null> {
   const cursors = new Set<string>()
   let cursor: string | undefined
-  do {
-    const page = await chatWorkspace.rooms(token, cursor)
+  for (;;) {
+    const page = hidden ? await chatWorkspace.rooms(token, cursor, true) : await chatWorkspace.rooms(token, cursor)
     const room = page.items.find(item => item.orderId === orderId)
     if (room) return room.roomId
-    if (!page.hasNext) throw new ApiError(404, 'CHAT_ROOM_NOT_FOUND', '이 주문의 채팅방을 찾을 수 없습니다.')
+    if (!page.hasNext) return null
     if (!page.nextCursor || cursors.has(page.nextCursor)) throw new Error('채팅방 페이지 정보를 확인할 수 없습니다.')
     cursor = page.nextCursor; cursors.add(cursor)
-  } while (cursor)
-  throw new Error('채팅방 페이지 정보를 확인할 수 없습니다.')
+  }
 }

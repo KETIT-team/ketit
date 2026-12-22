@@ -18,7 +18,7 @@ cd backend && ./gradlew --no-daemon cleanTest test
 
 예전에는 배포 서버 `j15b105`에서 돌렸다(로컬 WSL 셸이 docker 그룹 자격을 얻지 못하는 환경이 있었다). 그 서버는 2026-11 기준 내려가 있다.
 
-로컬 실행(`bootRun`)은 `backend/.env`(`.env.example`을 복사)로 DB·시크릿을 채운다. 로컬 MySQL은 `docker-compose.yml`이 띄우지만, 통합 테스트는 이 컨테이너를 쓰지 않는다 — Testcontainers가 테스트마다 별도 MySQL을 띄운다(잠금·예약어·JSON·`DATETIME(6)` 동작을 H2로 대체하지 않는다).
+로컬 실행(`bootRun`)은 `backend/.env`(`.env.example`을 복사)로 DB·시크릿을 채운다. **`JWT_SECRET`은 각자 만든다** — 비었거나 예시 값(`change-me`)이면 로컬이든 운영이든 서버가 뜨지 않는다. 로컬 MySQL은 `docker-compose.yml`이 띄우지만, 통합 테스트는 이 컨테이너를 쓰지 않는다 — Testcontainers가 테스트마다 별도 MySQL을 띄운다(잠금·예약어·JSON·`DATETIME(6)` 동작을 H2로 대체하지 않는다).
 
 ## 패키지 구조
 
@@ -67,20 +67,24 @@ V60 ~       BE-3  매물·탐색
 
 ## 트랜잭션 규약
 
-**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`, `NotificationDeliveryWorker`/`NotificationDeliveryService`(전송 방식이 `db`일 때)가 같은 모양이다. 기본 `rabbit`에서는 `OutboxRelay`가 대기 항목을 브로커로 옮기고 `PushConsumer`·`SmsConsumer`가 바깥 호출을 맡는다.
+**호출자의 트랜잭션 안에서 상태를 확정하고, 외부 호출은 그 트랜잭션 밖에서 한다.** 스케줄러·워커가 그 바깥 호출을 담당하며, 항목마다 자기 트랜잭션을 `@Transactional(propagation = Propagation.REQUIRES_NEW)`로 강제한다 — 한 항목의 실패가 나머지를 되돌리지 못하게 하려는 것이고, 그 전제가 애너테이션이 아니라 호출자의 관례에만 있으면 나중에 트랜잭션 안에서 부르는 호출이 생겨도 조용히 깨진다. `AutoConfirmScheduler`/`AutoConfirmService`, `NotificationDeliveryWorker`/`NotificationDeliveryService`(전송 방식이 `db`일 때)가 같은 모양이다. 기본 `rabbit`에서는 `OutboxRelay`가 대기 항목을 브로커로 옮기고 `PushConsumer`·`SmsConsumer`가 바깥 호출을 맡는다. 항목마다 외부를 부르는 일은 한 번 더 나눈다 — 부르는 빈은 트랜잭션을 열지 않고, 결과를 적는 빈만 연다.
 
 알림이 그 대표 사례다(`AP-NOTIFY-001`, `com.getit.notify` 패키지).
 
 1. 결과 확정 트랜잭션 안에서 `NotificationPublisher`(계약은 `com.getit.contract.NotificationService`)를 호출한다. `@Transactional`을 붙이지 않는다 — 호출자의 트랜잭션에 그대로 얹혀야 롤백이 알림까지 되돌린다. `notification` 행 하나와, 그 순간 회원이 켠 채널 수만큼의 `notification_delivery` 행을 같은 트랜잭션에 커밋한다(`NotificationChannel.canSend`는 이 트랜잭션 안에서 불리므로 로컬 조회만 해야 한다 — 외부 호출·무거운 조회를 넣으면 결제·주문 확정이 알림 판정 때문에 실패할 수 있다).
-2. 커밋 뒤 `OutboxRelay`가 깨어나(`NotificationEnqueuedEvent`의 `afterCommit`, 놓치면 1초 주기) 만기 줄을 `notify.push`·`notify.sms`에 발행하고, 퍼블리셔 컨펌을 받고 반송(mandatory)되지 않은 줄만 지운다. `PushConsumer`·`SmsConsumer`가 트랜잭션 밖에서 보낸다(설계 `docs/superpowers/specs/2026-12-05-notification-mq-design.md` §6). 전송 방식이 `db`면 `NotificationDeliveryWorker`가 5초마다 훑는 예전 경로다.
-3. 발송 실패는 큐 재배달이 아니라 아웃박스로 되돌린다(`DeliveryRescheduler` — 같은 `delivery_key`, 5분 뒤, 5회째 `abandoned_at`, 행은 지우지 않는다). 웹 푸시 404·410은 구독을 지운다(`ACC-PUSH-002`). 문자는 솔라피에 멱등키가 없어 부르기 전에 `sms_send_attempt` 시작 기록을 커밋하고, 시작만 남은 재시도는 목록 조회로 접수부터 확인한다 — 못 찾으면 다시 보낸다(누락보다 중복). 1069는 횟수를 세지 않고 1분 뒤로(첫 시도부터 60분이 지나면 포기), 확정 거절은 재시도 없이 포기한다(설계 §6.3, `docs/integrations/solapi-sms-contract.md`).
+2. 커밋 뒤 `OutboxRelay`가 깨어나(`NotificationEnqueuedEvent`의 `afterCommit`, 놓치면 1초 주기) 만기 줄을 `notify.push`·`notify.sms`에 발행하고, 퍼블리셔 컨펌을 받고 반송(mandatory)되지 않은 줄만 지운다. `PushConsumer`·`SmsConsumer`가 트랜잭션 밖에서 보낸다(설계 `docs/superpowers/specs/2026-12-05-notification-mq-design.md` §6). 전송 방식이 `db`면 `NotificationDeliveryWorker`가 5초마다 훑는 예전 경로다. 한 줄씩 차례로 보내므로 **채널 구현은 응답 대기에 상한을 둔다**(푸시·문자 모두 연결 3초, 응답 5초). 보내는 사이 같은 채팅방의 새 메시지로 바뀐 줄은 지우지 않는다 — 릴레이와 `db` 경로 모두 읽은 내용과 같을 때만 지운다.
+3. 발송 실패는 큐 재배달이 아니라 아웃박스로 되돌린다(`DeliveryRescheduler` — 같은 `delivery_key`, 5분 뒤, 5회째 `abandoned_at`, 행은 지우지 않는다). 웹 푸시 404·410은 구독을 지운다(`ACC-PUSH-002`) — 보낸 그 주소일 때만(`ACC-PUSH-005`). 푸시는 `PushEndpoints`가 아는 푸시 서비스로만 나간다 — 구독 주소는 회원이 보내온 값이다. 문자는 솔라피에 멱등키가 없어 부르기 전에 `sms_send_attempt` 시작 기록을 커밋하고, 시작만 남은 재시도는 목록 조회로 접수부터 확인한다 — 못 찾으면 다시 보낸다(누락보다 중복). 1069는 횟수를 세지 않고 1분 뒤로(첫 시도부터 60분이 지나면 포기), 확정 거절은 재시도 없이 포기한다(설계 §6.3, `docs/integrations/solapi-sms-contract.md`).
 4. 소비자가 처리 자체에 실패하면 ACK하지 않는다(`ConsumerBackoff`). DB 연결 실패 같은 기반 장애는 잠시 기다렸다 nack — 쿼럼 큐 배달 횟수를 올리지 않아 DB가 오래 내려가도 DLQ로 가지 않는다. 메시지 변환 실패 같은 독 메시지는 reject해 배달 한도(3) 뒤 `notify.dlq`로 간다. 다시 보내기는 아래 "알림 브로커 운영"의 절차다.
 
 토스페이먼츠(카드결제·환불)는 `Idempotency-Key`가 진짜 멱등성을 보장하므로 재시도마다 같은 `provider_idempotency_key`만 재사용하면 된다. SSAFY 금융망(정산·1원 인증)은 이 보장이 없어 `financial_operation` 마커(`PREPARED→STARTED`)를 커밋하고 조회 기반으로 복구한다 — 두 제공자의 마커 규약이 다르다는 점은 루트 `CLAUDE.md`가 이미 적었다.
 
+**같은 빈 안에서 자기 `@Transactional` 메서드를 부르면 경계가 사라진다.** 프록시를 거치지 않기 때문이고, 오류도 나지 않는다. 그래서 순서를 정하는 빈과 트랜잭션을 여는 빈을 나눈다 — `RefundExecutor`/`RefundTransactions`, `SettlementExecutor`/`SettlementTransactions`, `ApprovalCompensationService`/`ApprovalCompensationTransactions`, `NotificationDeliveryService`/`NotificationDeliveryTransactions`, `AdminReconciliationService`/`AdminDecisionTransactions`(판정과 감사 기록을 한 트랜잭션에 묶는다).
+
+**제공자 응답은 믿을 코드만 실패로 본다.** 토스는 이미 승인된 결제도 4xx로 알려 주고, 은행 거래 내역에 없다고 이체가 안 나간 것도 아니다. 실패로 적으면 매물이 다시 팔리거나 돈을 두 번 보내므로, 확실하지 않으면 `UNKNOWN`으로 두고 사람이 확인한다(`TossDeclineCodes`, `SsafyBankTransferGateway.lookupHistory`).
+
 ## 운영 제약
 
-**인스턴스가 하나라는 전제가 네 곳에 박혀 있다.** 늘리려면 넷을 한꺼번에 푼다 — 하나만 고치면 나머지가 조용히 깨진다.
+**인스턴스가 하나라는 전제가 다섯 곳에 박혀 있다.** 늘리려면 다섯을 한꺼번에 푼다 — 하나만 고치면 나머지가 조용히 깨진다.
 
 | 전제 | 어디 | 늘릴 때 필요한 것 |
 |---|---|---|
@@ -88,8 +92,9 @@ V60 ~       BE-3  매물·탐색
 | 채팅 브로커 | `ChatWebSocketConfig` — STOMP `/ws-chat`, `enableSimpleBroker("/sub")` | 인메모리 브로커라 인스턴스끼리 메시지가 건너가지 않는다. 외부 브로커(Relay) |
 | 분쟁 증빙 | `getit.evidence.root` (앱 서버 로컬 디스크) | 오브젝트 스토리지. 교체 지점은 `EvidenceStorage` 하나다 |
 | 채팅 이미지 원본 | `app.chat.image-dir` | 같음 |
+| 요청 횟수 제한 | `LoginAttemptLimit`(`ACC-AUTH-009`)·`SearchChatRateLimit`·`OcrRateLimit`, 인증번호 발급의 번호별 잠금(`PhoneVerificationService`, `ACC-PHONE-002`) — 서버 메모리 | 공유 저장소(Redis 등). 그대로 두면 상한이 서버 수만큼 늘어난다 |
 
-나머지 스케줄러(대사·만료·복구·자동확정·정산)도 같은 전제 위에 있다.
+나머지 스케줄러(대사·만료·복구·자동확정·정산)도 같은 전제 위에 있다. 단 **정산 이체 발행만은 예외다** — `SettlementRepository.claimForTransfer`가 조건부 UPDATE로 선점하므로 여러 곳에서 동시에 돌아도 한 번만 나간다(`AP-ORDER-008`). 정산의 `UNKNOWN` 대사에는 선점이 없다.
 
 **`@Scheduled`는 `SchedulingConfig`의 `taskScheduler`(스레드 8개)에서 돈다.** 이 빈을 지우면 STOMP 설정이 만든 `messageBrokerTaskScheduler`(스레드 = vCPU 수)를 채팅 브로커와 나눠 쓰게 된다 — Boot는 `TaskScheduler` 빈이 하나라도 있으면 자기 것을 만들지 않는다. 토스가 느려지면 대사·환불 루프가 그 몇 개 스레드를 다 붙잡아 알림·만료가 같이 멈춘다.
 
@@ -123,4 +128,6 @@ SMS(솔라피)와 웹 푸시(VAPID) 둘 다 같은 패턴이다 — 필요한 �
 
 ## 테스트
 
-959개 테스트, 103개 클래스, 실패 0건이 develop의 기준선이다(`cleanTest test`, 2026-11-25). GitHub Actions ubuntu 러너에서 6분 13초, Docker Desktop이 뜬 macOS에서 약 2분 40초다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.
+**돈·로그인을 바꾸는 코드를 고치면 `docs/verification/money-and-login-checks.md`의 그 행도 고친다.** 겹침 테스트는 스레드를 함께 출발시키지 말고 `Contention.collide`를 쓴다 — 다툴 행을 쥔 채 둘이 잠금 앞에 선 것을 DB에서 확인하고 놓으므로 매번 정말로 부딪힌다. `ADMIN` 토큰을 쓰는 테스트는 `TestAdmins.grant`로 그 회원을 DB에서도 관리자로 만든다. 관리자 권한은 토큰만 믿지 않고 요청마다 DB에서 다시 본다(`CurrentAdminReader`).
+
+1,435개 테스트, 130개 클래스, 실패 0건이 이 브랜치의 기준선이다(2026-12-22, 돈·로그인 점검 후). Docker Desktop이 뜬 macOS에서 한 번에 돌리면(`cleanTest test`) 1,336개일 때 3분 31초, CI처럼 세 묶음(`-PtestGroup`)으로 나눠 동시에 돌리면 약 2분 40초가 걸렸고, GitHub Actions ubuntu 러너에서는 develop 기준 6분 13초였다. 통합 테스트는 Testcontainers로 실제 MySQL을 띄운다. `com.getit.chat.*` 메인 소스와 리포 전반의 `StatusResultMatchers.isUnprocessableEntity()`/`JsonNode.asText()` 사용에서 나오는 `compileTestJava` deprecation 경고는 이 브랜치 이전부터 있던 것이며 이 브랜치에서 고치지 않았다.

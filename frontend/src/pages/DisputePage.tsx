@@ -13,6 +13,9 @@ import UnsavedChangesGuard from '../features/common/UnsavedChangesGuard'
 import { createDispute, disputeToken, findOrderDispute, loadDisputeOrder } from '../features/disputes/workspace'
 import EvidencePicker from '../features/trade/EvidencePicker'
 
+/** 주문 상태 충돌(ORDER_NOT_MUTABLE)의 이 화면 문구. 공통 문구는 모든 주문 명령에 맞춘 말이라 여기서 덮는다. */
+const NOT_OPENABLE = '현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.'
+
 const reasons: { id: DisputeReason; label: string }[] = [
   { id: 'TICKET_NOT_DELIVERED', label: '기한 내 티켓 미전달' },
   { id: 'TICKET_INFO_MISMATCH', label: '티켓 정보 불일치' },
@@ -21,6 +24,21 @@ const reasons: { id: DisputeReason; label: string }[] = [
   { id: 'FALSE_FACE_VALUE', label: '표시된 정가가 실제 티켓과 다름' },
   { id: 'OTHER', label: '기타 분쟁 사유' },
 ]
+
+/**
+ * 허위 연석은 판매자가 연석을 보증한 지정석 2매 이상에만 성립한다(trade-api의 동결된 연석 규칙). 그 밖의 주문에서
+ * 고르면 설명·증빙을 다 적고 낸 뒤에야 422로 거절되므로 사유째 내놓지 않는다. 주문 응답에 매물 요약이 없으면
+ * 판단하지 않고 서버에 맡긴다.
+ */
+function adjacencyClaimable(order: Order | null): boolean {
+  const seat = order?.listing
+  if (!seat) return true
+  return seat.seatType === 'RESERVED' && seat.sellerAttestedAdjacent && (seat.seatNumbers?.length ?? 0) >= 2
+}
+
+/** 첨부 칸 아래에 둘 오류. 그 밖의 422(연석 규칙·값 검증)는 첨부와 무관해 접수 오류 자리에 둔다. */
+const EVIDENCE_ERRORS = new Set(['EVIDENCE_TOO_MANY', 'EVIDENCE_TOO_LARGE', 'EVIDENCE_TYPE_NOT_ALLOWED', 'VIDEO_TOO_MANY', 'VIDEO_TOO_LONG'])
+const isEvidenceError = (error: unknown): error is ApiError => error instanceof ApiError && EVIDENCE_ERRORS.has(error.code)
 
 export default function DisputePage() {
   const { orderId } = useParams()
@@ -91,7 +109,9 @@ export default function DisputePage() {
       </div>
     </div>
   }
-  if (!canOpen) return <ErrorState error={new ApiError(409, 'ORDER_NOT_MUTABLE', '현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.')} title="문제 신고를 접수할 수 없어요." action={<Button variant="secondary" onClick={() => navigate(`/trade/${orderId}`)}>주문으로 돌아가기</Button>} />
+  if (!canOpen) return <ErrorState error={new Error(NOT_OPENABLE)} title="문제 신고를 접수할 수 없어요." action={<Button variant="secondary" onClick={() => navigate(`/trade/${orderId}`)}>주문으로 돌아가기</Button>} />
+
+  const offered = adjacencyClaimable(apiOrder) ? reasons : reasons.filter(item => item.id !== 'FALSE_ADJACENCY')
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -114,12 +134,12 @@ export default function DisputePage() {
   return <form className="flex w-full flex-col gap-5" onSubmit={event => void submit(event)}>
     <h1 className="sr-only">거래 문제 신고 (분쟁)</h1>
     <div className="rounded-md border border-orange bg-orange-soft p-4"><strong className="text-sm font-bold text-ink">접수 즉시 정산이 보류돼요</strong><p className="mt-1 text-xs leading-relaxed text-ink">관리자가 증빙과 거래 채팅을 검토할 때까지 구매확정·판매자 정산·환불이 모두 멈춥니다.</p></div>
-    <fieldset disabled={busy} className="flex flex-col gap-2"><legend className="mb-2 text-sm font-bold text-ink">신고 사유를 선택해주세요 (필수)</legend>{reasons.map(item => <label key={item.id} className={`flex min-h-[52px] cursor-pointer items-center gap-3 rounded-md border-2 px-4 py-2 text-sm ${reason === item.id ? 'border-green-deep bg-green-soft font-bold text-ink' : 'border-line bg-surface font-semibold text-ink'}`}><input type="radio" name="dispute-reason" value={item.id} checked={reason === item.id} onChange={() => { setReason(item.id); setValidation('') }} className="size-5 shrink-0 accent-green-deep" />{item.label}</label>)}</fieldset>
+    <fieldset disabled={busy} className="flex flex-col gap-2"><legend className="mb-2 text-sm font-bold text-ink">신고 사유를 선택해주세요 (필수)</legend>{offered.map(item => <label key={item.id} className={`flex min-h-[52px] cursor-pointer items-center gap-3 rounded-md border-2 px-4 py-2 text-sm ${reason === item.id ? 'border-green-deep bg-green-soft font-bold text-ink' : 'border-line bg-surface font-semibold text-ink'}`}><input type="radio" name="dispute-reason" value={item.id} checked={reason === item.id} onChange={() => { setReason(item.id); setValidation('') }} className="size-5 shrink-0 accent-green-deep" />{item.label}</label>)}</fieldset>
     <label className="flex flex-col gap-1.5"><span className="text-sm font-bold text-ink">상세 내용 설명 (필수)</span><textarea value={description} disabled={busy} onChange={event => { setDescription(limitText(event.target.value, 1000)); setValidation('') }} rows={5} maxLength={1000} aria-describedby="description-count" className="resize-none rounded-md border border-line bg-surface p-3 text-sm text-ink" /><CharCounter id="description-count" value={description} max={1000} /></label>
-    <EvidencePicker value={evidence} onChange={files => { setEvidence(files); setSubmitError(null) }} busy={busy} error={submitError instanceof ApiError && submitError.status === 422 ? submitError.userMessage : undefined} />
+    <EvidencePicker value={evidence} onChange={files => { setEvidence(files); setSubmitError(null) }} busy={busy} error={isEvidenceError(submitError) ? submitError.userMessage : undefined} />
     <div className="rounded-md bg-soft p-4"><strong className="text-sm font-bold text-ink">관리자 분쟁 조정 절차</strong><p className="mt-1 text-xs leading-relaxed text-ink-secondary">제출 증빙·주문 정보·거래 채팅이 신고 사유를 명확히 뒷받침하면 전액 환불을 승인하고, 그렇지 않으면 환불을 거절합니다. 부분환불이나 자동 판정은 없습니다.</p></div>
     {validation && <p role="alert" className="rounded-md bg-orange-soft px-4 py-3 text-sm font-bold text-ink">{validation}</p>}
-    {!!submitError && !(submitError instanceof ApiError && submitError.status === 422) && <ErrorState error={submitError} title="문제 신고를 접수하지 못했어요." />}
+    {!!submitError && !isEvidenceError(submitError) && <ErrorState error={submitError instanceof ApiError && submitError.code === 'ORDER_NOT_MUTABLE' ? new Error(NOT_OPENABLE) : submitError} title="문제 신고를 접수하지 못했어요." />}
     <Button type="submit" busy={busy}>이 사유로 문제 신고 접수하기</Button>
     {(reason !== '' || description !== '' || evidence.length > 0) && <UnsavedChangesGuard saved={saved} />}
   </form>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
-import { ApiError, createIdempotencyKey, type Order, type Page } from '../../api'
+import { ApiError, commandKey, type Order, type Page } from '../../api'
 import { useAuth } from '../../auth/AuthProvider'
 import Button from '../common/Button'
 import Modal from '../common/Modal'
@@ -8,7 +8,7 @@ import { LoadingState } from '../common/AsyncState'
 import { EmptyNote } from '../my/ui'
 import { recordAt, sessionAt } from '../common/datetime'
 import { limitText } from '../common/textLength'
-import { adminDisputeApi, reasonLabels, type AdminDispute, type AdminDisputeApi, type QueueItem, type Resolution, type Status } from './api'
+import { adminDisputeApi, reasonLabels, sellerOutcomeOfRefund, type AdminDispute, type AdminDisputeApi, type QueueItem, type Resolution, type Status } from './api'
 import Evidence from './Evidence'
 import ChatHistory from './ChatHistory'
 import RelatedUser from './RelatedUser'
@@ -99,7 +99,9 @@ function Detail({ api, token, base, id }: Props & { id: number }) {
     if (lock.current || !data || !resolution) return
     lock.current = true; setPending(true)
     try {
-      const result = await api.resolve(token, id, { version: data.version, orderVersion: data.orderVersion, resolution, note: note.trim() }, createIdempotencyKey())
+      const body = { version: data.version, orderVersion: data.orderVersion, resolution, note: note.trim() }
+      // 같은 판정을 같은 버전으로 다시 누르면 같은 키다 — 응답을 잃은 판정이 409 대신 원 응답을 재생받는다.
+      const result = await api.resolve(token, id, body, commandKey('resolve', body))
       if (!live.current) return
       if (result.disputeId !== id || result.status !== 'RESOLVED' || result.resolution !== resolution) throw new Error('판정 결과를 확인할 수 없습니다.')
       setNotice('판정 요청이 처리되었습니다. 최신 분쟁·주문·회원 상태를 다시 조회합니다.')
@@ -123,7 +125,7 @@ function Detail({ api, token, base, id }: Props & { id: number }) {
     {notice && <p role="status" className="rounded-md bg-orange-soft p-4 text-sm">{notice}</p>}
     {!!mutationError && <AdminError error={mutationError} />}
     {error ? <AdminError error={error} retry={refresh} /> : !data || !order ? <LoadingState /> : <>
-      <section className={`${panel} grid gap-4 sm:grid-cols-[1fr_auto]`}><div><div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-orange-soft px-3 py-1 text-xs font-bold">{data.status === 'OPEN' ? '심사 대기' : '판정 완료'}</span><span className="text-xs text-ink-secondary">분쟁 #{id}</span></div><h2 className="mt-3 text-xl font-bold">{reasonLabels[data.reason]}</h2><p className="mt-2 whitespace-pre-wrap break-all text-sm text-ink-secondary">{data.description}</p><p className="mt-3 text-xs text-ink-secondary">접수 {recordAt(data.createdAt)}</p>{data.resolvedAt && <p className="text-xs text-ink-secondary">처리 {recordAt(data.resolvedAt)} · 관리자 {data.resolvedBy}</p>}</div><div className="min-w-48 rounded-md bg-soft p-4"><p className="text-xs text-ink-secondary">주문 #{order.id}</p><strong className="mt-1 block text-xl">{order.totalAmount.toLocaleString()}원</strong><p className="mt-1 text-sm">{order.quantity}매 · 장당 {order.unitPrice.toLocaleString()}원</p></div>{data.resolutionNote && <p className="whitespace-pre-wrap rounded-md bg-soft p-3 text-sm sm:col-span-2">판정 메모: {data.resolutionNote}</p>}<p className="sr-only">주문 {order.id}</p><p className="sr-only">version {data.version} · orderVersion {data.orderVersion}</p></section>
+      <section className={`${panel} grid gap-4 sm:grid-cols-[1fr_auto]`}><div><div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-orange-soft px-3 py-1 text-xs font-bold">{data.status === 'OPEN' ? '심사 대기' : '판정 완료'}</span><span className="text-xs text-ink-secondary">분쟁 #{id}</span></div><h2 className="mt-3 text-xl font-bold">{reasonLabels[data.reason]}</h2><p className="mt-2 whitespace-pre-wrap break-all text-sm text-ink-secondary">{data.description}</p><p className="mt-3 text-xs text-ink-secondary">접수 {recordAt(data.createdAt)}</p>{data.resolvedAt && <p className="text-xs text-ink-secondary">처리 {recordAt(data.resolvedAt)} · 관리자 {data.resolvedBy}</p>}</div><div className="min-w-48 rounded-md bg-soft p-4"><p className="text-xs text-ink-secondary">주문 #{order.id}</p><strong className="mt-1 block text-xl">{order.totalAmount.toLocaleString()}원</strong><p className="mt-1 text-sm">{order.quantity}매 · 장당 {order.unitPrice.toLocaleString()}원</p></div>{data.resolutionNote && <p className="whitespace-pre-wrap rounded-md bg-soft p-3 text-sm sm:col-span-2">판정 메모: {data.resolutionNote}</p>}<p className="sr-only">주문 {order.id}</p><p hidden>version {data.version} · orderVersion {data.orderVersion}</p></section>
       <section><h2 className="mb-3 text-base font-bold">거래 당사자</h2>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2"><RelatedUser key={`buyer-${revision}`} api={api} token={token} id={order.buyerId} title="구매자" /><RelatedUser key={`seller-${revision}`} api={api} token={token} id={order.sellerId} title="판매자" /></div>
       </section>
@@ -132,6 +134,7 @@ function Detail({ api, token, base, id }: Props & { id: number }) {
     </>}
     <Modal open={!!resolution} onClose={() => { if (!lock.current) setResolution(null) }} title={resolution === 'BUYER_WON' ? '전액 환불 승인 확인' : '환불 거절 확인'}>
       <p className="break-all">분쟁 {id} · 주문 {data?.orderId}</p><p className="my-3">{resolution === 'BUYER_WON' ? '전액 환불 절차를 시작합니다.' : '환불을 거절하고 판매자 정산 절차로 진행합니다.'} 판정 후 되돌릴 수 없습니다.</p>
+      {resolution === 'BUYER_WON' && data && order && sellerOutcomeOfRefund(data.reason, order.totalAmount) && <p className="mb-3 font-semibold">{sellerOutcomeOfRefund(data.reason, order.totalAmount)}</p>}
       <label className="grid gap-2 text-sm">판정 메모 (선택)<textarea value={note} maxLength={500} disabled={pending} onChange={e => setNote(limitText(e.target.value, 500))} className="min-h-24 w-full rounded-md border border-line p-3" /></label><p className="my-2 text-xs text-ink-secondary">판정 근거는 관리자 기록으로 저장되며 당사자에게는 공개되지 않습니다.</p>
       <Button busy={pending} onClick={() => void decide()}>{pending ? '판정 처리 중' : '판정 확정'}</Button>
     </Modal>

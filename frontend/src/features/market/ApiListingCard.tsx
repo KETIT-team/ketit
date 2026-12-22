@@ -7,6 +7,7 @@ import TicketTear from './TicketTear'
 import PosterImage from '../common/PosterImage'
 import { sessionShort } from '../common/datetime'
 import { deliveryLabel } from '../common/deliveryLabels'
+import { floorLabel } from '../common/floorLabel'
 import { zoneLabel } from '../common/zoneLabel'
 
 
@@ -28,7 +29,7 @@ type SeatFields = {
 function seatLabel(item: SeatFields) {
   return item.seatType === 'STANDING'
     ? `${item.seatGrade} ${zoneLabel(item.zone)}`.trim()
-    : [item.seatGrade, item.floor ? `${item.floor}층` : '', zoneLabel(item.zone), item.rowNo ? `${item.rowNo}열` : ''].filter(Boolean).join(' ')
+    : [item.seatGrade, item.floor ? floorLabel(item.floor) : '', zoneLabel(item.zone), item.rowNo ? `${item.rowNo}열` : ''].filter(Boolean).join(' ')
 }
 
 /**

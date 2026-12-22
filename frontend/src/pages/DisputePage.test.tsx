@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider, useParams } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Order } from '../api'
+import { ApiError, type Order } from '../api'
 import App from '../App'
 import * as auth from '../auth/AuthProvider'
 import { StoreProvider } from '../data/store'
@@ -190,6 +190,15 @@ describe('DisputePage — 이미 분쟁이 있는 주문', () => {
     expect(screen.queryByText('문제 신고를 접수할 수 없어요.')).not.toBeInTheDocument()
   })
 
+  it('접수할 수 없는 상태의 주문은 문제 신고 화면의 말로 막는다', async () => {
+    signedInAs(7)
+    vi.spyOn(workspace, 'loadDisputeOrder').mockResolvedValue(order('CANCELLED'))
+    vi.spyOn(workspace, 'findOrderDispute').mockResolvedValue(null)
+    renderOrder()
+    expect(await screen.findByText('문제 신고를 접수할 수 없어요.')).toBeInTheDocument()
+    expect(screen.getByText('현재 주문 상태에서는 문제 신고를 접수할 수 없습니다.')).toBeInTheDocument()
+  })
+
   it('판정이 끝난 주문도 분쟁을 찾으면 그리로 간다', async () => {
     signedInAs(7)
     vi.spyOn(workspace, 'loadDisputeOrder').mockResolvedValue(order('REFUNDED'))
@@ -224,6 +233,56 @@ describe('DisputePage — 이미 분쟁이 있는 주문', () => {
     renderOrder()
     expect(await screen.findByRole('button', { name: '이 사유로 문제 신고 접수하기' })).toBeInTheDocument()
     expect(find).not.toHaveBeenCalled()
+  })
+})
+
+describe('DisputePage — 주문에 맞는 사유와 오류 자리', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const listing = { id: 1, performanceId: 2, sessionId: 3, sessionStartsAt: '2026-10-11T18:00:00+09:00', seatGrade: 'R석', floor: 1, zone: 'A', rowNo: '3', entryNo: null, status: 'SOLD' }
+  const order = (seat: Partial<NonNullable<Order['listing']>>): Order => ({
+    id: 9107, listingId: 1, buyerId: 7, sellerId: 8, status: 'PAID', unitPrice: 0, quantity: 2, shippingFee: 0,
+    totalAmount: 0, pointsUsed: 0, cardChargedAmount: 0, version: 3, allowedActions: ['OPEN_DISPUTE'],
+    listing: { ...listing, seatType: 'RESERVED', seatNumbers: [11, 12], sellerAttestedAdjacent: true, ...seat },
+  })
+  function renderOrder() {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      token: 'token', loading: false, user: { id: 7 } as NonNullable<ReturnType<typeof auth.useAuth>['user']>,
+      login: async () => undefined, signup: async () => undefined, logout: async () => undefined, refreshUser: async () => undefined,
+    })
+    const router = createMemoryRouter([{ path: '/trade/:orderId/dispute', element: <DisputePage /> }], { initialEntries: ['/trade/9107/dispute'] })
+    return render(<StoreProvider><RouterProvider router={router} /></StoreProvider>)
+  }
+
+  // 허위 연석은 판매자가 연석을 보증한 지정석 2매 이상에만 성립한다(trade-api 동결된 연석 규칙). 그 밖에서 고르면
+  // 설명·증빙을 다 적고 낸 뒤에야 422 ADJACENCY_NOT_APPLICABLE·ADJACENCY_NOT_ATTESTED로 거절된다.
+  it.each([
+    ['스탠딩', { seatType: 'STANDING' as const, seatNumbers: null }],
+    ['연석을 보증하지 않은 매물', { sellerAttestedAdjacent: false }],
+    ['한 장짜리 매물', { seatNumbers: [11] }],
+  ])('%s에는 허위 연석 사유를 내놓지 않는다', async (_label, seat) => {
+    vi.spyOn(workspace, 'loadDisputeOrder').mockResolvedValue(order(seat))
+    renderOrder()
+    await screen.findByRole('button', { name: '이 사유로 문제 신고 접수하기' })
+    expect(screen.queryByRole('radio', { name: /허위 연석/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('radio')).toHaveLength(5)
+  })
+
+  it('연석을 보증한 지정석 2매에는 허위 연석 사유가 있다', async () => {
+    vi.spyOn(workspace, 'loadDisputeOrder').mockResolvedValue(order({}))
+    renderOrder()
+    expect(await screen.findByRole('radio', { name: /허위 연석/ })).toBeInTheDocument()
+  })
+
+  it('증빙과 무관한 422는 첨부 칸이 아니라 접수 오류로 보인다', async () => {
+    vi.spyOn(workspace, 'loadDisputeOrder').mockResolvedValue(order({}))
+    vi.spyOn(workspace, 'createDispute').mockRejectedValue(new ApiError(422, 'ADJACENCY_NOT_ATTESTED', '판매자가 연석을 보증하지 않은 매물입니다.'))
+    renderOrder()
+    fireEvent.click(await screen.findByRole('radio', { name: /허위 연석/ }))
+    fireEvent.change(screen.getByLabelText(/상세 내용 설명/), { target: { value: '좌석이 떨어져 있어요.' } })
+    fireEvent.click(screen.getByRole('button', { name: '이 사유로 문제 신고 접수하기' }))
+    const alert = await screen.findByText('판매자가 연석을 보증하지 않은 매물입니다.')
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('문제 신고를 접수하지 못했어요.')
   })
 })
 
