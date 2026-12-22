@@ -96,6 +96,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByNickname(String nickname);
 
+    /** 그 닉네임을 쓰는 <b>다른</b> 회원이 있는지. 콜레이션이 대소문자를 구분하지 않아 자기 행을 빼고 본다. */
+    boolean existsByNicknameAndIdNot(String nickname, Long id);
+
     /** 사진 조회 경로의 역방향 조회({@code ACC-PROF-006}). 키에서 파일 경로를 바로 만들지 않고 회원을 먼저 찾는다. */
     Optional<User> findByProfileImageKey(String profileImageKey);
 
