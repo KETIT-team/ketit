@@ -39,6 +39,8 @@ target/
 deploy/.env
 deploy/.env.dev
 deploy/web/
+# 백업에는 회원 정보가 들어 있다
+deploy/backup-data/
 
 # 브라우저 자동화가 남기는 스크린샷·스냅샷·콘솔 로그. 소스가 아니다
 .playwright-mcp/

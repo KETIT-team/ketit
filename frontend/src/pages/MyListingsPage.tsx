@@ -13,6 +13,7 @@ import { EmptyNote, TabBar } from '../features/my/ui'
 import { sessionAt } from '../features/common/datetime'
 import { countdown, presentation } from '../features/home-dutch/model'
 import { listingWorkspace } from '../features/sell/workspace'
+import { useMyProfile } from '../features/profile/useProfileResource'
 
 const states: Record<ListingStatus, string> = { AVAILABLE: '판매 가능', RESERVED: '예약 중', PAYMENT_PENDING: '결제 중', SOLD: '판매 완료', SUSPENDED_BY_POLICY: '판매 정지' }
 /**
@@ -41,6 +42,7 @@ function dropLine(dutch: NonNullable<OwnedListing['dutch']>, serverNow: number) 
 
 type Action = 'hide' | 'remove' | 'reactivate'
 const actionLabels = { hide: '숨기기', remove: '삭제', reactivate: '다시 판매하기' }
+const canRequestReactivation = (item: OwnedListing) => !!item.deletedAt || item.status === 'SUSPENDED_BY_POLICY'
 
 /**
  * 판매자가 보는 화면은 이 하나다. 예전에는 `/my/sales`(탭으로 거르는 목록)와
@@ -65,6 +67,10 @@ const sellingStatuses = ['AVAILABLE', 'RESERVED', 'PAYMENT_PENDING', 'SUSPENDED_
 type View = (typeof views)[number]
 export default function MyListingsPage() {
   const { token } = useAuth()
+  const profile = useMyProfile()
+  const sellerStatus = profile.data?.sellerStatus
+  const suspensionMessage = sellerStatus === 'TEMPORARILY_SUSPENDED' ? '판매 정지가 해제되면 다시 판매할 수 있습니다.'
+    : sellerStatus === 'PERMANENTLY_SUSPENDED' ? '판매가 영구 정지되어 다시 판매할 수 없습니다.' : null
   const [params, setParams] = useSearchParams()
   const location = useLocation()
   const requestedView = params.get('view')
@@ -83,7 +89,7 @@ export default function MyListingsPage() {
   // 매물별 받은 제안 건수. 실패해도 목록은 그대로 그린다 — 건수는 부가 정보다.
   const [offerCounts, setOfferCounts] = useState<Record<number, number>>({})
   const [page, setPage] = useState<OwnedListingPage | null>(null)
-  const [error, setError] = useState<unknown>(null)
+  const [error, setError] = useState<{ cause: unknown; page: 'first' | 'next' } | null>(null)
   const [loading, setLoading] = useState(true)
   const [more, setMore] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -96,21 +102,21 @@ export default function MyListingsPage() {
   // 카운트다운 기준은 서버 시각이다(`pricedAt`). 기기 시계가 틀어져 있어도 남은 시간이 맞는다.
   const [serverNow, setServerNow] = useState(Number.NaN)
   const clockOffset = useRef(0)
-  // 자동 갱신은 목록을 지우지 않는다 — 1초마다 화면이 비었다 돌아오면 못 쓴다.
-  const silent = useRef(false)
+  const listingScope = useRef<{ token: string | null; deleted: boolean } | null>(null)
   const refreshedFor = useRef('')
   useEffect(() => {
     const generation = ++request.current
-    // Filter changes start a new server cursor sequence; discard the old page.
+    const changedScope = listingScope.current?.token !== token || listingScope.current?.deleted !== deleted
+    listingScope.current = { token, deleted }
+    // 계정·필터가 바뀔 때만 목록을 비운다. 같은 목록의 자동 갱신과 작업 후 재조회는 화면을 유지한다.
     // eslint-disable-next-line react/set-state-in-effect
-    if (!silent.current) { setLoading(true); setPage(null) }
+    if (changedScope) { setLoading(true); setPage(null) }
     // eslint-disable-next-line react/set-state-in-effect
     setError(null); setMore(false)
-    silent.current = false
-    if (!token) { setError(new Error('로그인이 필요합니다.')); setLoading(false); return }
+    if (!token) { setError({ cause: new Error('로그인이 필요합니다.'), page: 'first' }); setLoading(false); return }
     listingWorkspace.mine(token, { status, deleted, limit: 20 }).then((result) => {
       if (generation === request.current) setPage(result)
-    }).catch((cause) => { if (generation === request.current) setError(cause) }).finally(() => { if (generation === request.current) setLoading(false) })
+    }).catch((cause) => { if (generation === request.current) setError({ cause, page: 'first' }) }).finally(() => { if (generation === request.current) setLoading(false) })
     const invalidate = () => { request.current++ }; return invalidate
   }, [token, status, deleted, retry])
 
@@ -132,7 +138,7 @@ export default function MyListingsPage() {
       const due = dutchItems.filter((item) => presentation(item.dutch!, now).due)
       const key = due.map((item) => `${item.listingId}:${item.dutch!.nextDropAt}`).join(',')
       // 같은 하락에 대해 한 번만 재조회한다. 응답이 오기 전까지 계속 `due`이므로 키로 막는다.
-      if (key && key !== refreshedFor.current) { refreshedFor.current = key; silent.current = true; setRetry((value) => value + 1) }
+      if (key && key !== refreshedFor.current) { refreshedFor.current = key; setRetry((value) => value + 1) }
     }, 1000)
     return () => window.clearInterval(timer)
   }, [page])
@@ -176,18 +182,22 @@ export default function MyListingsPage() {
     try {
       const result = await listingWorkspace.mine(token, { status, deleted, limit: 20, cursor: page.nextCursor })
       if (generation === request.current) setPage((current) => current && ({ ...result, items: [...current.items, ...result.items.filter((item) => !current.items.some((old) => old.listingId === item.listingId))] }))
-    } catch (cause) { if (generation === request.current) setError(cause) }
+    } catch (cause) { if (generation === request.current) setError({ cause, page: 'next' }) }
     finally { if (generation === request.current) setMore(false) }
   }
   const changeView = (next: string) => setParams(next === 'selling' ? {} : { view: next })
   const act = async () => {
     if (!confirmation || !token || mutating.current) return
+    if (confirmation.action === 'reactivate' && sellerStatus !== 'ACTIVE') return
     mutating.current = true; setBusy(true); setActionError(null)
     try {
       await listingWorkspace[confirmation.action](token, confirmation.item.listingId, confirmation.item.version)
       setNotice(`${actionLabels[confirmation.action]} 요청이 완료되었습니다. 최신 상태를 확인해주세요.`)
       setConfirmation(null); setRetry((value) => value + 1)
-    } catch (cause) { setActionError(cause) }
+    } catch (cause) {
+      setActionError(cause)
+      if (cause instanceof ApiError && cause.code === 'SELLER_SUSPENDED') void profile.reload()
+    }
     finally { mutating.current = false; setBusy(false) }
   }
   return <div className="grid gap-5">
@@ -213,9 +223,14 @@ export default function MyListingsPage() {
       {sold?.nextCursor && <Button variant="secondary" busy={soldMore} onClick={() => void loadMoreSold()}>판매 내역 더 보기</Button>}
     </>}
     {view !== 'sold' && loading && <LoadingState />}
-    {view !== 'sold' && !!error && <ErrorState error={error} action={<Button onClick={() => page ? void loadMore() : setRetry((value) => value + 1)}>다시 불러오기</Button>} />}
+    {view !== 'sold' && error && <ErrorState error={error.cause} action={<Button onClick={() => error.page === 'next' ? void loadMore() : setRetry((value) => value + 1)}>다시 불러오기</Button>} />}
+    {view !== 'sold' && !!profile.error && page?.items.some(canRequestReactivation) && <ErrorState error={profile.error} title="판매 상태를 확인할 수 없습니다." action={<Button onClick={() => void profile.reload()}>판매 상태 다시 불러오기</Button>} />}
     {view !== 'sold' && !loading && page?.items.length === 0 && <EmptyNote action={{ label: '판매 등록하기', to: '/sell' }}>{view === 'hidden' ? '숨긴 매물이 없습니다.' : '판매 중인 매물이 없습니다.'}</EmptyNote>}
-    {view !== 'sold' && page && <ul className="grid gap-4">{page.items.map((item) => <li key={item.listingId} className="grid gap-4 rounded-lg border border-line bg-surface p-4 sm:p-6">
+    {view !== 'sold' && page && <ul className="grid gap-4">{page.items.map((item) => {
+      const sessionStarted = Date.parse(item.sessionStartsAt) <= Date.parse(page.pricedAt)
+      const reactivation = canRequestReactivation(item)
+      const reactivationMessage = sessionStarted ? '공연이 시작되어 다시 판매할 수 없습니다.' : suspensionMessage
+      return <li key={item.listingId} className="grid gap-4 rounded-lg border border-line bg-surface p-4 sm:p-6">
       {/* 포스터를 붙인다. 마켓·검색·홈 카드에는 다 있는데 여기만 글자뿐이라, 정작 자기
           매물을 관리하는 화면에서 공연을 눈으로 고를 수 없었다. 공용 `PosterImage`가
           없을 때의 대체 표시까지 맡는다.
@@ -276,16 +291,17 @@ export default function MyListingsPage() {
         {!item.deletedAt && <Link className={buttonClass('secondary')} to={`/sell/${item.listingId}/edit`}>{item.status === 'AVAILABLE' ? '수정' : '설명 수정'}</Link>}
         {!item.deletedAt && item.status === 'AVAILABLE' && <Button variant="secondary" onClick={() => { setActionError(null); setConfirmation({ item, action: 'hide' }) }}>숨기기</Button>}
         {item.status === 'AVAILABLE' && <Button variant="danger" onClick={() => { setActionError(null); setConfirmation({ item, action: 'remove' }) }}>삭제</Button>}
-        {(item.deletedAt || item.status === 'SUSPENDED_BY_POLICY') && <Button variant="accent" disabled={Date.parse(item.sessionStartsAt) <= Date.parse(page.pricedAt)} onClick={() => { setActionError(null); setConfirmation({ item, action: 'reactivate' }) }}>다시 판매하기</Button>}
+        {reactivation && !suspensionMessage && <Button variant="accent" disabled={sellerStatus !== 'ACTIVE' || sessionStarted} onClick={() => { setActionError(null); setConfirmation({ item, action: 'reactivate' }) }}>다시 판매하기</Button>}
       </div>
-      {(item.deletedAt || item.status === 'SUSPENDED_BY_POLICY') && Date.parse(item.sessionStartsAt) <= Date.parse(page.pricedAt) && <p className="text-xs text-ink-secondary">공연이 시작되어 다시 판매할 수 없습니다.</p>}
-    </li>)}</ul>}
+      {reactivation && reactivationMessage && <p className="text-xs text-ink-secondary">{reactivationMessage}</p>}
+      </li>
+    })}</ul>}
     {view !== 'sold' && page?.nextCursor && <Button variant="secondary" busy={more} onClick={() => void loadMore()}>매물 더 보기</Button>}
     <Modal open={!!confirmation} onClose={() => { if (!busy) setConfirmation(null) }} title={confirmation ? actionLabels[confirmation.action] : '매물 관리'}>
       <p className="mb-3 font-bold">{confirmation?.item.performanceTitle}</p>
       <p className="mb-4 text-sm">{confirmation?.action === 'remove' ? '삭제한 매물은 복구할 수 없으며 내 매물 목록에서도 사라집니다. 잠시 내리는 것이라면 숨기기를 쓰세요.' : confirmation?.action === 'hide' ? '공개 목록에서 숨깁니다. 공연 시작 전에는 다시 판매할 수 있습니다.' : '다시 공개하면 자동구매 조건과 매칭되어 바로 거래될 수 있습니다.'}</p>
       {!!actionError && <ErrorState error={actionError} action={actionError instanceof ApiError && actionError.status === 409 ? <Button onClick={() => { setConfirmation(null); setRetry((value) => value + 1) }}>최신 목록 다시 불러오기</Button> : undefined} />}
-      <div className="mt-4 flex gap-2"><Button variant="secondary" disabled={busy} onClick={() => setConfirmation(null)}>취소</Button><Button variant={confirmation?.action === 'remove' ? 'danger' : 'primary'} busy={busy} disabled={actionError instanceof ApiError && actionError.status === 409} onClick={() => void act()}>{confirmation ? actionLabels[confirmation.action] : '확인'}</Button></div>
+      <div className="mt-4 flex gap-2"><Button variant="secondary" disabled={busy} onClick={() => setConfirmation(null)}>취소</Button><Button variant={confirmation?.action === 'remove' ? 'danger' : 'primary'} busy={busy} disabled={(confirmation?.action === 'reactivate' && sellerStatus !== 'ACTIVE') || (actionError instanceof ApiError && actionError.status === 409)} onClick={() => void act()}>{confirmation ? actionLabels[confirmation.action] : '확인'}</Button></div>
     </Modal>
   </div>
 }

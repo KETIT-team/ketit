@@ -24,6 +24,8 @@ import com.getit.order.OrderStatus;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 import com.getit.payment.ProviderOrderIds;
+import com.getit.refund.CancellationPenalty;
+import com.getit.refund.CancellationPenaltyRepository;
 import com.getit.refund.Refund;
 import com.getit.refund.RefundCause;
 import com.getit.refund.RefundRepository;
@@ -35,10 +37,14 @@ import com.getit.settlement.SettlementStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -76,6 +82,7 @@ public class DisputeService {
     private final PaymentRepository paymentRepository;
     private final SettlementRepository settlementRepository;
     private final RefundRepository refundRepository;
+    private final CancellationPenaltyRepository penaltyRepository;
     private final OrderContextReader contextReader;
     private final EvidenceValidator evidenceValidator;
     private final EvidenceStorage evidenceStorage;
@@ -93,6 +100,7 @@ public class DisputeService {
             PaymentRepository paymentRepository,
             SettlementRepository settlementRepository,
             RefundRepository refundRepository,
+            CancellationPenaltyRepository penaltyRepository,
             OrderContextReader contextReader,
             EvidenceValidator evidenceValidator,
             EvidenceStorage evidenceStorage,
@@ -109,6 +117,7 @@ public class DisputeService {
         this.paymentRepository = paymentRepository;
         this.settlementRepository = settlementRepository;
         this.refundRepository = refundRepository;
+        this.penaltyRepository = penaltyRepository;
         this.contextReader = contextReader;
         this.evidenceValidator = evidenceValidator;
         this.evidenceStorage = evidenceStorage;
@@ -139,13 +148,18 @@ public class DisputeService {
      *
      * <p>순서에 뜻이 있다 — <b>검증을 전부 끝낸 뒤에야 파일을 저장한다.</b> 통과한 것부터
      * 저장하면 뒤에서 걸렸을 때 앞의 파일들이 어느 분쟁에도 매달리지 않은 채 디스크에 남는다.
+     *
+     * <p><b>주문 행을 잠그고 시작한다.</b> 조기 확정한 주문은 시한 직전에 정산 이체 선점과 겹칠 수 있다. 잠그지
+     * 않으면 둘 다 상대가 아직 커밋하지 않은 상태를 보고 통과해, 판매자에게 이체가 나간 주문에 분쟁이 열리고
+     * {@code BUYER_WON}이 구매자에게도 환불한다({@code ESCROW-STATE-006}). 선점도 같은 행을 먼저 잠근다.
+     * 잠금은 커밋까지 쥐므로 증빙 저장 시간만큼 선점이 기다린다 — 이체가 몇 초 늦는 편이 낫다.
      */
     @Transactional
     public DisputeResponse open(Long orderId, OpenDisputePayload payload, List<MultipartFile> files) {
         Long userId = currentUserProvider.requireUserId();
         Instant now = Instant.now();
 
-        Order order = orderRepository.findById(orderId).orElseThrow(OrderErrors::orderNotFound);
+        Order order = orderRepository.findWithLockById(orderId).orElseThrow(OrderErrors::orderNotFound);
         if (!order.getBuyerId().equals(userId)) {
             throw ApiException.of(ErrorCode.FORBIDDEN);
         }
@@ -210,8 +224,8 @@ public class DisputeService {
         if (status != OrderStatus.CONFIRMED) {
             throw OrderErrors.orderNotMutable();
         }
-        // 여덟 번째 화살표. 이체가 아직 안 나갔을 때만 열린다.
-        boolean transferred = settlementRepository.findByOrderId(order.getId())
+        // 여덟 번째 화살표. 이체가 아직 안 나갔을 때만 열린다. 잠그며 읽어 진행 중인 선점의 결과를 본다.
+        boolean transferred = settlementRepository.findWithLockByOrderId(order.getId())
                 .map(s -> s.getProviderRequestStartedAt() != null)
                 .orElse(false);
         if (transferred) {
@@ -248,24 +262,28 @@ public class DisputeService {
             Long disputeId, List<EvidenceValidator.ValidatedFile> validated) {
 
         List<String> written = new java.util.ArrayList<>(validated.size());
-        try {
-            List<DisputeEvidence> rows = new java.util.ArrayList<>(validated.size());
-            for (EvidenceValidator.ValidatedFile file : validated) {
-                String path = evidenceStorage.store(disputeId, file.part(), file.mimeType());
-                written.add(path);
-                rows.add(DisputeEvidence.of(
-                        disputeId,
-                        path,
-                        file.fileName(),
-                        file.mimeType(),
-                        (int) file.part().getSize()));
+        // 파일은 트랜잭션이 되돌려 주지 않는다. 이 뒤의 주문 저장·알림·커밋이 실패해도 지워지게 여기서 걸어 둔다.
+        // 커밋 결과를 모르면(STATUS_UNKNOWN) 분쟁이 남았을 수 있어 지우지 않는다.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    written.forEach(evidenceStorage::deleteQuietly);
+                }
             }
-            return evidenceRepository.saveAll(rows);
-        } catch (RuntimeException e) {
-            // 트랜잭션은 롤백되지만 파일은 롤백되지 않는다. 직접 지운다.
-            written.forEach(evidenceStorage::deleteQuietly);
-            throw e;
+        });
+        List<DisputeEvidence> rows = new java.util.ArrayList<>(validated.size());
+        for (EvidenceValidator.ValidatedFile file : validated) {
+            String path = evidenceStorage.store(disputeId, file.part(), file.mimeType());
+            written.add(path);
+            rows.add(DisputeEvidence.of(
+                    disputeId,
+                    path,
+                    file.fileName(),
+                    file.mimeType(),
+                    (int) file.part().getSize()));
         }
+        return evidenceRepository.saveAll(rows);
     }
 
     // ---- 조회 -----------------------------------------------------------
@@ -335,10 +353,16 @@ public class DisputeService {
      * {@code S15P21B105-49}가 정확히 한 번씩 실행한다.
      *
      * <p>제재는 {@code FALSE_ADJACENCY} 사유의 {@code BUYER_WON}에서만 걸린다
-     * ({@code AP-ORDER-006}). 분쟁 판정 자체는 페널티 대상이 아니다({@code ESCROW-PT-004}) —
-     * 판매자 취소 페널티와 헷갈리기 쉬운 자리다.
+     * ({@code AP-ORDER-006}). 판매자 귀책 사유({@link DisputeReason#isPenalized})의 {@code BUYER_WON}은
+     * 판매자 취소와 같은 {@code cancellation_penalty}를 만든다({@code ESCROW-PT-004}). 둘은 겹치지 않는다 —
+     * 같은 사건에 정지와 금전 페널티를 둘 다 얹지 않는다. 페널티도 환불처럼 행만 만들고 청구는 커밋 이후
+     * {@code RefundScheduler}가 한다.
+     *
+     * <p>{@code READ_COMMITTED}인 이유는 제재가 이전 위반 횟수를 잠금 읽기로 세기 때문이다. 기본 격리 수준이면
+     * 위반이 하나도 없는 판매자에게는 빈 구간에 간격 잠금이 걸리고, <b>서로 다른</b> 판매자의 첫 위반 두 건을 동시에
+     * 판정하면 서로의 INSERT를 막아 교착한다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResolveDisputeResponse resolve(Long disputeId, ResolveDisputeRequest request) {
         Long adminId = currentUserProvider.requireUserId();
         Instant now = Instant.now();
@@ -366,8 +390,24 @@ public class DisputeService {
 
         Refund refund = null;
         Settlement settlement = null;
+        CancellationPenalty penalty = null;
+        boolean transferIssued = false;
         if (request.resolution() == DisputeResolution.BUYER_WON) {
-            refund = createRefund(order);
+            Payment payment = paymentRepository.findById(order.getPaymentId()).orElseThrow();
+            refund = createRefund(order, payment);
+            transferIssued = settlementRepository.findByOrderId(order.getId())
+                    .map(s -> s.getProviderRequestStartedAt() != null)
+                    .orElse(false);
+            if (transferIssued) {
+                // 판매자에게 이미 이체를 발행했다(예전 접수·이체 경합이 남긴 조합). 환불까지 자동으로 보내면
+                // 같은 거래에 돈이 두 번 나간다. 판정은 기록하되 환불은 사람이 판매자 회수와 함께 정한다.
+                log.error("이체를 발행한 주문에 BUYER_WON이 내려졌다. 환불을 관리자 확인으로 넘긴다. order={}, refund={}",
+                        order.getId(), refund.getId());
+                refund.requireReview();
+            }
+            if (dispute.getReason().isPenalized()) {
+                penalty = createPenalty(order, payment, context.sellerId());
+            }
             terminateSettlement(order);
             order.requestRefund();
             if (dispute.getReason().isSanctionable()) {
@@ -382,8 +422,8 @@ public class DisputeService {
         orderRepository.flush();
         disputeRepository.flush();
 
-        notifyResolution(order, context.sellerId(), dispute);
-        return ResolveDisputeResponse.of(dispute, order, refund, settlement);
+        notifyResolution(order, context.sellerId(), dispute, penalty, transferIssued);
+        return ResolveDisputeResponse.of(dispute, order, refund, settlement, penalty);
     }
 
     private static String normalizeNote(String note) {
@@ -397,8 +437,17 @@ public class DisputeService {
         return trimmed;
     }
 
-    private Refund createRefund(Order order) {
-        Payment payment = paymentRepository.findById(order.getPaymentId()).orElseThrow();
+    /** 판매자 취소({@code OrderService.cancel})와 같은 행이다. 금액·청구·포인트 적립 규칙이 하나다. */
+    private CancellationPenalty createPenalty(Order order, Payment payment, Long sellerId) {
+        return penaltyRepository.findByOrderId(order.getId())
+                .orElseGet(() -> penaltyRepository.save(CancellationPenalty.requested(
+                        order.getId(),
+                        sellerId,
+                        payment.getTotalAmount(),
+                        ProviderOrderIds.nextIdempotencyKey())));
+    }
+
+    private Refund createRefund(Order order, Payment payment) {
         return refundRepository.findByOrderId(order.getId())
                 .orElseGet(() -> refundRepository.save(Refund.requested(
                         order.getId(),
@@ -453,15 +502,25 @@ public class DisputeService {
     }
 
     /** 알림 본문에 승소·패소 표현을 쓰지 않는다({@code ESCROW-STATE-007}). */
-    private void notifyResolution(Order order, Long sellerId, Dispute dispute) {
+    private void notifyResolution(
+            Order order, Long sellerId, Dispute dispute, CancellationPenalty penalty, boolean transferIssued) {
         boolean refunded = dispute.getResolution() == DisputeResolution.BUYER_WON;
         String title = "분쟁 확인이 끝났습니다";
-        String buyerBody = refunded
-                ? "환불이 승인되어 결제하신 금액이 전액 환불됩니다."
-                : "환불 요청이 받아들여지지 않아 거래가 확정되었습니다.";
-        String sellerBody = refunded
+        String buyerBody = !refunded
+                ? "환불 요청이 받아들여지지 않아 거래가 확정되었습니다."
+                : transferIssued
+                // 환불이 자동으로 나가지 않는다. "전액 환불됩니다"라고 하면 며칠을 기다리게 된다.
+                ? "환불이 승인되었습니다. 정산이 이미 진행된 거래라 운영팀이 확인한 뒤 환불해 드립니다."
+                : "환불이 승인되어 결제하신 금액이 전액 환불됩니다.";
+        String sellerBody = !refunded
+                ? "거래가 확정되어 정산이 진행됩니다."
+                : transferIssued
+                ? "환불이 승인되었습니다. 이미 지급된 정산금은 운영팀이 확인한 뒤 따로 연락드립니다."
+                : penalty == null
                 ? "환불이 승인되어 정산이 진행되지 않습니다."
-                : "거래가 확정되어 정산이 진행됩니다.";
+                // 판매자 취소와 같은 페널티다. 왜 카드에 청구가 들어오는지 여기서 말하지 않으면 알 길이 없다.
+                : "환불이 승인되어 정산이 진행되지 않고, 판매자 사유로 페널티 "
+                        + String.format(Locale.ROOT, "%,d", penalty.getAmount()) + "원이 등록하신 카드로 청구됩니다.";
 
         notificationService.notify(order.getBuyerId(), "DISPUTE_RESOLVED", dispute.getId(),
                 title, buyerBody, disputePath(dispute.getId()));

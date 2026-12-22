@@ -47,12 +47,14 @@
 | ACC-AUTH-005 | The access token expires 24 hours after issue and its own validity cannot be revoked before then. |
 | ACC-AUTH-006 | Login also issues a refresh token backed by a server-side session record; a valid, unrevoked refresh token exchanges for a new access token and a new refresh token, and revokes the one just presented. |
 | ACC-AUTH-007 | Logout revokes the session behind the presented refresh token; a revoked, expired, or unknown refresh token is rejected and grants nothing. |
-| ACC-AUTH-008 | Proving ownership of a verified phone number replaces the password of the single account holding that number, consumes the verification, revokes every live session of that member, and issues no token. |
+| ACC-AUTH-008 | Proving ownership of a verified phone number replaces the password of the single account holding that number, consumes the verification, revokes every live session of that member, deletes every web push subscription of that member, discards that member's unfinished phone-number change, and issues no token. |
+| ACC-AUTH-009 | Login attempts are limited per client address and account and per client address, counted before the password is checked, and the limit reveals nothing about whether the account exists. |
 | ACC-PHONE-001 | Phone verification issues a numeric code that the member sends by SMS to the shared shortcode, and records verified_at only when a server-side lookup at the provider confirms that message arrived from that number. |
 | ACC-PHONE-002 | A verification code is 6 digits behind a service prefix, expires 5 minutes after issue, is stored as plain text because the lookup needs it, must be presented to use its verification, and is capped by a per-number issuance limit and a per-verification lookup limit. |
 | ACC-PHONE-003 | A verified phone number belongs to exactly one account, and replacing a number swaps the number and verified_at together in one transaction only when the new number is verified. |
 | ACC-PHONE-004 | SMS is dispatched only to a number with verified_at set; without one the web notification is still persisted and no SMS call is made. |
 | ACC-PHONE-005 | A verification is issued for exactly one purpose out of SIGNUP, CHANGE and PASSWORD_RESET, which decides whether it is bound to a member and what consumes it once ownership is proven. |
+| ACC-PHONE-006 | Issuing a CHANGE verification requires the member's current password, checked before any other issuance rule and counted against the login attempt limit; a missing or wrong password issues nothing. |
 | ACC-BANK-001 | Sellers link a bank account for settlement, and a user holds at most one verified account; buyers no longer need one, since refunds are a card cancellation. |
 | ACC-BANK-002 | An account is verified by a 1 KRW transfer whose 4-digit code the user submits back, and only a successful check records verified_at. |
 | ACC-BANK-003 | The verification code lives 10 minutes and is discarded after 5 failed checks, and a discarded or expired code leaves the previously verified account untouched. |
@@ -60,7 +62,7 @@
 | ACC-BANK-005 | A seller must already have a verified linked account before registering a listing; purchase requires no linked account for either buyer or seller. |
 | ACC-NOTIF-001 | A user lists their own notifications newest first and marks them read, where read_at records when that user read it and never gates dispatch. |
 | ACC-NOTIF-002 | A user hides every notification they have already read from their own inbox in one request, leaving unread notifications and other users' notifications untouched. |
-| ACC-PUSH-001 | A push subscription is stored per device, and re-registering the same endpoint updates the owner instead of creating another row. |
+| ACC-PUSH-001 | A push subscription is stored per device, and re-registering the same endpoint updates the owner instead of creating another row; endpoints outside known browser push services are rejected. |
 | ACC-PUSH-002 | A subscription the push service reports as gone is deleted, and no further delivery is attempted to it. |
 | ACC-PUSH-003 | Notification channels are switched per channel, and SMS is off until the member turns it on. |
 | ACC-PUSH-004 | A member with no push subscription and SMS off reads notifications only in the in-app list. |
@@ -104,6 +106,7 @@
   - 토큰이 없거나 유효하지 않으면 401, 유효하지만 타인 리소스에 접근하면 403이다.
   - **"본인 소유 리소스만"은 보호 대상 엔드포인트에만 적용된다.** 인증을 요구하지 않는 공개 읽기 엔드포인트는 이 제한의 대상이 아니며, 대표적인 것이 `ACC-PROF-004`가 정의하는 공개 프로필 조회다. 공개 프로필은 타인이 읽어도 403이 아니고 토큰이 없어도 401이 아니라 200이다. 이 규칙이 통제하는 것은 결제수단 목록, 계좌 정보, 주문 상세, 채팅방처럼 소유자가 정해진 리소스다.
   - `ADMIN` 권한은 회원가입으로 얻을 수 없고 초기 데이터로만 부여한다. 권한 승격 엔드포인트를 만들지 않는다.
+  - **`ADMIN` 토큰은 요청마다 DB의 역할을 다시 본다.** 토큰은 만료까지 폐기할 수 없으므로(`ACC-AUTH-005`) 토큰에 적힌 역할만 믿으면 권한을 거둔 뒤에도 최대 24시간 동안 정산과 환불을 확정할 수 있다. 지금 `ADMIN`이 아니면 그 요청은 `USER`로 처리한다.
 - **ACC-AUTH-005** 액세스 토큰은 발급 후 24시간에 만료된다. 액세스 토큰 자체는 상태를 저장하지 않는 자기완결형 토큰이며, 만료 전에 그 토큰만 개별 폐기하는 경로는 없다(로그아웃은 리프레시 토큰의 세션을 폐기할 뿐 이미 발급된 액세스 토큰을 즉시 무효화하지 않는다).
   - 만료된 액세스 토큰은 401이고 클라이언트는 리프레시 토큰으로 갱신하거나(`ACC-AUTH-006`) 재로그인한다.
 - **ACC-AUTH-006** 로그인은 액세스 토큰과 함께 리프레시 토큰 1개를 발급하고, 그 토큰에 대응하는 세션 레코드 1건을 서버에 커밋한다. 유효하고 폐기되지 않은 리프레시 토큰을 제출하면 새 액세스 토큰과 새 리프레시 토큰을 발급하며, 같은 트랜잭션에서 제출된 리프레시 토큰의 세션을 폐기한다(회전).
@@ -120,7 +123,16 @@
   - 목적이 `PASSWORD_RESET`이 아닌 건은 404이며 존재하지 않는 건과 구별되지 않는다. 아직 확인되지 않은 건, 이미 소진된 건, 확인 후 유효 시간이 지난 건은 어느 쪽도 비밀번호를 바꾸지 않으며, 그 선행조건은 `ACC-AUTH-001`의 가입과 같다 — 규칙을 두 벌 두지 않는다.
   - 그 번호로 가입한 계정이 없으면 404다. **계정 열거가 아니다** — 이 응답은 그 번호의 소유를 이미 증명한 사람에게만 도달하고, 자기 번호가 가입에 쓰였는지는 본인이 알 자격이 있는 사실이다.
   - **세션 일괄 폐기는 이 요구사항의 일부이지 부가 기능이 아니다.** 비밀번호를 빼앗긴 회원이 계정을 되찾는 경로인데 공격자가 쥔 리프레시 토큰이 살아 있으면 되찾은 것이 아니다. 이미 발급된 액세스 토큰은 `ACC-AUTH-005`에 따라 자기 만료까지 유효하며 이 규칙도 그것을 바꾸지 않는다. 회원이 세션 목록을 보고 고르는 것이 아니라 서버가 전부 지우는 것이므로 §1.1의 세션 목록 조회 부재와 충돌하지 않는다.
+  - **같은 트랜잭션에서 그 회원의 웹 푸시 구독(`push_subscription`)도 전부 지운다.** 구독은 세션 없이도 그 기기로 채팅·주문 알림을 보내므로, 세션만 폐기하면 계정을 빼앗았던 브라우저에 알림이 계속 뜬다. 회원 자신의 기기는 다음 로그인 뒤 화면이 다시 등록한다(`ACC-PUSH-005`). 다른 회원의 구독은 건드리지 않는다. 재설정 전에 발급된 액세스 토큰으로는 구독을 다시 등록할 수 없다(401) — 토큰은 24시간이면 끝나지만 구독은 그 뒤에도 알림을 보낸다.
+  - **같은 트랜잭션에서 그 회원이 시작해 두고 끝내지 않은 번호 교체(`CHANGE` 인증 건)도 소진한다.** 현재 비밀번호는 교체를 시작할 때만 확인하므로(`ACC-PHONE-006`), 남겨 두면 옛 비밀번호로 시작한 교체가 재설정 뒤에 성립해 비밀번호를 되찾는 유일한 수단인 번호가 넘어간다.
   - 토큰을 발급하지 않는다. 클라이언트는 새 비밀번호로 로그인을 한 번 더 한다(`ACC-AUTH-003`) — 토큰 발급 경로를 하나로 두는 것은 `ACC-AUTH-001`의 가입과 같은 이유다.
+- **ACC-AUTH-009** 로그인 실패는 접속 주소와 계정을 묶어 10분에 10회, 접속 주소마다 10분에 100회까지 허용한다. 넘으면 비밀번호를 대조하지 않고 429로 거절하며, 맞는 비밀번호도 거절한다.
+  - **계정만으로 세지 않는다.** 남의 이메일로 일부러 틀려서 주인의 로그인을 막을 수 있기 때문이다. 다른 주소에 있는 주인은 그대로 로그인한다. 대신 주소를 많이 가진 공격자는 주소마다 10회씩 시도할 수 있고, 이 요구사항은 그것까지 막지 않는다.
+  - 주소별 100회는 계정을 바꿔 가며 같은 비밀번호를 넣어 보는 시도를 막는다. 학교처럼 여러 사람이 한 주소를 쓰는 곳이 막히지 않도록 계정별 상한보다 크게 둔다.
+  - **비밀번호를 대조하기 전에 센다.** 틀린 뒤에 세면 한꺼번에 보낸 요청이 모두 상한 아래로 보고 통과한다.
+  - 존재하지 않는 이메일도 똑같이 세고 똑같이 거절한다(`ACC-AUTH-003`). 가입된 계정은 저장된 이메일로 센다. 이메일은 대소문자와 악센트를 구분하지 않고 찾으므로, 요청에 적힌 글자로 세면 표기만 바꿔 계속 시도할 수 있다.
+  - 로그인에 성공하면 그 주소·계정의 기록을 지우고, 주소별 기록에서는 그 시도만 뺀다. 비밀번호를 재설정하면(`ACC-AUTH-008`) 그 계정의 기록을 모든 주소에서 지운다.
+  - 접속 주소는 우리 프록시가 적어 준 값만 쓰고 클라이언트가 보낸 값은 쓰지 않는다. 기록은 서버 메모리에 두며 서버를 다시 켜면 지워진다.
 
 ## 5. 휴대전화 인증 요구사항
 
@@ -151,6 +163,12 @@
   - 소유 확인을 마친 건은 **확인 시각으로부터 10분 안에** 소진해야 한다. 지나면 소진할 수 없고 새로 발급받아야 한다. 만료 판정의 기준이 발급 시각이 아니라 확인 시각인 것은, 확인까지 쓴 시간과 그 다음 화면을 채우는 시간이 서로 다른 일이기 때문이다.
   - 발급 시점에 **이미 다른 계정이 인증을 마친 번호**인지 보는 것은 `SIGNUP`과 `CHANGE`뿐이고, 그 경우는 충돌(409)이며 어떤 상태도 바꾸지 않는다(`ACC-PHONE-003`). `PASSWORD_RESET`은 이 검사를 하지 않는다 — 여기서 409를 내면 그 번호로 가입한 계정이 있는지가 로그인 전 화면에서 드러난다. 가입 화면에서 "이미 가입된 번호"를 알리는 것은 반대로 정상적인 안내다. 숨기면 회원이 중복 가입을 시도하다 막힌다.
   - 같은 번호·같은 목적으로 새로 발급하면 이전 미소진 건은 소진 처리되어 밀려난다. 살아 있는 건은 목적당 항상 최대 1개다.
+- **ACC-PHONE-006** `CHANGE` 인증 건은 회원의 현재 비밀번호를 함께 받아야 발급한다.
+  - **번호는 비밀번호를 되찾는 유일한 수단이다**(`ACC-AUTH-008`). 로그인 상태만으로 번호를 바꿀 수 있으면, 훔친 액세스 토큰(만료까지 폐기할 수 없다, `ACC-AUTH-005`)이 번호 교체 → 재설정을 거쳐 영구 탈취가 된다. 비밀번호는 그 토큰만으로는 알 수 없는 것이다.
+  - 다른 발급 규칙보다 먼저 본다. 번호 선점(409, `ACC-PHONE-003`)보다 앞서야 비밀번호를 모르는 사람에게 그 번호의 가입 여부를 알려 주지 않는다.
+  - 대조 전에 로그인과 같은 시도 상한을 센다(`ACC-AUTH-009`). 세지 않으면 이 경로가 토큰을 쥔 사람의 무제한 비밀번호 대입 창구가 된다.
+  - 없거나 틀린 비밀번호는 422이며 인증 건을 만들지 않는다. 401이 아닌 것은 의도다 — 토큰은 유효하고, 401은 클라이언트가 세션 만료로 읽는다.
+  - `SIGNUP`·`PASSWORD_RESET`은 이 값을 보지 않는다. 둘 다 로그인 전 경로이고 대조할 회원이 없다.
 
 ## 5-2. 계좌 연결(1원 인증) 요구사항
 
@@ -166,10 +184,10 @@
   - 예금주명(`holder_name`)과 은행 코드(`bank_code`)는 금융망 응답값을 저장하며 사용자가 고쳐 쓸 수 없다. 출처는 예금주 조회(`inquireDemandDepositAccountHolderName`)의 `userName`·`bankCode`다 — 1원 송금·검증 응답에는 예금주명이 없다(2026-09-02 확인).
   - **계좌 연결 호출은 판매자 귀속 제공자 사용자 키를 요구한다.** 1원 송금·검증·예금주 조회는 대상 계좌 소유자의 키를 요청 Header에 실어야 하므로, 최초 계좌 연결 시점에 그 키를 발급받아 `user.ssafy_user_key`에 보관한다. 이미 발급된 계정이면 조회로 같은 값을 회수한다. **가입은 이 키를 요구하지 않는다** — 구매만 하는 회원은 계좌가 필요 없고(`ACC-BANK-001`), 가입 경로에 외부 제공자 의존성을 넣으면 `ACC-AUTH-001`이 가입을 가볍게 유지한 취지가 깨진다. 계약은 `docs/integrations/ssafy-card-payment-contract.md`가 정본이다.
 - **ACC-BANK-003** 인증코드는 발급 후 10분에 만료하고 검증 실패 5회 이후에는 폐기되며, 폐기·만료는 이전에 인증된 계좌에 아무 영향을 주지 않는다.
-  - 폐기된 코드로는 정답이어도 검증되지 않고 사용자는 1원 송금부터 다시 시작한다.
+  - 폐기된 코드로는 정답이어도 검증되지 않고 사용자는 1원 송금부터 다시 시작한다. 같은 계좌로 다시 시작할 수 있고, 실패 횟수는 새로 받은 코드부터 다시 센다 — 폐기는 계좌가 아니라 그 코드에 걸린다.
   - 시도 제한은 4자리 코드에 대한 무차별 대입과 반복 송금 남용을 막는 신뢰 경계이므로 생략하지 않는다. 상수의 근거는 §10의 가정 A10이다.
 - **ACC-BANK-004** 새 계좌 연결은 그 계좌가 검증을 통과하는 시점에만 기존 인증 계좌를 대체하며, 검증에 실패하거나 중단되면 기존 인증 계좌가 그대로 유효하다.
-  - 교체를 시작했다는 이유만으로 기존 인증을 비우지 않는다. 비우면 교체 도중에는 판매자가 인증 계좌를 하나도 갖지 못하는 순간이 생기고, 그 순간 진행 중인 정산이 이체할 곳을 잃는다. 휴대전화 교체(`ACC-PHONE-003`)와 갈리는 지점이며, 인증된 번호가 없는 것은 SMS 한 통을 못 보내는 일이지만 인증된 계좌가 없는 것은 이체가 멈추는 일이기 때문이다.
+  - 교체를 시작했다는 이유만으로 기존 인증을 비우지 않는다. 비우면 교체 도중에는 판매자가 인증 계좌를 하나도 갖지 못하는 순간이 생기고, 그 순간 진행 중인 정산이 이체할 곳을 잃는다. 교체가 끝나면 아직 보내지 않은 정산은 새 계좌로 나간다(`AP-ORDER-004`). 휴대전화 교체(`ACC-PHONE-003`)와 갈리는 지점이며, 인증된 번호가 없는 것은 SMS 한 통을 못 보내는 일이지만 인증된 계좌가 없는 것은 이체가 멈추는 일이기 때문이다.
 - **ACC-BANK-005** 매물 등록은 판매자가 이미 인증 완료 계좌를 갖고 있어야 가능하며, 구매(수동구매·가격제안 결제·자동구매)는 구매자·판매자 어느 쪽에도 계좌 연결을 요구하지 않는다(2026-09-01 개정).
   - 판매자가 인증 계좌 없이 매물 등록을 시도하면 거부된다(`LIST-REG-007`이 매물 등록 측 시행 지점). 등록이 성공했다는 것은 곧 그 시점에 인증 계좌가 있었다는 뜻이고, `ACC-BANK-004`의 원자적 교체 규칙 덕분에 그 이후로도 인증 계좌가 0개가 되는 순간이 없다. 그래서 구매확정 시점의 `settlement` 생성은 계좌가 없어 보류되는 경우가 생기지 않는다 — `AP-ORDER-004`가 그 이체를 항상 즉시 실행한다.
   - 환불(`AP-PAY-011`)은 애초에 계좌와 무관하다 — 카드 취소는 구매자의 계좌 연결 여부와 상관없이 즉시 실행된다. 구매자는 계좌를 연결할 필요도, 연결할 화면도 없다.
@@ -189,8 +207,9 @@
 
 ## 5-4. 웹 푸시 구독 요구사항
 
-- **ACC-PUSH-001** 회원의 기기마다 푸시 구독을 하나 저장하며, 같은 `endpoint`로 다시 등록하면 행을 새로 만들지 않고 소유 회원만 갱신한다.
+- **ACC-PUSH-001** 회원의 기기마다 푸시 구독을 하나 저장하며, 같은 `endpoint`로 다시 등록하면 행을 새로 만들지 않고 소유 회원만 갱신한다. 브라우저 푸시 서비스의 주소가 아닌 `endpoint`는 받지 않는다.
   - 브라우저는 재구독 시 같은 `endpoint`를 준다. 멱등이 아니면 같은 기기의 행이 쌓여 같은 알림이 여러 번 발송된다.
+  - 서버가 `endpoint`로 직접 요청을 보낸다. 아무 주소나 받으면 회원이 서버를 시켜 내부망이나 남의 서버를 부를 수 있다. 허용하는 호스트는 `docs/integrations/web-push-contract.md`가 정본이다. 이미 저장된 구독에도 발송 직전에 같은 기준을 적용한다.
 - **ACC-PUSH-002** 푸시 서비스가 구독이 없다고 응답하면 그 구독을 삭제하고 더 이상 발송하지 않는다.
   - 회원이 브라우저를 지우거나 권한을 철회하면 구독이 조용히 죽는다. 남겨 두면 매 발송마다 헛호출을 한다.
 - **ACC-PUSH-003** 알림 수단은 수단별로 켜고 끄며, SMS는 회원이 켜기 전까지 꺼져 있다.
@@ -307,24 +326,26 @@
 | AC-ACC-AUTH-001 | 가입된 계정이 없는 상태와, 소유 확인을 마친 SIGNUP 목적 인증 건 1개 | 유일한 이메일·비밀번호·닉네임과 그 인증 건으로 회원가입하고, 이어서 같은 인증 건으로 한 번 더 회원가입을 시도 | 첫 요청은 user 1건 생성, seller_status ACTIVE, sell_suspended_until NULL, review_score NULL, 그리고 그 인증 건의 번호와 확인 시각이 user에 기록되고 인증 건은 소진됨. 두 번째 요청은 409이고 user 미생성. 같은 이메일이나 같은 닉네임 재요청은 409이고 user 미생성, 형식 위반은 422이고 user 미생성. 인증 건을 빼고 요청하면 422이고 user 미생성, 아직 확인되지 않은 건으로 요청하면 409이고 user 미생성, 그 건의 코드가 아닌 값으로 요청하면 403이고 user 미생성이며 인증 건은 소진되지 않음 |
 | AC-ACC-AUTH-002 | 회원가입을 마친 계정 | 회원가입 응답·본인 프로필 조회·서버 로그를 확인 | 어디에도 비밀번호 원문과 해시가 없고, DB에는 솔트를 포함한 단방향 해시만 저장되며 복호화 가능한 형태의 저장이 0건 |
 | AC-ACC-AUTH-003 | 가입된 계정 하나와 가입되지 않은 이메일 하나 | 틀린 비밀번호로 로그인하고 가입되지 않은 이메일로도 로그인 | 두 요청 모두 동일한 401 본문, 계정 존재 여부를 구분할 수 있는 응답 차이 0건. 올바른 비밀번호는 200과 액세스 토큰 1개 |
-| AC-ACC-AUTH-004 | 서로 다른 회원 A·B와 ADMIN 계정, 그리고 B가 가진 결제수단 1건과 주문 1건 | A의 토큰으로 A의 결제수단 목록과 B의 결제수단 목록·B의 주문 상세를 각각 조회하고, 같은 세 요청을 토큰 없이도 전송하고, 마지막으로 토큰 없이 B의 공개 프로필을 조회 | A 자신의 결제수단 목록 200, B의 결제수단 목록과 B의 주문 상세는 403, 토큰 없는 세 요청은 모두 401. 토큰 없는 B의 공개 프로필 조회는 200이며 `ACC-PROF-004`의 공개 다섯 항목만 담김(보호 대상 엔드포인트가 아니므로 401·403 아님). ADMIN은 분쟁·대사 리소스 접근 200이고 권한 승격 엔드포인트는 404 |
+| AC-ACC-AUTH-004 | 서로 다른 회원 A·B와 ADMIN 계정, 그리고 B가 가진 결제수단 1건과 주문 1건 | A의 토큰으로 A의 결제수단 목록과 B의 결제수단 목록·B의 주문 상세를 각각 조회하고, 같은 세 요청을 토큰 없이도 전송하고, 마지막으로 토큰 없이 B의 공개 프로필을 조회 | A 자신의 결제수단 목록 200, B의 결제수단 목록과 B의 주문 상세는 403, 토큰 없는 세 요청은 모두 401. 토큰 없는 B의 공개 프로필 조회는 200이며 `ACC-PROF-004`의 공개 다섯 항목만 담김(보호 대상 엔드포인트가 아니므로 401·403 아님). ADMIN은 분쟁·대사 리소스 접근 200이고 권한 승격 엔드포인트는 404. ADMIN 권한을 거둔 뒤에는 그 전에 받은 토큰으로도 같은 요청이 403 |
 | AC-ACC-AUTH-005 | 발급 후 24시간이 지난 액세스 토큰 | 그 토큰으로 보호 엔드포인트 호출 | 401. 재로그인 또는 리프레시로 받은 새 토큰은 200 |
 | AC-ACC-AUTH-006 | 로그인으로 발급된 리프레시 토큰 1개 | 그 토큰으로 갱신을 요청하고, 이어서 같은(이미 회전된) 토큰으로 다시 갱신을 요청 | 첫 요청은 200과 새 액세스 토큰·새 리프레시 토큰, 원래 토큰의 세션은 폐기됨. 두 번째 요청(재사용)은 409이고 새 토큰 미발급. 존재하지 않는 임의 문자열로 요청하면 404 |
 | AC-ACC-AUTH-007 | 로그인으로 발급된 리프레시 토큰 1개와 그 로그인이 발급한 액세스 토큰 1개 | 리프레시 토큰으로 로그아웃을 요청한 뒤, 그 액세스 토큰으로 보호 엔드포인트를 호출하고, 같은 리프레시 토큰으로 다시 로그아웃을 요청 | 로그아웃 200, 세션 `revoked_at` 기록. 액세스 토큰 호출은 자신의 24시간 만료 전까지 계속 200(로그아웃이 즉시 무효화하지 않음). 재로그아웃 요청도 200이고 상태 변경 0건 |
-| AC-ACC-AUTH-008 | 인증된 번호로 가입한 회원 A(살아 있는 세션 2건)와 다른 회원 B(살아 있는 세션 1건), 그리고 A의 번호로 소유 확인을 마친 PASSWORD_RESET 인증 건 1개 | 그 건의 코드가 아닌 값으로 재설정을 한 번 요청하고, 이어서 맞는 코드와 새 비밀번호로 재설정한 뒤, 같은 인증 건으로 한 번 더 요청 | 첫 요청은 403이고 A의 비밀번호 불변, 세션 3건 모두 불변, 그 인증 건의 확인 상한만 1 소모됨. 두 번째 요청은 200이고 응답 본문 없음, 발급된 토큰 0개, 옛 비밀번호 로그인은 401이고 새 비밀번호 로그인은 200, A의 세션 2건은 모두 `revoked_at` 기록, B의 세션 1건은 불변, 인증 건은 소진됨. 세 번째 요청은 409. 가입한 계정이 없는 번호의 인증 건으로 같은 요청을 하면 404이고 어떤 user도 바뀌지 않음 |
+| AC-ACC-AUTH-008 | 인증된 번호로 가입한 회원 A(살아 있는 세션 2건·웹 푸시 구독 2건)와 다른 회원 B(살아 있는 세션 1건·웹 푸시 구독 1건), 그리고 A의 번호로 소유 확인을 마친 PASSWORD_RESET 인증 건 1개 | 그 건의 코드가 아닌 값으로 재설정을 한 번 요청하고, 이어서 맞는 코드와 새 비밀번호로 재설정한 뒤, 같은 인증 건으로 한 번 더 요청 | 첫 요청은 403이고 A의 비밀번호 불변, 세션 3건 모두 불변, 그 인증 건의 확인 상한만 1 소모됨. 두 번째 요청은 200이고 응답 본문 없음, 발급된 토큰 0개, 옛 비밀번호 로그인은 401이고 새 비밀번호 로그인은 200, A의 세션 2건은 모두 `revoked_at` 기록, A의 구독 2건은 삭제, B의 세션 1건과 구독 1건은 불변, 인증 건은 소진됨. 재설정 전에 A의 비밀번호로 시작한 번호 교체의 확인은 409이고 A의 번호 불변, 재설정 전에 받은 액세스 토큰의 푸시 구독 등록은 401. 세 번째 요청은 409. 가입한 계정이 없는 번호의 인증 건으로 같은 요청을 하면 404이고 어떤 user도 바뀌지 않음 |
+| AC-ACC-AUTH-009 | 가입된 계정 하나와 가입되지 않은 이메일 하나, 접속 주소 둘 | 첫 주소에서 두 이메일로 각각 틀린 비밀번호를 10회 보낸 뒤 맞는 비밀번호를 보내고, 둘째 주소에서 맞는 비밀번호를 보냄. 이어서 새 주소에서 틀린 비밀번호 30건을 동시에 보냄 | 첫 주소의 11번째는 두 이메일 모두 같은 429이고 세션 0건. 둘째 주소의 가입된 계정은 200. 동시 30건은 401이 10건, 429가 20건 |
 | AC-ACC-PHONE-001 | 인증된 번호가 없는 회원 | 휴대전화번호를 제출해 코드를 받고, 문자를 보내기 전에 확인을 한 번 요청한 뒤, 그 코드를 대표번호로 발신하고 다시 확인을 요청 | 첫 확인 요청은 오류가 아닌 정상 응답으로 "아직 아님"을 돌려주고 verified_at NULL 유지. 두 번째 확인 요청에서 verified_at 기록. 서버가 보낸 문자 0건, 제공자 조회는 확인 요청 1회당 1회이고 DB 트랜잭션 밖에서 일어남 |
 | AC-ACC-PHONE-002 | 발급된 인증코드 1건과 같은 번호 | 5분 경과 후 확인 요청, 같은 번호로 3분 안에 네 번째 발급 요청, 그리고 별도 인증 건에 확인을 11회 요청 | 만료 건의 확인은 409이고 verified_at NULL 유지이며 새 코드 요청만 가능. 네 번째 발급 요청은 429이고 새 인증 건 미생성. 11번째 확인 요청은 429이고 그 요청에 대한 제공자 조회 0회(앞선 10회까지만 조회). 코드는 접두사 + 6자리 숫자이고 DB에 원문 그대로 저장되며 응답 본문에 그대로 실림. 틀린 코드로 확인하면 403이고 제공자 조회 0회이며 그 시도도 상한을 1 소모함. 틀린 코드로 가입해도 같다 — 403이고 user 미생성이며 check_count가 1 올라간 채 남고, 상한을 다 쓴 인증 건의 가입 요청은 코드가 맞아도 대조 전에 429 |
 | AC-ACC-PHONE-003 | 회원 A가 인증을 마친 번호와 회원 B | B가 같은 번호로 인증을 시도하고, 이어서 A가 다른 번호로 교체 | B의 요청은 409이고 A의 verified_at 불변. A의 교체는 새 번호의 소유 확인이 성립하는 순간에만 phone_number와 verified_at을 한 트랜잭션에서 함께 바꾸고, 그 전까지 A는 이전 번호로 인증된 상태를 유지 |
 | AC-ACC-PHONE-004 | 인증된 번호가 없는 회원과 인증된 번호가 있는 회원 | 두 회원 각각에게 자동구매 체결 알림이 발생 | 두 회원 모두 notification 1건 저장. 인증된 번호가 없는 회원에 대한 SMS 발송 호출 0회, 있는 회원에 대해 1회. 두 경우 모두 payment·order 상태 동일 |
 | AC-ACC-PHONE-005 | 같은 번호에 대한 SIGNUP·CHANGE·PASSWORD_RESET 인증 건과, 회원 A·B | 세 목적으로 각각 발급받아 확인을 마치고, B가 A의 CHANGE 건에 확인을 요청하며, 확인 후 10분이 지난 SIGNUP 건으로 가입을 시도 | CHANGE 건만 user_id가 채워지고 확인 성립 즉시 A의 번호와 verified_at이 바뀌며 건이 소진됨. SIGNUP·PASSWORD_RESET 건은 user_id NULL이고 확인만으로 user UPDATE 0건. B의 요청은 403이고 A의 인증 건 불변. 10분이 지난 SIGNUP 건의 가입은 409이고 user 미생성. 이미 다른 계정이 인증한 번호로의 발급은 SIGNUP·CHANGE만 409이고 PASSWORD_RESET은 201 |
+| AC-ACC-PHONE-006 | 현재 비밀번호를 아는 회원 A의 토큰 | `CHANGE` 발급을 비밀번호 없이, 틀린 비밀번호로, 맞는 비밀번호로 각각 요청하고, 다른 주소에서 틀린 비밀번호로 10번 요청한 뒤 맞는 비밀번호로 요청 | 앞의 둘은 422(`currentPassword`의 `CURRENT_PASSWORD_REQUIRED`·`CURRENT_PASSWORD_MISMATCH`)이고 `phone_verification` 0건, 셋째는 201. 다른 주소의 11번째 요청은 비밀번호가 맞아도 429 `RATE_LIMITED`이고 인증 건을 만들지 않음 |
 | AC-ACC-BANK-001 | 인증 계좌가 없는 판매자 1명 | 계좌 A를 연결해 인증을 마친 뒤 계좌 B를 연결해 인증을 마침 | 어느 시점에도 그 회원의 인증 완료 `linked_account`는 1건뿐이고, 최종 인증 계좌는 B이며, 정산 수령처로만 쓰임(환불은 이 계좌를 쓰지 않음) |
 | AC-ACC-BANK-002 | 계좌번호를 제출한 회원 | 1원 송금으로 받은 4자리 코드를 제출하고, 별도 회원은 코드를 제출하지 않은 채로 둠 | 코드 검증에 성공한 회원만 `verified_at` 기록, 미제출 회원은 `verified_at` NULL이고 인증 완료 계좌 0건, `holder_name`은 금융망 응답값으로 저장되고 사용자 지정값은 반영되지 않음 |
 | AC-ACC-BANK-003 | 발급된 4자리 인증코드와, 이미 인증을 마친 계좌 A를 가진 회원 | 10분 경과 후 제출, 그리고 별도 코드로 5회 오답 뒤 정답 제출 | 두 경우 모두 검증 실패이고 새 계좌의 `verified_at` NULL, 5회 실패한 코드는 폐기되어 정답으로도 통과하지 않음, 두 경우 모두 계좌 A의 인증은 그대로 유효 |
-| AC-ACC-BANK-004 | 계좌 A를 인증한 회원 | 계좌 B 연결을 시작해 인증에 실패한 뒤, 다시 시도해 성공 | 실패 시점에는 인증 계좌가 여전히 A이고 그 사이 발생한 정산 이체가 A로 실행됨, 성공 시점에만 인증 계좌가 B로 대체됨 |
+| AC-ACC-BANK-004 | 계좌 A를 인증한 회원 | 계좌 B 연결을 시작해 인증에 실패한 뒤, 다시 시도해 성공 | 실패 시점에는 인증 계좌가 여전히 A이고 그 사이 발생한 정산 이체가 A로 실행됨, 성공 시점에만 인증 계좌가 B로 대체되고 아직 보내지 않은 정산은 B로 실행됨 |
 | AC-ACC-BANK-005 | 인증 계좌가 없는 판매자, 인증 계좌를 마친 다른 판매자, 계좌를 아예 연결하지 않은 구매자 | 첫 판매자가 매물 등록을 시도하고, 계좌 인증 후 재시도. 둘째 판매자는 바로 매물을 등록해 판매하고 구매확정까지 발생. 구매자는 계좌 연결 없이 수동구매·가격제안 결제·자동구매를 각각 시도, 이후 판매자 취소로 환불이 발생 | 첫 판매자의 첫 등록 시도는 거부되고, 계좌 인증 후 재시도만 성공. 둘째 판매자의 등록·구매확정은 계좌 미연결을 이유로 한 거부 없이 전부 성공하고 `settlement`는 즉시 실행됨(보류 없음). 구매자 쪽 세 결제 경로 모두 계좌 미연결을 이유로 한 거부 0건. `refund`는 구매자 계좌 연결 여부와 무관하게 카드 취소로 즉시 실행됨(보류 없음) |
 | AC-ACC-NOTIF-001 | 안 읽은 알림 3건을 가진 회원 A와 다른 회원 B | A가 알림 목록을 조회하고 1건을 읽음 처리한 뒤 같은 알림에 다시 읽음 처리를 요청하며, B가 A의 알림 조회를 시도 | 목록은 최신순 3건이고 안 읽은 수 3, 읽음 처리 후 그 행에만 `read_at` 기록되고 안 읽은 수 2, 재요청은 처음 읽은 시각을 덮어쓰지 않음, B의 조회는 403 |
 | AC-ACC-NOTIF-002 | 읽은 알림 2건(거래 1·채팅 1)과 안 읽은 알림 1건을 가진 회원 A, 읽은 알림 1건을 가진 회원 B | A가 읽은 알림 일괄 숨김을 요청한 뒤 한 번 더 요청하고, 토큰 없이도 요청 | 첫 요청은 200이고 숨긴 개수 2, A의 읽은 두 행에만 `dismissed_at`이 기록되며 행은 남음, A의 목록에는 안 읽은 1건만 남고 안 읽은 수 1 그대로, B의 알림은 불변. 두 번째 요청은 200이고 숨긴 개수 0. 토큰 없는 요청은 401 |
-| AC-ACC-PUSH-001 | 특정 `endpoint`로 이미 등록된 `push_subscription` 1건 | 같은 `endpoint`로 구독을 다시 등록 | `push_subscription` 행이 여전히 1건이고 `user_id`가 마지막 요청자로 갱신됨. 등록 요청 2회에도 행 생성은 1회뿐 |
+| AC-ACC-PUSH-001 | 특정 `endpoint`로 이미 등록된 `push_subscription` 1건 | 같은 `endpoint`로 구독을 다시 등록 | `push_subscription` 행이 여전히 1건이고 `user_id`가 마지막 요청자로 갱신됨. 등록 요청 2회에도 행 생성은 1회뿐. 허용하지 않는 호스트의 `endpoint`는 422이고 행이 생기지 않으며, 이미 저장돼 있어도 그 주소로의 요청은 0건 |
 | AC-ACC-PUSH-002 | 유효한 `push_subscription` 1건 | 발송 시도에 대해 푸시 서비스가 404 또는 410을 응답 | 그 `push_subscription` 행이 삭제되고, 이후 같은 구독으로의 발송 시도는 0건 |
 | AC-ACC-PUSH-003 | `notification_channel_setting` 행이 없는 회원 | 그 회원에게 알림을 발행 | `notification` 행은 생성되나 SMS 발송 대기 항목은 0건. 회원이 SMS 채널을 켠 뒤 같은 종류의 알림을 다시 발행하면 SMS 발송 대기 항목이 생성됨 |
 | AC-ACC-PUSH-004 | `push_subscription`이 없고 `notification_channel_setting`에 SMS 행도 없는 회원 | 그 회원에게 알림을 발행 | `notification` 행 1건만 남고 웹 푸시·SMS 발송 대기 항목은 0건 |

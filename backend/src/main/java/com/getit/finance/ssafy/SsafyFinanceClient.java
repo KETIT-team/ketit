@@ -92,7 +92,7 @@ class SsafyFinanceClient {
 
         Map<String, Object> request = new LinkedHashMap<>(body);
         request.put("Header", header(apiName, userKey, institutionTxId));
-        return post(apiName, path, request);
+        return post(apiName, path, request, true);
     }
 
     /**
@@ -102,7 +102,7 @@ class SsafyFinanceClient {
      * 갈린다(계약 문서 §검증 대상 API 6·7).
      */
     SsafyResponse callMember(String apiName, String path, String userId) {
-        return post(apiName, path, Map.of("apiKey", apiKey, "userId", userId));
+        return post(apiName, path, Map.of("apiKey", apiKey, "userId", userId), false);
     }
 
     private Map<String, Object> header(String apiName, String userKey, String institutionTxId) {
@@ -122,13 +122,14 @@ class SsafyFinanceClient {
         return header;
     }
 
-    private SsafyResponse post(String apiName, String path, Map<String, Object> request) {
+    /** @param codeRequired 성공 응답에 결과 코드가 있어야 하는 API면 {@code true}. 계정 API만 코드가 없다 */
+    private SsafyResponse post(String apiName, String path, Map<String, Object> request, boolean codeRequired) {
         try {
             return restClient.post()
                     .uri(path)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request)
-                    .exchange((req, response) -> classify(apiName, response));
+                    .exchange((req, response) -> classify(apiName, response, codeRequired));
         } catch (RuntimeException e) {
             // 연결 실패·타임아웃. 도달했는지 알 수 없으므로 UNKNOWN이다.
             log.warn("SSAFY {} 호출 실패: {}", apiName, e.toString());
@@ -137,8 +138,8 @@ class SsafyFinanceClient {
     }
 
     private SsafyResponse classify(
-            String apiName, RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse response)
-            throws IOException {
+            String apiName, RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse response,
+            boolean codeRequired) throws IOException {
 
         HttpStatusCode status = response.getStatusCode();
         if (!status.is2xxSuccessful() && !status.is4xxClientError()) {
@@ -158,8 +159,13 @@ class SsafyFinanceClient {
         if (status.is2xxSuccessful() && SUCCESS_CODE.equals(responseCode)) {
             return SsafyResponse.succeeded(responseCode, recOf(body));
         }
-        // 계정 API는 Header가 없어 성공 응답에 responseCode도 없다. 2xx면 성공이다.
         if (status.is2xxSuccessful() && responseCode == null) {
+            if (codeRequired) {
+                // 이체가 나갔는지 알 수 없다. 성공으로 적으면 보내지 않은 돈이 보낸 것으로 남고 되돌릴 길이 없다.
+                log.warn("SSAFY {} 성공 응답에 결과 코드가 없다. 판별하지 못한 것으로 본다.", apiName);
+                return SsafyResponse.unknown();
+            }
+            // 계정 API는 Header가 없어 성공 응답에 responseCode도 없다. 2xx면 성공이다.
             return SsafyResponse.succeeded(SUCCESS_CODE, body);
         }
         log.info("SSAFY {} 거절. status={}, responseCode={}", apiName, status.value(), responseCode);

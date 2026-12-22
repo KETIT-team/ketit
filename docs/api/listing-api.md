@@ -151,7 +151,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 
 - **액터**: `USER`(판매자)
 - **소유 조건**: 생성 결과는 인증 사용자 소유(`listing.seller_id = :authUserId`)로 고정한다. 요청에 판매자 식별자를 싣지 않는다.
-- **선행조건**: 인증 사용자가 인증 완료 계좌(`linked_account.verified_at IS NOT NULL`)와 활성 결제수단(`payment_method.status = 'ACTIVE'`)을 둘 다 갖고 있어야 한다. 계좌가 없으면 409 `LINKED_ACCOUNT_NOT_VERIFIED`, 결제수단이 없으면 409 `PAYMENT_METHOD_NOT_REGISTERED`다. `Idempotency-Key` 검사(`LIST-REG-009`)를 빼면 다른 어떤 검증보다 먼저 확인한다(`LIST-REG-007`, 2026-09-01 개정 — 결제수단 조건은 취소 페널티 신설과 함께 추가). 계좌 규칙은 `account-api.md` §8이, 결제수단 등록은 `trade-api.md` §2가 정본이다. 결제수단은 판매자 취소 시 페널티를 청구할 대상이며, 자동구매용으로 이미 등록한 결제수단이 있으면 그대로 쓴다.
+- **선행조건**: 인증 사용자가 인증 완료 계좌(`linked_account.verified_at IS NOT NULL`)와 활성 결제수단(`payment_method.status = 'ACTIVE'`)을 둘 다 갖고 있어야 하고, 판매 정지 상태가 아니어야 한다(`AP-ORDER-006`). 정지 상태면 409 `SELLER_SUSPENDED`, 계좌가 없으면 409 `LINKED_ACCOUNT_NOT_VERIFIED`, 결제수단이 없으면 409 `PAYMENT_METHOD_NOT_REGISTERED`다. `Idempotency-Key` 검사(`LIST-REG-009`)를 빼면 다른 어떤 검증보다 먼저 확인한다(`LIST-REG-007`, 2026-09-01 개정 — 결제수단 조건은 취소 페널티 신설과 함께 추가). 계좌 규칙은 `account-api.md` §8이, 결제수단 등록은 `trade-api.md` §2가 정본이다. 결제수단은 판매자 취소 시 페널티를 청구할 대상이며, 자동구매용으로 이미 등록한 결제수단이 있으면 그대로 쓴다.
 - **헤더**: `Authorization` 필수, `Idempotency-Key` 필수(스코프 `CREATE:/api/listings`, `LIST-REG-009`). 같은 키·같은 본문은 원 응답(201과 그 본문)을 재생하고 새 매물을 만들지 않는다. 같은 키·다른 본문은 409 `IDEMPOTENCY_KEY_REUSED`다. 4xx도 저장·재생되므로 거절을 받은 클라이언트는 고친 뒤 새 키로 보낸다(`trade-api.md` §1.5)
 - **`version`**: 없음. 새 행은 `version = 0`, `status = AVAILABLE`로 생성한다
 
@@ -280,7 +280,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 
 멱등 판정이 모든 단계보다 먼저다 — `Idempotency-Key`가 없으면 400 `IDEMPOTENCY_KEY_REQUIRED`이고, 같은 키의 재요청은 여기서 재생되거나 409로 거부되어 아래 단계로 가지 않는다(`LIST-REG-009`, `trade-api.md` §1.5).
 
-0. 인증 완료 계좌 보유 여부 → 409 `LINKED_ACCOUNT_NOT_VERIFIED`. 활성 결제수단 보유 여부 → 409 `PAYMENT_METHOD_NOT_REGISTERED`. 스키마 검증보다도 먼저 확인한다(`LIST-REG-007`).
+0. 판매 정지 여부 → 409 `SELLER_SUSPENDED`(`AP-ORDER-006`). 인증 완료 계좌 보유 여부 → 409 `LINKED_ACCOUNT_NOT_VERIFIED`. 활성 결제수단 보유 여부 → 409 `PAYMENT_METHOD_NOT_REGISTERED`. 스키마 검증보다도 먼저 확인한다(`LIST-REG-007`).
 1. 스키마 외 필드 → 400 `UNKNOWN_FIELD`. 값 검증보다 앞선다.
 2. 공통 필수 필드 → 422 `VALIDATION_FAILED`.
 3. 회차: `sessionStartsAt`이 KOPIS 공연기간 밖이면 422 `SESSION_OUT_OF_PERIOD`(`PERF-SESSION-005`), 처리 시점보다 미래가 아니면 422 `SESSION_ALREADY_STARTED`(`PERF-SESSION-007`). 두 경우 모두 회차도 매물도 만들지 않는다.
@@ -306,6 +306,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | `Idempotency-Key` 누락(`LIST-REG-009`). 판매 조건 검사보다 앞선다 |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키로 다른 본문을 보냄(`LIST-REG-009`) |
 | 409 | `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 같은 키의 요청이 아직 처리 중. 잠시 뒤 같은 키로 다시 보낸다 |
+| 409 | `SELLER_SUSPENDED` | `seller_status`가 `ACTIVE`가 아님. 본문에 `sellerStatus`·`sellSuspendedUntil`을 더한다(`account-api.md` §1.5) |
 | 409 | `LINKED_ACCOUNT_NOT_VERIFIED` | 판매자에게 인증 완료 계좌가 없음 |
 | 409 | `PAYMENT_METHOD_NOT_REGISTERED` | 판매자에게 활성 결제수단이 없음 |
 | 400 | `UNKNOWN_FIELD` | 배송비 등 스키마에 없는 필드 |
@@ -467,6 +468,7 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 2. 변경을 기록하고 `version`을 1 증가시킨다.
 3. **같은 트랜잭션에서 매칭을 다시 실행한다**(`LIST-STATE-002`). 공개가격 인하는 선등록 에이전트를 즉시 깨우므로, 특정 구매자와 합의한 값으로 내리는 협상은 수정이 아니라 `price_offer`로 처리한다(`offer-chat-api.md`가 정본).
 4. 매칭이 체결되면 응답의 `status`가 `PAYMENT_PENDING` 또는 `SOLD`일 수 있다.
+   - 매칭 전에, 수정된 매물로 받을 수 없게 된 `PENDING` 가격제안(공개 단가 이상·제안 허용 끔·`DUTCH` 전환·최소 제안 단가 미달)을 같은 트랜잭션에서 거절한다(`OFFER-OFFER-015`, `offer-chat-api.md` §6.2가 정본). `description` 단독 수정(5단계)은 조건을 바꾸지 않으므로 하지 않는다.
 5. `description` 단독 수정은 상태 검사도 매칭 재실행도 없이 `listing.description`을 갱신하고 `version`을 1 증가시킨다. 다른 필드 수정과 같은 낙관적 잠금 규칙이며, 건너뛰는 것은 상태 검사와 매칭 재실행뿐이다.
 6. **`type`을 `NORMAL → DUTCH`로 바꾸는 요청**은 등록과 같은 검증(§2.2, `LIST-REG-006`)을 거쳐 새 `listing_dutch` 행을 커밋하고, 같은 트랜잭션에서 `listing.price = NULL`·`listing.negotiable = false`로 함께 갱신한다. `DUTCH → NORMAL` 요청은 검증 이전에 422 `FIELD_NOT_EDITABLE`로 거절한다.
 7. **`seatType`을 바꾸는 요청**은 새 좌석유형이 요구하는 필드(§1의 좌석유형별 필드 표와 동일 규칙)를 검증한 뒤, 옛 유형 전용 필드(예: `STANDING`으로 갈 때의 `floor`·`rowNo`·`seatNumbers`)를 `NULL`로 비우고 새 필드를 기록한다.
@@ -709,8 +711,9 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 4. `version` 일치 확인. 아니면 409 `VERSION_CONFLICT`.
 5. 회차 시각 확인. `performance_session.starts_at`이 이미 지났으면 409 `SESSION_ALREADY_STARTED`. 지난 회차 매물을 되살려도 §4의 비활성 스케줄러가 1분 안에 다시 내리므로 그 왕복을 여기서 끊는다.
 6. **판매자 상태 가드**(`LIST-STATE-007`): `user.seller_status`를 읽는다. `ACTIVE`가 아니면 409 `SELLER_SUSPENDED`이며 `listing.status`는 그대로다. `LIST-STATE-007`이 규정하는 "`AVAILABLE` 대신 `SUSPENDED_BY_POLICY`를 쓴다"는 규칙과 충돌하지 않는다 — 이 경로에서는 현재 값이 이미 `SUSPENDED_BY_POLICY`이므로 대체 기록이 무변경이고, 그 사실을 판매자에게 알려야 하므로 성공이 아니라 409로 응답한다. **아직 제재 중인 판매자의 재활성화 요청은 이 단계에서 실패한다.**
-7. `deleted_at`을 NULL로 되돌리고 `status`가 `SUSPENDED_BY_POLICY`였다면 `AVAILABLE`로 쓴 뒤 `version`을 1 증가시킨다.
-8. **같은 트랜잭션에서 매칭을 1회 실행한다.** 이 실행은 `AP-MATCH-001`의 "매물이 거래 가능 상태로 등록·수정된 순간" 트리거 계열에 속하며 새 트리거를 만드는 것이 아니다.
+7. 활성 결제수단 확인. 없으면 409 `PAYMENT_METHOD_NOT_REGISTERED`이며 매물은 그대로다.
+8. `deleted_at`을 NULL로 되돌리고 `status`가 `SUSPENDED_BY_POLICY`였다면 `AVAILABLE`로 쓴 뒤 `version`을 1 증가시킨다.
+9. **같은 트랜잭션에서 매칭을 1회 실행한다.** 이 실행은 `AP-MATCH-001`의 "매물이 거래 가능 상태로 등록·수정된 순간" 트리거 계열에 속하며 새 트리거를 만드는 것이 아니다.
 
 시간 경과나 스케줄러는 이 전이를 절대 기록하지 않는다. 제재 기간이 끝나 `seller_status`가 `ACTIVE`로 돌아와도(`ACC-SANCT-006`) `listing.status`는 그대로이며, 판매자 본인의 이 요청만이 매물을 되살린다. `seller_status`를 되돌리는 만료 스케줄러는 `trade-api.md` §6.2의 `판매 정지 만료`이며 매물을 자동 재활성화하지 않는다.
 
@@ -723,8 +726,9 @@ discountRate     = ⌊(face_value - currentUnitPrice) × 100 / face_value⌋
 | 409 | `LISTING_PERMANENTLY_DELETED` | `permanently_deleted_at`이 non-null(`LIST-STATE-009`로 영구 삭제됨) |
 | 409 | `LISTING_NOT_SUSPENDED` | `SUSPENDED_BY_POLICY`도 아니고 `deleted_at`도 NULL임 |
 | 409 | `VERSION_CONFLICT` | `version` 불일치 |
-| 409 | `SELLER_SUSPENDED` | `seller_status`가 `ACTIVE`가 아님 |
+| 409 | `SELLER_SUSPENDED` | `seller_status`가 `ACTIVE`가 아님. 본문에 `sellerStatus`·`sellSuspendedUntil`을 더한다(`account-api.md` §1.5) |
 | 409 | `SESSION_ALREADY_STARTED` | 지목한 회차가 이미 시작함 |
+| 409 | `PAYMENT_METHOD_NOT_REGISTERED` | 판매자에게 활성 결제수단이 없음 |
 | 422 | `VALIDATION_FAILED` | `version` 누락 |
 
 - **요구사항**: LIST-STATE-006, LIST-STATE-007, LIST-STATE-009

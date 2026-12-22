@@ -98,6 +98,11 @@ management:
 server:
   port: ${SERVER_PORT:8080}
   tomcat:
+    remoteip:
+      # nginx 뒤에서는 모든 요청이 nginx 주소로 들어온다. 실제 접속자 주소는 nginx가 이 헤더의 맨 뒤에
+      # 덧붙인다. 톰캣은 내부망에서 온 요청일 때만 이 헤더를 보고 뒤에서부터 읽으므로, 접속자가 헤더를
+      # 꾸며 보내도 속지 않는다. 로그인 시도 제한(ACC-AUTH-009)이 이 주소로 센다.
+      remote-ip-header: X-Forwarded-For
     # 기본 8192. nginx 뒤라 실제 상한은 nginx worker_connections가 먼저 정하지만, 앱 혼자 받는
     # 연결 수도 명시해 둔다(채팅 WebSocket이 연결을 오래 쥔다).
     max-connections: ${TOMCAT_MAX_CONNECTIONS:10000}
@@ -128,8 +133,9 @@ getit:
     allowed-origins: ${GETIT_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
 
   jwt:
-    # 운영에서는 반드시 환경 변수로 주입한다. 이 기본값은 로컬 개발 전용이다.
-    secret: ${JWT_SECRET:getit-local-development-secret-key-change-me}
+    # 기본값을 두지 않는다. 저장소에 적힌 키로 서명하면 누구나 관리자 토큰을 만들 수 있는데, 환경 변수를
+    # 빠뜨린 서버가 그 상태로 조용히 떠 버린다. 비어 있으면 JwtProperties가 기동을 멈춘다.
+    secret: ${JWT_SECRET:}
     issuer: getit
     # 24시간과 14일은 ACC-AUTH-005·ACC-AUTH-006이 고정한 값이다. 짧게 줄이면
     # account-api.md §2가 응답에 적는 expiresAt과 어긋난다.
@@ -160,11 +166,18 @@ getit:
     expiry-interval: PT1M
     recovery-scan-interval: PT1M
     auto-confirm-interval: PT1M
+    # 판매자 임시 정지 만료(ACC-SANCT-006).
+    seller-suspension-interval: PT1M
     # 가격제안 10분 예약 만료. 창이 10분이라 1분보다 촘촘히 본다(OFFER-RESV-003).
     offer-expiry-interval: PT30S
     # 정산 이체는 "공연 시작 +24시간 경과"가 조건이라 주기가 짧아도 그 전에는 집어 가지 않는다.
     settlement-interval: PT1M
     settlement-reconcile-interval: PT1M
+    # 이체를 보낸 직후 서버가 죽어 결과를 적지 못한 정산을 대사로 넘긴다(AP-ORDER-008).
+    settlement-interrupted-interval: PT1M
+    # 실패한 정산을 다시 열 때가 됐는지 본다(AP-ORDER-008). 백오프(5·10·20·40분)와 판매자의 계좌 재인증이
+    # 조건이라 주기는 그 지연에만 더해진다.
+    settlement-retry-interval: PT1M
     # 자동인하 매물의 단가가 내려간 뒤 자동구매가 그것을 집기까지의 상한이다. 화면 가격은
     # LIST-DUTCH-001 수식으로 실시간 계산되므로 늘 정확하고, 이 값이 늦추는 것은 매칭뿐이다.
     # 조회 창은 ListingScheduleRepository가 이 값에서 파생한다 — 따로 적지 않는다.
@@ -241,6 +254,8 @@ app:
   chat:
     # 단일 앱 서버 로컬 원본 저장소. 다중 인스턴스는 공유 디스크가 필요하다.
     image-dir: ${CHAT_IMAGE_DIR:./data/chat-images}
+    # 채팅 연결이 살아 있는지 확인하는 신호의 간격. 세 배(30초) 동안 조용하면 끊긴 것으로 보고 푸시를 다시 보낸다.
+    heartbeat: PT10S
   user:
     # 단일 앱 서버 로컬 저장소. 다중 인스턴스는 공유 디스크가 필요하다(chat.image-dir과 같은 제약).
     image-dir: ${USER_IMAGE_DIR:./data/user-images}

@@ -38,8 +38,8 @@ public class ListingValidator {
     private static final int PRICE_STEP = 1_000;
     /** LIST-REG-008. 화면(ListingEditor)이 같은 값을 쓴다 — 둘 중 하나만 바꾸면 갈라진다. */
     static final int MAX_QUANTITY = 20;
-    static final int MIN_FLOOR = -10;
-    static final int MAX_FLOOR = 99;
+    public static final int MIN_FLOOR = -10;
+    public static final int MAX_FLOOR = 99;
     static final int MAX_FACE_VALUE = 100_000_000;
 
     private static final Set<String> LISTING_TYPES = Set.of(Listing.TYPE_NORMAL, Listing.TYPE_DUTCH);

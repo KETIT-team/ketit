@@ -24,10 +24,13 @@ async function fillReplacement(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
+  // 폼이 지난 유효기간을 거절하므로 아래 카드(29/03·30/07)가 살아 있는 날로 고정한다.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-09-01T12:00:00+09:00'))
   vi.spyOn(tradeApi, 'automaticPurchases').mockResolvedValue({ items: [], nextCursor: null, hasNext: false })
   vi.spyOn(tradeApi, 'linkedAccounts').mockResolvedValue({ verified: null, pending: null })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('PaymentMethodsPage API contract', () => {
   it('updates an alias with the version read from the list', async () => {

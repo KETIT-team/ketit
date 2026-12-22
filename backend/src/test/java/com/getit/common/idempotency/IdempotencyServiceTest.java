@@ -6,11 +6,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.getit.IntegrationTest;
 import com.getit.common.error.ApiException;
 import com.getit.common.error.ErrorCode;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 멱등 계약(trade-api.md §1.5).
@@ -37,6 +44,9 @@ class IdempotencyServiceTest {
     @Autowired
     private JdbcClient jdbcClient;
 
+    @Autowired
+    private PlatformTransactionManager transactions;
+
     @BeforeEach
     void setUp() {
         // idempotency_record.owner_user_id가 user를 FK로 참조한다. 계정 영역 엔터티가 아직 없으므로
@@ -55,6 +65,7 @@ class IdempotencyServiceTest {
     @Test
     @DisplayName("처음 보는 키는 시작 표시를 남기고 핸들러로 넘긴다")
     void firstRequestProceeds() {
+        Instant before = Instant.now().minusSeconds(1);
         IdempotencyOutcome outcome = service.begin(scope("key-1"), FINGERPRINT);
 
         assertThat(outcome).isInstanceOf(IdempotencyOutcome.Proceed.class);
@@ -63,8 +74,7 @@ class IdempotencyServiceTest {
         IdempotencyRecord saved = repository.findById(recordId).orElseThrow();
         assertThat(saved.isInProgress()).isTrue();
         assertThat(saved.getResponseStatus()).isNull();
-        // created_at은 JPA Auditing이 채운다 — 손으로 넣지 않는다.
-        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getCreatedAt()).isBetween(before, Instant.now().plusSeconds(1));
     }
 
     @Test
@@ -80,6 +90,34 @@ class IdempotencyServiceTest {
         assertThat(replay.status()).isEqualTo(201);
         assertThat(replay.bodyJson()).contains("9107");
         assertThat(replay.headersJson()).contains("/api/orders/9107");
+    }
+
+    @Test
+    @DisplayName("동시 요청의 INSERT 대기가 끝났을 때 원 응답이 확정돼 있으면 재생한다")
+    void concurrentRequestReplaysCommittedWinner() throws Exception {
+        String key = "concurrent-complete";
+        var replay = new TransactionTemplate(transactions).execute(status -> {
+            IdempotencyScope scope = scope(key);
+            var winner = IdempotencyRecord.start("123e4567-e89b-12d3-a456-426614174000", OWNER,
+                    scope.operation(), scope.resourceType(), scope.resourceScopeKey(), scope.method(),
+                    scope.routeTemplate(), key, FINGERPRINT);
+            winner.completeWith(201, null, "{\"orderId\":9107}");
+            repository.saveAndFlush(winner);
+
+            var pending = CompletableFuture.supplyAsync(() -> service.begin(scope, FINGERPRINT));
+            Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> jdbcClient.sql("""
+                    SELECT COUNT(*) FROM performance_schema.data_lock_waits w
+                    JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                    WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'idempotency_record'
+                    """).query(Integer.class).single() > 0);
+            return pending;
+        });
+
+        assertThat(replay.get(10, TimeUnit.SECONDS)).isInstanceOfSatisfying(IdempotencyOutcome.Replay.class, result -> {
+            assertThat(result.status()).isEqualTo(201);
+            assertThat(result.bodyJson()).contains("9107");
+        });
+        assertThat(repository.count()).isEqualTo(1);
     }
 
     @Test
@@ -112,6 +150,34 @@ class IdempotencyServiceTest {
 
         // 처리 중이면서 지문도 다르면, 클라이언트가 알아야 할 사실은 키 오용 쪽이다.
         assertThatThrownBy(() -> service.begin(scope("key-5"), OTHER_FINGERPRINT))
+                .extracting(e -> ((ApiException) e).code())
+                .isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED.name());
+    }
+
+    @Test
+    @DisplayName("처리 중 표시가 5분을 넘기면 버려진 것으로 보고 새 요청이 이어받는다")
+    void staleInProgressIsTakenOver() {
+        // 처리 도중 프로세스가 죽으면 afterCompletion이 돌지 않아 시작 표시가 남는다. 만료가 없으면 그 키는
+        // 영원히 409 IDEMPOTENCY_REQUEST_IN_PROGRESS다 — 클라이언트는 같은 키로 재시도하라고 배웠다.
+        String abandoned = proceed("key-stale");
+        jdbcClient.sql("UPDATE idempotency_record SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 6 MINUTE) WHERE id = :id")
+                .param("id", abandoned).update();
+
+        IdempotencyOutcome outcome = service.begin(scope("key-stale"), FINGERPRINT);
+
+        assertThat(outcome).isInstanceOf(IdempotencyOutcome.Proceed.class);
+        assertThat(((IdempotencyOutcome.Proceed) outcome).recordId()).isNotEqualTo(abandoned);
+        assertThat(repository.findById(abandoned)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("버려진 표시라도 다른 지문이면 이어받지 않고 키 오용이다")
+    void staleInProgressStillRejectsDifferentPayload() {
+        String abandoned = proceed("key-stale-2");
+        jdbcClient.sql("UPDATE idempotency_record SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 6 MINUTE) WHERE id = :id")
+                .param("id", abandoned).update();
+
+        assertThatThrownBy(() -> service.begin(scope("key-stale-2"), OTHER_FINGERPRINT))
                 .extracting(e -> ((ApiException) e).code())
                 .isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED.name());
     }

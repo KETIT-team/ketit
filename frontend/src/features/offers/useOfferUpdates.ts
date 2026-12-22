@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Client } from '@stomp/stompjs'
 import { USE_MOCK_API } from '../../config/runtime'
+import { isHeartbeatTimeout } from '../chat/transport'
 
 /** Notifications only invalidate REST data; they never grant payment or mutation rights. */
 export function useOfferUpdates(token: string | null, destinations: string, refresh: () => void) {
@@ -37,8 +38,8 @@ export function useOfferUpdates(token: string | null, destinations: string, refr
     client.onWebSocketClose = () => { if (!stopped && ++failures >= 3) stop() }
     // STOMP ERROR 프레임은 서버가 거절한 것이다(토큰 만료·구독 권한 없음). 다시 붙어도 같은
     // 거절이 오므로 즉시 끊는다. 여기에 refresh를 걸어 두면 5초마다 REST 재조회와 소켓
-    // 재연결이 화면을 열어 둔 내내 무한히 반복된다.
-    client.onStompError = stop
+    // 재연결이 화면을 열어 둔 내내 무한히 반복된다. 확인 신호가 늦어 끊긴 것만은 거절이 아니라 다시 붙는다.
+    client.onStompError = frame => { if (!isHeartbeatTimeout(frame)) stop() }
     void client.activate()
     return () => { stopped = true; void client.deactivate() }
   }, [token, destinations, refresh])

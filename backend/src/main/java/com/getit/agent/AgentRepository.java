@@ -109,8 +109,11 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     List<Agent> findByPaymentMethodIdAndStatusIn(Long paymentMethodId, List<AgentStatus> statuses);
 
     /**
-     * 매물 트리거 매칭의 후보 에이전트. 정렬은 {@code created_at ASC, id ASC}로
-     * <b>먼저 등록한 사람이 먼저</b>다({@code AP-MATCH-002}). {@code ix_agent_candidate}를 겨냥한다.
+     * 매물 트리거 매칭의 후보 에이전트 번호 <b>전부</b>. 정렬은 {@code created_at ASC, id ASC}로
+     * <b>먼저 등록한 사람이 먼저</b>다({@code AP-MATCH-002}).
+     *
+     * <p>건수를 자르지 않는다. 앞사람들이 상세 조건에서 떨어지면 잘린 뒤쪽의 맞는 사람을 놓친다. 대신
+     * 가볍게 번호만 읽고, 조건은 호출자가 {@link #findByIdInOrderByCreatedAtAscIdAsc}로 나눠서 읽는다.
      *
      * <p>SQL 프리필터가 보는 축은 다섯뿐이다 — 상태·공연·회차·매수·최대단가({@code AP-MATCH-004}).
      * 좌석·연석·거래방식·평점 같은 나머지 조건은 {@code MatchRules}가 애플리케이션에서 판정한다.
@@ -119,11 +122,12 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
      * <p>{@code sessionId is null}인 에이전트는 그 공연의 전 회차를 받는다.
      *
      * <p>만료시각이 지난 에이전트는 후보에서 뺀다. 상태 전이({@code ACTIVE → EXPIRED})는 여전히 만료
-     * 스케줄러가 소유하지만, 그 스케줄러는 1분에 200건씩만 바꾼다. 상태만 보면 기한이 지난 에이전트가
-     * 후보 상한(200건)을 차지해 유효한 에이전트를 밀어낸다. 최종 방어선은 {@code claimAgent}의 같은 조건이다.
+     * 스케줄러가 소유하지만, 그 스케줄러는 1분에 200건씩만 바꾼다. 상태만 보면 인기 공연에서 한꺼번에
+     * 기한이 지난 수천 건까지 번호를 읽어 묶음마다 상세 조건을 판정하게 된다. 최종 방어선은
+     * {@code claimAgent}의 같은 조건이다.
      */
     @Query("""
-            select a from Agent a
+            select a.id from Agent a
             where a.status = com.getit.agent.AgentStatus.ACTIVE
               and a.performanceId = :performanceId
               and (a.sessionId is null or a.sessionId = :sessionId)
@@ -132,13 +136,18 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
               and a.expiresAt > :now
             order by a.createdAt asc, a.id asc
             """)
-    List<Agent> findCandidates(
+    List<Long> findCandidateIds(
             @Param("performanceId") Long performanceId,
             @Param("sessionId") Long sessionId,
             @Param("quantity") int quantity,
             @Param("unitPrice") int unitPrice,
-            @Param("now") java.time.Instant now,
-            Limit limit);
+            @Param("now") java.time.Instant now);
+
+    /** 후보 번호 한 묶음을 우선순위 그대로 읽는다({@code AP-MATCH-002}). */
+    List<Agent> findByIdInOrderByCreatedAtAscIdAsc(Collection<Long> ids);
+
+    /** 한 공연의 에이전트를 먼저 등록한 순으로({@code AP-MATCH-002}). */
+    List<Agent> findByPerformanceIdAndStatusOrderByCreatedAtAscIdAsc(Long performanceId, AgentStatus status);
 
     /**
      * 만료 대상 — 만료시각이 지난 {@code ACTIVE} 에이전트({@code ix_agent_expiry}).

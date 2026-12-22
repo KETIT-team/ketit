@@ -52,7 +52,7 @@ const reasonFor = (item: AutomaticPurchase) =>
  * 등록일로 대신한다 — 만료 예정 시각을 종결 카드에 박는 것보다 정직하다(설계 §3.5).
  */
 export default function AgentEndedCard({
-  agent, title, eventInfo, busy, recreated, onRecreate, onHide,
+  agent, title, eventInfo, busy, recreated, recreateBlocked, onRecreate, onHide,
 }: {
   agent: AutomaticPurchase
   title: string
@@ -60,6 +60,8 @@ export default function AgentEndedCard({
   busy: boolean
   /** 이 원본으로 이미 재생성한 자동구매가 목록에 있는가(AP-REG-007, 원본당 재생성 한 번). */
   recreated?: boolean
+  /** 재등록하면 반드시 거절되는 이유(고른 회차·마지막 회차 시작). 있으면 버튼 대신 이 문장을 적는다. */
+  recreateBlocked?: string | null
   onRecreate: () => void
   /** 목록에서 지우기(`AP-REG-011`). 확인은 목록이 모달로 받는다 — 되돌리는 API가 없다. */
   onHide?: () => void
@@ -102,7 +104,9 @@ export default function AgentEndedCard({
           ? <Link to="/my/payments" className={buttonClass('secondary')}>결제수단 관리</Link>
           : recreated
             ? <p className="text-xs font-semibold text-ink-secondary">이미 다시 등록했어요</p>
-            : <Button variant="secondary" disabled={busy} onClick={onRecreate}>같은 조건으로 다시 등록</Button>}
+            : recreateBlocked
+              ? <p className="text-xs font-semibold text-ink-secondary">{recreateBlocked}</p>
+              : <Button variant="secondary" disabled={busy} onClick={onRecreate}>같은 조건으로 다시 등록</Button>}
     </article>
   )
 }

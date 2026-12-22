@@ -1,5 +1,6 @@
 package com.getit.account.dto;
 
+import com.getit.common.validation.MaxUtf8Bytes;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -31,6 +32,7 @@ public record SignupRequest(
 
         @NotBlank(message = "비밀번호를 입력해 주세요.")
         @Size(min = 8, max = 72, message = "비밀번호는 8자 이상 72자 이하로 입력해 주세요.")
+        @MaxUtf8Bytes(value = 72, message = "비밀번호가 너무 깁니다. 한글은 24자까지 쓸 수 있습니다.")
         String password,
 
         @NotBlank(message = "닉네임을 입력해 주세요.")

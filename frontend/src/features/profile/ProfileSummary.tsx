@@ -4,8 +4,8 @@ import type { SellerStatus } from '../../api/types'
 import { cardClass } from '../my/ui'
 import Avatar from './Avatar'
 import { StarRating } from '../reviews/Stars'
+import { sellerStatusLabels } from './sellerStatus'
 
-const sellerStatusLabels: Record<SellerStatus, string> = { ACTIVE: '판매 가능', TEMPORARILY_SUSPENDED: '일시 판매 정지', PERMANENTLY_SUSPENDED: '영구 판매 정지' }
 const sellerStatusTones: Record<SellerStatus, string> = { ACTIVE: 'bg-green-soft text-green-deep', TEMPORARILY_SUSPENDED: 'bg-orange-soft text-ink', PERMANENTLY_SUSPENDED: 'bg-red-50 text-red-800' }
 /** SellerReviews와 같은 형식 — 평균은 소수 한 자리로 맞춘다. */
 const scoreFormat = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })

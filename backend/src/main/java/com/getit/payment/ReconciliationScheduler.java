@@ -16,11 +16,12 @@ import org.springframework.stereotype.Component;
  * 미확정 결제의 대사. 정본은 SEQ-06·07과 {@code AP-PAY-006}·{@code AP-PAY-007}·{@code AP-REC-002}다.
  *
  * <h2>이건 폴링이 아니다</h2>
- * 복구의 <b>1차 수단은 같은 {@code Idempotency-Key}로 승인을 재전송하는 것</b>이다. 토스페이먼츠가
+ * 자동구매 복구의 <b>1차 수단은 같은 {@code Idempotency-Key}로 승인을 재전송하는 것</b>이다. 토스페이먼츠가
  * 저장된 원 응답을 그대로 재생해 주므로 두 번째 청구가 일어나지 않는다. 이 스케줄러는 "언제
  * 재전송할지"를 정하는 타이머일 뿐, 상태를 알아내는 수단 자체가 아니다.
  *
- * <p>그래도 판별이 안 되면 2차 수단으로 주문 조회를 한 번 한다. 그것도 안 되면 <b>즉시</b>
+ * <p>그래도 판별이 안 되면 2차 수단으로 주문 조회를 한 번 한다. 수동·제안 결제는 주문 조회만 한다
+ * ({@code ESCROW-BUY-005}). 조회로도 판별하지 못하면 <b>즉시</b>
  * {@code REVIEW_REQUIRED}로 넘긴다 — 고정 폴링 일정을 두고 계속 두드리지 않는다
  * ({@code AP-PAY-007}). 사람이 봐야 하는 건은 빨리 사람에게 가야 한다.
  *
@@ -143,7 +144,7 @@ public class ReconciliationScheduler {
      * <p>{@link #releaseStalledHuman}의 반대편이다. 저쪽은 <b>승인 전에</b> 멈춘 건이라
      * 청구가 없어 취소하면 되지만, 이쪽은 <b>승인 후</b>라 카드가 이미 긁혔을 수 있다.
      * 그래서 실패로 끊지 않고 {@code UNKNOWN}으로만 적는다 — 판별은
-     * {@link #reconcileUnknown}이 같은 멱등키 재전송으로 한다.
+     * {@link #reconcileUnknown}이 자동구매는 같은 키 재전송 후 필요하면 조회로, 수동·제안은 조회로 판별한다.
      *
      * <p>요청 안에서 확정이 터진 경우는 {@code ApprovalCompensationService}가 이미 그 자리에서
      * 처리한다. 이 스캔이 남기는 몫은 <b>그 처리조차 못 하고 프로세스가 죽은 경우</b>다.
@@ -173,8 +174,10 @@ public class ReconciliationScheduler {
             return;
         }
 
-        // 1차 수단 — 같은 키로 재전송. 제공자가 원 응답을 재생한다.
-        orchestrator.issueAndFinalize(payment.getId(), idempotencyKey);
+        // 수동·제안 결제는 등록 카드가 있더라도 기존 주문의 결과만 조회한다(ESCROW-BUY-005).
+        if (payment.getAgentId() != null) {
+            orchestrator.issueAndFinalize(payment.getId(), idempotencyKey);
+        }
 
         Payment after = paymentRepository.findById(payment.getId()).orElseThrow();
         if (after.getStatus() != PaymentStatus.UNKNOWN) {
@@ -197,13 +200,11 @@ public class ReconciliationScheduler {
             return;
         }
 
-        if (looked.outcome() == ProviderOutcome.SUCCEEDED) {
-            finalizer.finalizeSuccess(after.getId(), looked.providerPaymentKey(), Instant.now());
-        } else if (looked.outcome() == ProviderOutcome.FAILED) {
-            finalizer.finalizeFailure(after.getId());
-        } else {
+        if (looked.outcome() == ProviderOutcome.UNKNOWN) {
             // 두 수단이 다 판별하지 못했다. 폴링을 이어 붙이지 않고 즉시 사람에게 넘긴다.
             finalizer.markReviewRequired(after.getId());
+            return;
         }
+        orchestrator.apply(after.getId(), looked);
     }
 }

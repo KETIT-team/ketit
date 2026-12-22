@@ -33,9 +33,6 @@ public class MatchingRepository {
     private static final TypeReference<List<Integer>> INT_LIST = new TypeReference<>() {
     };
 
-    /** 후보를 한 번에 몇 건까지 훑을지. 한 트리거가 무한정 도는 것을 막는 안전장치다. */
-    private static final int CANDIDATE_LIMIT = 200;
-
     private final JdbcClient jdbcClient;
     private final ObjectMapper objectMapper;
 
@@ -53,11 +50,14 @@ public class MatchingRepository {
      * 경쟁할 때 먼저 이 잠금을 잡은 쪽만 진행하고 나머지는 바뀐 상태를 보고 종료한다
      * ({@code AP-MATCH-008}).
      *
+     * <p><b>매물과 자동인하 설정만 잠근다.</b> 조인한 판매자·회차까지 잠그면 같은 판매자나 같은 회차의 다른
+     * 매물이 서로를 기다리고, 판매자 → 매물 순으로 잠그는 판매 정지와 순서가 엇갈려 교착한다.
+     *
      * <p>반드시 트랜잭션 안에서 부른다. 잠금 구간 안에서 외부 호출을 하지 않는 것은
      * backend-spring-convention.md §5.2의 규칙이다.
      */
     public Optional<ListingRow> lockListing(Long listingId) {
-        return jdbcClient.sql(selectListing("WHERE l.id = :id AND l.deleted_at IS NULL FOR UPDATE"))
+        return jdbcClient.sql(selectListing("WHERE l.id = :id AND l.deleted_at IS NULL FOR UPDATE OF l, d"))
                 .param("id", listingId)
                 .query(this::mapListing)
                 .optional();
@@ -72,8 +72,9 @@ public class MatchingRepository {
     }
 
     /**
-     * 에이전트 트리거·복구 스캔의 후보 매물. {@code listing.created_at, listing.id} 순이다
-     * ({@code AP-MATCH-003}) — 먼저 올라온 매물이 먼저 팔린다.
+     * 에이전트 트리거의 후보 매물 <b>전부</b>. {@code listing.created_at, listing.id} 순이다
+     * ({@code AP-MATCH-003}) — 먼저 올라온 매물이 먼저 팔린다. 건수를 자르면 앞쪽이 상세 조건에서
+     * 떨어졌을 때 뒤쪽의 맞는 매물을 놓친다. 한 공연·한 매수로 좁힌 뒤라 양은 그 공연의 매물 수가 정한다.
      *
      * <p>SQL 프리필터는 공연·회차·매수·최대가격·상태만 본다({@code AP-MATCH-004}). 나머지
      * 조건은 {@link MatchRules}가 애플리케이션에서 판정한다. JSON 배열 조건을 SQL로 내리면
@@ -94,7 +95,7 @@ public class MatchingRepository {
                   AND (l.price IS NULL OR l.price <= :maxUnitPrice)
                   AND s.starts_at > UTC_TIMESTAMP(6)
                 ORDER BY l.created_at ASC, l.id ASC
-                """ + "LIMIT " + CANDIDATE_LIMIT);
+                """);
 
         return jdbcClient.sql(sql)
                 .param("quantity", quantity)
@@ -119,17 +120,50 @@ public class MatchingRepository {
                 .optional();
     }
 
-    /** 복구 스캔 대상 — 아직 팔리지 않은 매물을 오래된 것부터({@code ix_listing_recovery}). */
-    public List<Long> findAvailableListingIds(Instant createdBefore, int limit) {
+    /**
+     * 복구 스캔이 볼 공연 — 에이전트와 매물이 SQL 후보 조건({@code AP-MATCH-004})으로 한 쌍이라도 이어지는
+     * 곳. 나머지 공연은 상세 매칭을 볼 필요가 없으므로 매물도 에이전트도 읽지 않는다.
+     *
+     * <p>에이전트를 회차·매수별 최고가 한 줄로 먼저 묶는다. 그 값에도 안 되는 매물은 누구에게도 안 된다.
+     * 묶지 않으면 대기자와 매물이 한 공연에 몰렸을 때 둘을 곱한 만큼 짝을 세어 수십 초가 걸린다.
+     */
+    public List<Long> findPerformanceIdsWithCandidates() {
         return jdbcClient.sql("""
-                        SELECT id FROM listing
-                        WHERE status = 'AVAILABLE' AND deleted_at IS NULL AND created_at <= :before
-                        ORDER BY created_at ASC, id ASC
-                        LIMIT :limit
+                        SELECT DISTINCT wanted.performance_id
+                        FROM (SELECT performance_id, session_id, quantity, MAX(max_unit_price) AS max_unit_price
+                              FROM agent
+                              WHERE status = 'ACTIVE'
+                              GROUP BY performance_id, session_id, quantity) wanted
+                        WHERE EXISTS (
+                                SELECT 1
+                                FROM performance_session s
+                                JOIN listing l ON l.session_id = s.id
+                                WHERE s.performance_id = wanted.performance_id
+                                  AND (wanted.session_id IS NULL OR s.id = wanted.session_id)
+                                  AND l.status = 'AVAILABLE'
+                                  AND l.deleted_at IS NULL
+                                  AND l.quantity = wanted.quantity
+                                  AND (l.price IS NULL OR l.price <= wanted.max_unit_price))
                         """)
-                .param("before", Utc.toDb(createdBefore))
-                .param("limit", limit)
                 .query(Long.class)
+                .list();
+    }
+
+    /**
+     * 복구 스캔 대상 — 한 공연에서 아직 팔리지 않은 매물 전부를 오래된 것부터({@code AP-MATCH-003}).
+     * 잠그지 않는다.
+     */
+    public List<ListingRow> findAvailableListings(Long performanceId, Instant createdBefore) {
+        return jdbcClient.sql(selectListing("""
+                        WHERE l.status = 'AVAILABLE'
+                          AND l.deleted_at IS NULL
+                          AND s.performance_id = :performanceId
+                          AND l.created_at <= :before
+                        ORDER BY l.created_at ASC, l.id ASC
+                        """))
+                .param("performanceId", performanceId)
+                .param("before", Utc.toDb(createdBefore))
+                .query(this::mapListing)
                 .list();
     }
 
@@ -143,25 +177,53 @@ public class MatchingRepository {
      * 영향 행 0을 받은 쪽은 그 후보를 건너뛴다. 잠금을 쓰면 매물 잠금과 순서가 엇갈려
      * 데드락이 생긴다.
      *
+     * <p><b>{@code version}은 조건에도 넣고 올리기도 한다.</b> 조건에 넣어야 매칭이 읽은 뒤 사용자가 고친
+     * 조건을 무시하고 옛 조건으로 사지 않는다. 올려야 먼저 읽어 둔 취소·수정이 {@code @Version}에 걸려
+     * 선점을 덮어쓰지 못한다. 아래 세 갱신이 {@code version}을 올리는 이유도 같다.
+     *
      * <p>만료시각도 여기서 본다. 만료 전이는 만료 스케줄러가 1분에 200건씩만 하므로, 인기 공연의
      * 에이전트 수천 건이 회차 시작으로 한꺼번에 만료되면 그 뒤 수십 분 동안 {@code ACTIVE}로 남는다.
      * 상태만 보면 회원이 정한 기한(AP-REG-003)이 지난 에이전트로 카드가 승인된다.
      *
-     * @return 영향 행 수. 1이면 선점 성공, 0이면 다른 매물이 이미 가져갔거나 만료됐다
+     * @param version 매칭 조건을 판정할 때 읽은 {@code agent.version}
+     * @return 영향 행 수. 1이면 선점 성공, 0이면 다른 매물이 이미 가져갔거나 만료·취소·수정됐다
      */
-    public int claimAgent(Long agentId) {
+    public int claimAgent(Long agentId, int version) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = 'PAYMENT_PENDING', updated_at = UTC_TIMESTAMP(6)
-                        WHERE id = :id AND status = 'ACTIVE' AND expires_at > UTC_TIMESTAMP(6)
+                        UPDATE agent
+                        SET status = 'PAYMENT_PENDING', version = version + 1, updated_at = UTC_TIMESTAMP(6)
+                        WHERE id = :id AND status = 'ACTIVE' AND version = :version
+                          AND expires_at > UTC_TIMESTAMP(6)
                         """)
                 .param("id", agentId)
+                .param("version", version)
                 .update();
+    }
+
+    /**
+     * 선점할 에이전트의 카드를 공유 잠금으로 잡는다. {@link #claimAgent}보다 <b>먼저</b> 부른다.
+     *
+     * <p>카드 해지는 카드 → 에이전트 순으로 잠근다(SEQ-12). 선점이 에이전트를 먼저 잡으면 뒤이은
+     * {@code payment} INSERT의 외래 키 검사가 카드를 기다려 서로 교착한다.
+     *
+     * @return 그 카드로 승인을 낼 수 있으면 참. 해지가 자동구매를 끝내므로 보통은 참이지만, 돈이 나가기 직전이라
+     *         잠근 상태로 한 번 더 본다
+     */
+    public boolean lockUsablePaymentMethod(Long paymentMethodId) {
+        return jdbcClient.sql("""
+                        SELECT status = 'ACTIVE' AND billing_key IS NOT NULL AND revocation_requested_at IS NULL
+                        FROM payment_method WHERE id = :id FOR SHARE
+                        """)
+                .param("id", paymentMethodId)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
     }
 
     /** 선점을 되돌린다. 같은 트랜잭션 안에서 뒤 단계가 실패했을 때만 쓴다. */
     public int releaseAgent(Long agentId) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = 'ACTIVE', updated_at = UTC_TIMESTAMP(6)
+                        UPDATE agent SET status = 'ACTIVE', version = version + 1, updated_at = UTC_TIMESTAMP(6)
                         WHERE id = :id AND status = 'PAYMENT_PENDING'
                         """)
                 .param("id", agentId)
@@ -170,7 +232,7 @@ public class MatchingRepository {
 
     public int finishAgent(Long agentId, String terminalStatus) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = :status, updated_at = UTC_TIMESTAMP(6)
+                        UPDATE agent SET status = :status, version = version + 1, updated_at = UTC_TIMESTAMP(6)
                         WHERE id = :id AND status = 'PAYMENT_PENDING'
                         """)
                 .param("id", agentId)
@@ -181,13 +243,16 @@ public class MatchingRepository {
     /**
      * 만료. {@code PAYMENT_PENDING}은 건드리지 않는다 — 진행 중인 승인을 만료로 되돌리면
      * 이미 청구된 돈에 대응하는 에이전트가 사라진다({@code AP-REC-003}, SEQ-11).
+     *
+     * <p>만료시각을 다시 확인한다. 스케줄러가 대상을 뽑은 뒤 사용자가 연장했을 수 있다.
      */
-    public int expireAgent(Long agentId) {
+    public int expireAgent(Long agentId, Instant now) {
         return jdbcClient.sql("""
-                        UPDATE agent SET status = 'EXPIRED', updated_at = UTC_TIMESTAMP(6)
-                        WHERE id = :id AND status = 'ACTIVE'
+                        UPDATE agent SET status = 'EXPIRED', version = version + 1, updated_at = UTC_TIMESTAMP(6)
+                        WHERE id = :id AND status = 'ACTIVE' AND expires_at <= :now
                         """)
                 .param("id", agentId)
+                .param("now", Utc.toDb(now))
                 .update();
     }
 
@@ -202,11 +267,41 @@ public class MatchingRepository {
                 .update();
     }
 
+    /**
+     * 결제가 깨진 매물을 다시 판다({@code PAYMENT_PENDING → AVAILABLE}). 그사이 판매자가 정지됐으면
+     * {@code SUSPENDED_BY_POLICY}로 보낸다({@code LIST-STATE-007}).
+     *
+     * <p>판매자 행을 <b>매물보다 먼저</b> 공유 잠금으로 읽는다. 판매 정지가 같은 순서로 잠그므로 교착하지 않고,
+     * 정지가 진행 중이면 끝날 때까지 기다렸다가 바뀐 상태를 본다.
+     *
+     * @return 실제로 다시 팔리면 true. 호출자는 그때만 다음 후보를 찾는다
+     */
+    public boolean returnToSale(Long listingId, Long paymentId) {
+        String sellerStatus = jdbcClient.sql("""
+                        SELECT u.seller_status FROM listing l JOIN `user` u ON u.id = l.seller_id
+                        WHERE l.id = :id FOR SHARE OF u
+                        """)
+                .param("id", listingId).query(String.class).single();
+        boolean sellable = "ACTIVE".equals(sellerStatus);
+        // 이 결제가 아닌 열린 결제가 매물을 잡고 있으면 그 결제의 PAYMENT_PENDING이다. 실패로 정리된 결제에 늦게 온
+        // 승인을 보상하는 경로가 여기까지 오면, 되돌리는 순간 같은 표가 두 번 팔릴 수 있다.
+        int moved = jdbcClient.sql("""
+                        UPDATE listing SET status = :to, version = version + 1, updated_at = UTC_TIMESTAMP(6)
+                        WHERE id = :id AND status = 'PAYMENT_PENDING' AND deleted_at IS NULL
+                          AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.listing_id = :id AND p.id <> :payment
+                                          AND p.status IN ('REQUESTED', 'UNKNOWN', 'REVIEW_REQUIRED'))
+                        """)
+                .param("id", listingId).param("payment", paymentId)
+                .param("to", sellable ? "AVAILABLE" : "SUSPENDED_BY_POLICY")
+                .update();
+        return sellable && moved == 1;
+    }
+
     // ---- 매핑 -----------------------------------------------------------
 
     private static String selectListing(String tail) {
         return """
-                SELECT l.id, l.seller_id, l.session_id, l.type, l.quantity, l.seat_type, l.seat_grade,
+                SELECT l.id, l.seller_id, l.session_id, l.status, l.type, l.quantity, l.seat_type, l.seat_grade,
                        l.floor, l.zone, l.row_no_num, l.entry_no, l.seat_numbers, l.seller_attested_adjacent, l.delivery,
                        l.price, l.created_at, u.review_score,
                        d.start_price, d.floor_price, d.step_amount, d.step_interval_sec, d.started_at
@@ -244,7 +339,8 @@ public class MatchingRepository {
                 nullableInt(rs, "price"),
                 Utc.fromDb(rs, "created_at"),
                 rs.getBigDecimal("review_score"),
-                dutch);
+                dutch,
+                rs.getString("status"));
     }
 
     private static Integer nullableInt(ResultSet rs, String column) throws SQLException {

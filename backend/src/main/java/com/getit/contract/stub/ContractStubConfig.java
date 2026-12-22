@@ -6,10 +6,9 @@ import com.getit.contract.CancellationPenaltyService;
 import com.getit.contract.CardPaymentGateway;
 import com.getit.contract.ListingStateService;
 import com.getit.contract.NotificationService;
-import com.getit.contract.PointService;
 import com.getit.contract.PriceOfferService;
-import com.getit.contract.SellerSanctionService;
 import java.time.Instant;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -54,6 +53,11 @@ public class ContractStubConfig {
             public void reactivate(Long listingId, int expectedVersion) {
                 throw notImplemented("ListingStateService.reactivate", "BE-2");
             }
+
+            @Override
+            public void suspendOnSale(Long sellerId) {
+                throw notImplemented("ListingStateService.suspendOnSale", "BE-2");
+            }
         };
     }
 
@@ -64,6 +68,11 @@ public class ContractStubConfig {
             @Override
             public PayableOffer requirePayable(Long priceOfferId, Long buyerId) {
                 throw notImplemented("PriceOfferService.requirePayable", "BE-3");
+            }
+
+            @Override
+            public Optional<Long> findAccepted(Long listingId, Long buyerId, int unitPrice) {
+                throw notImplemented("PriceOfferService.findAccepted", "BE-3");
             }
 
             @Override
@@ -207,35 +216,6 @@ public class ContractStubConfig {
             public TransferResult lookupHistory(
                     String bankCode, String accountNo, String summaryMarker) {
                 throw notImplemented("BankTransferGateway.lookupHistory", "BE-1");
-            }
-        };
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(SellerSanctionService.class)
-    public SellerSanctionService sellerSanctionServiceStub() {
-        return (sellerId, disputeId, type) -> {
-            throw notImplemented("SellerSanctionService.recordViolation", "BE-1");
-        };
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(PointService.class)
-    public PointService pointServiceStub() {
-        return new PointService() {
-            @Override
-            public void award(Long userId, int amount, Long refId) {
-                throw notImplemented("PointService.award", "BE-1");
-            }
-
-            @Override
-            public void redeem(Long userId, int amount, Long orderId) {
-                throw notImplemented("PointService.redeem", "BE-1");
-            }
-
-            @Override
-            public void reverseRedemption(Long userId, int amount, Long orderId) {
-                throw notImplemented("PointService.reverseRedemption", "BE-1");
             }
         };
     }

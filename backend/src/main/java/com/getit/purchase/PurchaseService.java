@@ -1,6 +1,10 @@
 package com.getit.purchase;
 
+import com.getit.matching.ListingMatchingService;
+import org.springframework.beans.factory.ObjectProvider;
 import com.getit.agent.PaymentMethodReader;
+import com.getit.common.error.ApiException;
+import com.getit.common.error.ErrorCode;
 import com.getit.common.security.CurrentUserProvider;
 import com.getit.common.time.Kst;
 import com.getit.common.time.Utc;
@@ -58,6 +62,7 @@ public class PurchaseService {
     private final PaymentMethodReader paymentMethodReader;
     private final CurrentUserProvider currentUserProvider;
     private final JdbcClient jdbcClient;
+    private final ObjectProvider<ListingMatchingService> matchingServiceProvider;
 
     public PurchaseService(
             PurchaseClaimService claimService,
@@ -68,7 +73,8 @@ public class PurchaseService {
             CardPaymentGateway cardPaymentGateway,
             PaymentMethodReader paymentMethodReader,
             CurrentUserProvider currentUserProvider,
-            JdbcClient jdbcClient) {
+            JdbcClient jdbcClient,
+            ObjectProvider<ListingMatchingService> matchingServiceProvider) {
 
         this.claimService = claimService;
         this.finalizer = finalizer;
@@ -79,12 +85,19 @@ public class PurchaseService {
         this.paymentMethodReader = paymentMethodReader;
         this.currentUserProvider = currentUserProvider;
         this.jdbcClient = jdbcClient;
+        this.matchingServiceProvider = matchingServiceProvider;
     }
 
     public PurchaseResponse purchaseListing(
             Long listingId, PurchaseListingRequest request, String idempotencyKey) {
         Long buyerId = currentUserProvider.requireUserId();
         Instant now = Instant.now();
+
+        Optional<PurchaseResponse> earlier =
+                earlierAttempt(idempotencyKey, buyerId, () -> listingId, null, request.deliveryMethod());
+        if (earlier.isPresent()) {
+            return earlier.get();
+        }
 
         String billingKey = resolveBillingKey(request.paymentMethodId());
         rejectIfAlreadyTaken(listingId, buyerId);
@@ -105,6 +118,12 @@ public class PurchaseService {
         Long buyerId = currentUserProvider.requireUserId();
         Instant now = Instant.now();
 
+        Optional<PurchaseResponse> earlier = earlierAttempt(
+                idempotencyKey, buyerId, () -> offerListingId(priceOfferId), priceOfferId, request.deliveryMethod());
+        if (earlier.isPresent()) {
+            return earlier.get();
+        }
+
         String billingKey = resolveBillingKey(request.paymentMethodId());
 
         PurchaseClaimService.Claim claim = claimService.claimPriceOffer(priceOfferId, buyerId,
@@ -115,6 +134,40 @@ public class PurchaseService {
 
         return confirmAndBuild(claim, buyerId, request.paymentKey(), billingKey,
                 request.deliveryMethod(), now);
+    }
+
+    /**
+     * 같은 {@code Idempotency-Key}로 이미 만든 결제가 있으면 그 결제의 지금 상태를 응답으로 만든다.
+     *
+     * <p>2xx·4xx 응답은 멱등 계층이 재생하므로 여기까지 오는 재요청은 첫 요청이 5xx였거나 처리 도중 죽은 경우다.
+     * 다시 선점하면 매물이 이미 결제 대기라 409 {@code LISTING_NOT_AVAILABLE}이 나가는데, 그건 첫 요청이 만든
+     * 결제의 결과가 아니다. 그래서 <b>선점도 승인도 다시 하지 않고</b> 읽기만 한다(trade-api §1.5의 조회 전용
+     * 복구 경로). 승인이 나갔는지 모르는 결제의 판별은 대사가 같은 주문번호 조회로 한다.
+     *
+     * <p>{@code provider_order_id}는 전역 유일이라 다른 매물이나 다른 회원의 결제가 걸릴 수 있다. 그건 앞 요청의
+     * 재시도가 아니므로 남의 결제를 보여 주지 않고 키 오용으로 끊는다.
+     */
+    private Optional<PurchaseResponse> earlierAttempt(
+            String idempotencyKey, Long buyerId, java.util.function.Supplier<Long> expectedListingId,
+            Long priceOfferId, String deliveryMethod) {
+
+        return paymentRepository.findByProviderOrderId(idempotencyKey).map(payment -> {
+            if (!payment.getBuyerId().equals(buyerId) || !payment.getListingId().equals(expectedListingId.get())) {
+                throw ApiException.of(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+            }
+            log.info("같은 멱등키의 재요청이다. 앞 결제의 상태를 돌려준다. payment={}", payment.getId());
+            PurchaseClaimService.Claim claim = new PurchaseClaimService.Claim(
+                    payment.getId(), payment.getProviderOrderId(),
+                    payment.getTotalAmount() - payment.getPointsUsed(), priceOfferId);
+            Long orderId = orderRepository.findByPaymentId(payment.getId()).map(Order::getId).orElse(null);
+            return snapshot(claim, orderId,
+                    payment.getDeliveryMethod() != null ? payment.getDeliveryMethod() : deliveryMethod);
+        });
+    }
+
+    private Long offerListingId(Long priceOfferId) {
+        return jdbcClient.sql("SELECT listing_id FROM price_offer WHERE id = :id")
+                .param("id", priceOfferId).query(Long.class).optional().orElse(null);
     }
 
     // ---- 확정 -----------------------------------------------------------
@@ -130,12 +183,15 @@ public class PurchaseService {
             String deliveryMethod, Instant now) {
 
         if (claim.isFullyPaidByPoints()) {
-            Long orderId = finalizer.finalizeSuccess(claim.paymentId(), null, now, claim.priceOfferId());
-            return snapshot(claim, orderId, deliveryMethod);
+            return snapshot(claim, payWithPoints(claim, now), deliveryMethod);
         }
 
         // 이건 클라이언트 멱등키가 아니라 서버가 채번한 제공자 호출용 키다. 둘은 다른 값이다.
         String providerIdempotencyKey = finalizer.commitIdempotencyMarker(claim.paymentId());
+        if (providerIdempotencyKey == null) {
+            // 선점 뒤 너무 오래 멈춰 정리됐다(청구 없음, PURCHASE_ABANDONED 알림이 이미 나갔다). 카드를 부르지 않는다.
+            throw PurchaseErrors.listingNotAvailable();
+        }
 
         CardPaymentGateway.CardApproval approval;
         try {
@@ -167,11 +223,42 @@ public class PurchaseService {
         }
         if (outcome == ProviderOutcome.FAILED) {
             // 명확한 거절만 여기 온다. 매물을 풀고 422로 끝낸다.
-            finalizer.finalizeFailure(claim.paymentId());
+            rematchAfter(finalizer.finalizeFailure(claim.paymentId()));
             throw PurchaseErrors.paymentDeclined();
         }
         finalizer.markUnderReview(claim.paymentId(), now);
         return snapshot(claim, null, deliveryMethod);
+    }
+
+    /**
+     * 다시 판매 중이 된 매물의 다음 후보를 찾는다(SEQ-05). 실패 확정이 커밋된 <b>뒤에</b> 부른다 — 그 안에서는
+     * 매물이 아직 {@code PAYMENT_PENDING}이라 후보가 없다. 자동구매 거절({@code PaymentOrchestrator})과 같은
+     * 경로이며, 빠지면 그 매물을 기다리던 자동구매가 복구 스캔 주기만큼 늦게 잡혔다.
+     */
+    private void rematchAfter(Long listingId) {
+        if (listingId == null) {
+            return;
+        }
+        ListingMatchingService matching = matchingServiceProvider.getIfAvailable();
+        if (matching != null) {
+            matching.rematchAfterFailure(listingId);
+        }
+    }
+
+    /**
+     * 포인트만으로 낸 결제의 확정.
+     *
+     * <p>선점이 다른 결제의 포인트까지 빼고 판정하므로 정상 경로에서는 잔액이 모자라지 않는다. 그래도 확정이
+     * 실패하면 카드가 긁히지 않았으니 보상할 것은 없지만, 그대로 두면 매물이 멈춘 결제 정리({@code releaseStalledHuman})가 올 때까지 아무에게도
+     * 팔리지 않는다. 곧바로 풀고 예외는 그대로 돌려준다.
+     */
+    private Long payWithPoints(PurchaseClaimService.Claim claim, Instant now) {
+        try {
+            return finalizer.finalizeSuccess(claim.paymentId(), null, now, claim.priceOfferId());
+        } catch (RuntimeException e) {
+            finalizer.releaseStalledHumanPayment(claim.paymentId());
+            throw e;
+        }
     }
 
     /**
@@ -285,9 +372,8 @@ public class PurchaseService {
      * 선점 트랜잭션은 짧지만 한 건씩 지나가므로, 그동안 요청마다 커넥션을 하나씩 쥐고 기다려 풀이
      * 바닥나고 홈·검색까지 같이 멈춘다. 첫 판매가 커밋된 뒤의 요청은 여기서 잠금 없이 409로 끝난다.
      *
-     * <p><b>트랜잭션 밖이어야 한다.</b> 선점 트랜잭션 안에서 잠금 전에 일반 SELECT를 하면
-     * REPEATABLE READ 스냅숏이 그 시점에 고정돼, 잠금을 얻은 뒤의 상태 재확인이 낡은 값을 읽는다.
-     * 이 확인은 빠른 거절일 뿐이고 판정은 여전히 {@link PurchaseClaimService}가 잠근 뒤에 한다.
+     * <p>선점 트랜잭션을 열기 전에 본다. 이 확인은 빠른 거절일 뿐이고 판정은 여전히
+     * {@link PurchaseClaimService}가 잠근 뒤에 한다.
      *
      * <p>오류 순서(404 → 본인 매물 409 → 상태 409)를 바꾸지 않으려고, 없는 매물과 본인 매물은
      * 여기서 판정하지 않고 선점 쪽에 넘긴다.

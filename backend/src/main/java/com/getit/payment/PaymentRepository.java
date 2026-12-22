@@ -1,11 +1,13 @@
 package com.getit.payment;
 
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -21,6 +23,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
      *
      * <p>있으면 승인을 발행하지 않고 미룬다. 한 카드에 두 승인이 동시에 떠 있으면 한도 판정이
      * 순서에 따라 달라져 재현되지 않는 실패가 생긴다. {@code ix_payment_method_open}을 탄다.
+     *
+     * <p><b>나보다 늦게 만들어졌고 아직 승인을 보내지 않은 자동구매 결제는 세지 않는다.</b> 그 결제도 이
+     * 조회로 나를 기다리므로, 서로 세면 둘 다 영원히 승인되지 않고 매물 두 건이 묶인다.
      */
     @Query("""
             select count(p) from Payment p
@@ -28,6 +33,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
               and p.id <> :selfId
               and p.status in (com.getit.payment.PaymentStatus.REQUESTED,
                                com.getit.payment.PaymentStatus.UNKNOWN)
+              and (p.id < :selfId or p.agentId is null or p.providerIdempotencyKey is not null)
             """)
     long countOpenOnPaymentMethod(
             @Param("paymentMethodId") Long paymentMethodId, @Param("selfId") Long selfId);
@@ -104,13 +110,44 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
      * <p>집어서 할 일은 {@code UNKNOWN}으로 적는 것뿐이다. 그 다음은 이미 있는 대사가
      * 한다 — 같은 멱등키로 재전송하면 제공자가 원 응답을 재생해 준다({@code AP-PAY-006}).
      * <b>여기서 새 키를 채번하는 경로는 없다.</b>
+     *
+     * <p><b>유예는 {@code updatedAt}으로 잰다 — 승인을 발행한 시각이다.</b> 이 모양에서 마지막 쓰기는 마커
+     * 커밋이다(그 뒤의 쓰기는 상태를 바꾼다). {@code createdAt}으로 재면 자동구매 재개(AP-REC-002)가 오래전에
+     * 만든 결제에 방금 마커를 커밋하고 응답을 기다리는 동안 이 스캔이 그 결제를 끌어간다.
      */
     @Query("""
             select p from Payment p
             where p.status = com.getit.payment.PaymentStatus.REQUESTED
               and p.providerIdempotencyKey is not null
-              and p.createdAt <= :threshold
-            order by p.createdAt asc, p.id asc
+              and p.updatedAt <= :threshold
+            order by p.updatedAt asc, p.id asc
             """)
     List<Payment> findIssuedUnsettledBefore(@Param("threshold") Instant threshold, Limit limit);
+
+    /**
+     * 아직 끝나지 않은 결제들이 쓰기로 한 포인트({@code ESCROW-PT-005}). 차감은 성공 확정 때 하므로 그때까지는
+     * 잔액에 남아 있다 — 빼고 보지 않으면 같은 포인트로 두 주문을 낸다. {@code ix_payment_buyer}를 탄다.
+     */
+    @Query("""
+            select coalesce(sum(p.pointsUsed), 0) from Payment p
+            where p.buyerId = :buyerId
+              and p.status in (com.getit.payment.PaymentStatus.REQUESTED,
+                               com.getit.payment.PaymentStatus.UNKNOWN,
+                               com.getit.payment.PaymentStatus.REVIEW_REQUIRED)
+            """)
+    int sumPointsOfUnsettled(@Param("buyerId") Long buyerId);
+
+    /**
+     * 결제 하나를 배타 잠금으로 읽는다. {@code payment}에는 {@code version}이 없어(ERD §2) 결과를 적는 두 경로가
+     * 겹치면 늦게 쓴 쪽이 이긴다 — 읽고-고쳐-쓰는 쪽은 이것으로 읽어 커밋된 결과 위에 낡은 판단을 쓰지 않는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Payment p where p.id = :id")
+    Optional<Payment> findByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * 토스 {@code orderId}로 결제를 찾는다. 수동·제안 결제는 이 값이 곧 클라이언트의 {@code Idempotency-Key}라,
+     * 5xx 뒤 같은 키로 다시 온 요청이 첫 요청이 만든 결제를 찾는 길이기도 하다(trade-api §1.5).
+     */
+    Optional<Payment> findByProviderOrderId(String providerOrderId);
 }

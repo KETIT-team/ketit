@@ -105,7 +105,7 @@ public class JwtTokenService {
             return null;
         }
         try {
-            return new AuthPrincipal(Long.valueOf(jwt.getSubject()), Role.valueOf(roleName));
+            return new AuthPrincipal(Long.valueOf(jwt.getSubject()), Role.valueOf(roleName), jwt.getIssuedAt());
         } catch (IllegalArgumentException | NullPointerException e) {
             return null;
         }
@@ -131,7 +131,7 @@ public class JwtTokenService {
             return null;
         }
         try {
-            return new AuthPrincipal(Long.valueOf(jwt.getSubject()), Role.valueOf(roleName));
+            return new AuthPrincipal(Long.valueOf(jwt.getSubject()), Role.valueOf(roleName), jwt.getIssuedAt());
         } catch (IllegalArgumentException | NullPointerException e) {
             return null;
         }

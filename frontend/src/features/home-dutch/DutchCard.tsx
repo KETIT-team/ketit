@@ -1,12 +1,13 @@
 import { Link } from 'react-router'
 import { won } from '../../data/mockData'
 import PosterImage from '../common/PosterImage'
+import { floorLabel } from '../common/floorLabel'
 import { zoneLabel } from '../common/zoneLabel'
 import { countdown, presentation, type DutchItem } from './model'
 
 /** 좌석 한 줄. 모든 카드가 같은 문장을 써야 카드끼리 갈라지지 않는다. */
 function seatLine(item: DutchItem) {
-  const seat = [item.seatGrade, item.floor ? `${item.floor}층` : '', zoneLabel(item.zone), item.rowNo ? `${item.rowNo}열` : '']
+  const seat = [item.seatGrade, item.floor ? floorLabel(item.floor) : '', zoneLabel(item.zone), item.rowNo ? `${item.rowNo}열` : '']
     .filter(Boolean).join(' · ')
   return `${seat} · ${item.quantity}매`
 }

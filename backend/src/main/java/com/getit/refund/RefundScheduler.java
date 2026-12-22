@@ -70,25 +70,26 @@ public class RefundScheduler {
     @Scheduled(fixedDelayString = "${getit.scheduling.refund-reconcile-interval:PT1M}")
     public void reconcileUnknown() {
         Instant now = Instant.now();
-        List<Refund> stale = refundRepository.findUnknownBefore(now.minus(ESCALATE_AFTER), BATCH);
-        forEach(stale, r -> refundExecutor.escalate(r.getId()), "환불 에스컬레이션");
-
+        // 재전송이 먼저다. 넘기는 것부터 하면 서버가 오래 꺼져 있던 건은 한 번도 다시 보내지 못한 채 사람에게 간다.
         forEach(refundRepository.findUnknownBefore(now.minus(START_GRACE), BATCH),
                 r -> refundExecutor.execute(r.getId()), "환불 재전송");
+
+        List<Refund> stale = refundRepository.findUnknownBefore(now.minus(ESCALATE_AFTER), BATCH);
+        forEach(stale, r -> refundExecutor.escalate(r.getId()), "환불 에스컬레이션");
     }
 
     /** 페널티는 환불과 독립적으로 돈다. 실패해도 환불에 영향을 주지 않는다(ESCROW-PT-001). */
     @Scheduled(fixedDelayString = "${getit.scheduling.penalty-interval:PT1M}")
     public void chargePenalties() {
         Instant now = Instant.now();
-        List<CancellationPenalty> stale = penaltyRepository.findByStatusIn(
-                List.of(PaymentStatus.UNKNOWN), now.minus(ESCALATE_AFTER), BATCH);
-        forEach(stale, p -> penaltyExecutor.escalate(p.getId()), "페널티 에스컬레이션");
-
+        // 환불과 같은 이유로 청구가 먼저다. 토스에 닿지 못한 청구를 조회부터 하면 "없는 결제"라 실패로 끝난다.
         forEach(penaltyRepository.findByStatusIn(
                         List.of(PaymentStatus.REQUESTED, PaymentStatus.UNKNOWN),
                         now.minus(START_GRACE), BATCH),
                 p -> penaltyExecutor.execute(p.getId()), "페널티 청구");
+
+        List<CancellationPenalty> stale = penaltyRepository.findUnknownBefore(now.minus(ESCALATE_AFTER), BATCH);
+        forEach(stale, p -> penaltyExecutor.escalate(p.getId()), "페널티 에스컬레이션");
     }
 
     /** 한 건이 터져도 나머지를 계속한다. 다음 주기에 다시 집힌다. */

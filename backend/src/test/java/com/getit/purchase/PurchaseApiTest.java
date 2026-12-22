@@ -1,6 +1,8 @@
 package com.getit.purchase;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -9,12 +11,14 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.TestcontainersConfiguration;
 import com.getit.billing.PaymentInProgressReader;
+import com.getit.common.error.ApiException;
 import com.getit.common.time.Utc;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -27,6 +31,15 @@ import com.getit.order.OrderRepository;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 import com.getit.payment.PaymentStatus;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,6 +53,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 수동구매·제안가 결제의 계약. 정본은 docs/api/trade-api.md §4다.
@@ -73,7 +87,13 @@ class PurchaseApiTest {
     private JwtTokenService tokenService;
 
     @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
     private PaymentRepository paymentRepository;
+
+    @Autowired
+    private PurchaseClaimService purchaseClaimService;
 
     @Autowired
     private OrderRepository orderRepository;
@@ -84,6 +104,9 @@ class PurchaseApiTest {
 
     @MockitoBean
     private CardPaymentGateway cardPaymentGateway;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private com.getit.matching.ListingMatchingService listingMatchingService;
 
     @MockitoBean
     private ChatRoomService chatRoomService;
@@ -157,6 +180,23 @@ class PurchaseApiTest {
                 .andExpect(jsonPath("$.deliveryMethod").value("SHIPPING"));
 
         verify(cardPaymentGateway).confirm(anyString(), eq("pk-widget"), anyString(), eq(total));
+    }
+
+    @Test
+    @DisplayName("주문의 거래방식은 구매자가 고른 값이다")
+    void orderKeepsChosenDeliveryMethod() throws Exception {
+        confirmSucceeds();
+        jdbcClient.sql("UPDATE listing SET delivery = '[\"PIN\",\"ONSITE\"]' WHERE id = :id")
+                .param("id", listingId).update();
+
+        mockMvc.perform(purchase(body("ONSITE", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isCreated());
+
+        // 응답은 요청 값을 그대로 돌려주므로 주문을 다시 읽어 확인한다.
+        Long orderId = orderRepository.findAll().getFirst().getId();
+        mockMvc.perform(get("/api/orders/" + orderId).header("Authorization", "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deliveryMethod").value("ONSITE"));
     }
 
     @Test
@@ -251,6 +291,63 @@ class PurchaseApiTest {
     }
 
     @Test
+    @DisplayName("다섯 명이 같은 매물을 동시에 사도 한 명만 사고 승인도 한 번만 나간다")
+    void concurrentBuyersGetOneOrder() throws Exception {
+        confirmSucceeds();
+        int buyers = 5;
+        List<String> tokens = new ArrayList<>();
+        for (int i = 0; i < buyers; i++) {
+            long buyer = 6010L + i;
+            insertUser(buyer, "rival" + i + "@getit.test", "경쟁자" + i, 0);
+            tokens.add(tokenService.issueAccessToken(buyer, Role.USER));
+        }
+
+        List<Integer> statuses = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(buyers)) {
+            // 매물 행을 쥐고 다섯 명이 모두 판매 중임을 본 뒤 잠금 앞에 서게 한다. 스레드 순서의 운에 기대지 않는다.
+            List<Future<Integer>> racers = transactionTemplate.execute(tx -> {
+                jdbcClient.sql("SELECT id FROM listing WHERE id = :id FOR UPDATE")
+                        .param("id", listingId).query(Long.class).single();
+                List<Future<Integer>> started = tokens.stream()
+                        .map(token -> pool.submit(() -> mockMvc
+                                .perform(post("/api/listings/" + listingId + "/purchase")
+                                        .header("Authorization", "Bearer " + token)
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                                .andReturn().getResponse().getStatus()))
+                        .toList();
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnListing() == buyers);
+                return started;
+            });
+            for (Future<Integer> racer : racers) {
+                statuses.add(racer.get(30, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(201, 409, 409, 409, 409);
+        verify(cardPaymentGateway, times(1)).confirm(anyString(), anyString(), anyString(), anyInt());
+        // 진 사람에게는 결제 기록도 남지 않는다.
+        assertThat(paymentRepository.findAll()).hasSize(1);
+        assertThat(orderRepository.findAll()).hasSize(1);
+        assertThat(listingStatus(listingId)).isEqualTo("SOLD");
+    }
+
+    @Test
+    @DisplayName("회차가 이미 시작한 매물은 비활성 스케줄러가 돌기 전이어도 409이고 제공자를 부르지 않는다 (ESCROW-BUY-001)")
+    void startedSessionIsNotPurchasable() throws Exception {
+        startSession();
+
+        mockMvc.perform(purchase(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LISTING_NOT_AVAILABLE"));
+
+        assertThat(listingStatus(listingId)).isEqualTo("AVAILABLE");
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM payment").query(Long.class).single()).isZero();
+        verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
     @DisplayName("없는 매물은 404다")
     void missingListingIsNotFound() throws Exception {
         mockMvc.perform(post("/api/listings/999999/purchase")
@@ -335,6 +432,8 @@ class PurchaseApiTest {
         assertThat(orderRepository.findAll()).isEmpty();
         // 주문이 없으면 판매도 없다. 판매자에게 알릴 것이 생기지 않는다(AP-NOTIFY-004).
         assertThat(notificationCount(SELLER, "SALE_DONE")).isZero();
+        // 다시 판매 중이 된 매물의 다음 후보를 곧바로 찾는다(SEQ-05). 복구 스캔(1분)을 기다리지 않는다.
+        org.mockito.Mockito.verify(listingMatchingService).rematchAfterFailure(listingId);
     }
 
     @Test
@@ -449,6 +548,91 @@ class PurchaseApiTest {
         assertThat(orderRepository.findAll()).hasSize(1);
     }
 
+    /**
+     * 5xx는 저장하지 않으므로(trade-api §1.5) 같은 키의 재요청이 핸들러를 다시 탄다. 그때 다시 선점하면 이미
+     * 결제 대기인 매물이라 409 LISTING_NOT_AVAILABLE이 나간다 — 첫 요청이 만든 결제의 결과가 아니다.
+     */
+    @Test
+    @DisplayName("5xx 뒤 같은 키로 다시 보내면 다시 선점하지 않고 첫 요청이 만든 결제의 상태를 돌려준다")
+    void retryAfterServerErrorReturnsTheEarlierPayment() throws Exception {
+        given(cardPaymentGateway.confirm(anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new UnsupportedOperationException("접점 결함"));
+        String key = java.util.UUID.randomUUID().toString();
+        String payload = body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null);
+
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isInternalServerError());
+        long paymentId = paymentRepository.findAll().getFirst().getId();
+
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.paymentId").value(paymentId))
+                .andExpect(jsonPath("$.paymentState").value("AWAITING_RESULT"))
+                .andExpect(jsonPath("$.listingId").value(listingId));
+
+        assertThat(paymentRepository.findAll()).hasSize(1);
+        // 조회 전용이다. 승인을 다시 보내지 않는다 — 판별은 대사가 같은 주문번호 조회로 한다.
+        org.mockito.Mockito.verify(cardPaymentGateway, org.mockito.Mockito.times(1))
+                .confirm(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("같은 키를 다른 매물 구매에 쓰면 앞 결제를 보여 주지 않고 키 오용 409다")
+    void keyOfEarlierPaymentCannotBuyAnotherListing() throws Exception {
+        given(cardPaymentGateway.confirm(anyString(), anyString(), anyString(), anyInt()))
+                .willThrow(new UnsupportedOperationException("접점 결함"));
+        String key = java.util.UUID.randomUUID().toString();
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isInternalServerError());
+        long other = insertListing("AVAILABLE", null);
+
+        mockMvc.perform(post("/api/listings/" + other + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+        assertThat(listingStatus(other)).isEqualTo("AVAILABLE");
+    }
+
+    /** 요청 식별자는 클라이언트가 만든 값이라 남의 것과 겹칠 수 있다. 겹쳐도 남의 결제 상태를 보여 주지 않는다. */
+    @Test
+    @DisplayName("다른 회원이 쓴 키로 구매하면 그 결제를 보여 주지 않고 409다")
+    void keyOfAnotherBuyerIsNotReplayed() throws Exception {
+        confirmSucceeds();
+        String key = UUID.randomUUID().toString();
+        String payload = body("PIN", UNIT_PRICE, UNIT_PRICE * 2, null);
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated());
+        insertUser(6020L, "stranger@getit.test", "남", 0);
+
+        mockMvc.perform(post("/api/listings/" + listingId + "/purchase")
+                        .header("Authorization", "Bearer " + tokenService.issueAccessToken(6020L, Role.USER))
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"))
+                .andExpect(jsonPath("$.paymentId").doesNotExist());
+    }
+
     // ---- 제안가 결제 -------------------------------------------------------
 
     @Test
@@ -472,7 +656,31 @@ class PurchaseApiTest {
                 .andExpect(jsonPath("$.totalAmount").value(176_000));
 
         assertThat(listingStatus(reserved)).isEqualTo("SOLD");
+        assertThat(orderRepository.findAll().getFirst().getDeliveryMethod()).isEqualTo("PIN");
         verify(priceOfferService).markPaid(2044L);
+    }
+
+    @Test
+    @DisplayName("예약 창이 남아 있어도 회차가 시작했으면 제안가 결제는 409이고 제공자를 부르지 않는다 (ESCROW-BUY-002)")
+    void startedSessionBlocksPriceOfferPurchase() throws Exception {
+        long reserved = insertListing("RESERVED", BUYER);
+        startSession();
+        given(priceOfferService.requirePayable(2047L, BUYER))
+                .willReturn(new PriceOfferService.PayableOffer(2047L, reserved, BUYER, 88_000));
+
+        mockMvc.perform(post("/api/price-offers/2047/purchase")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", "offer-started")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"paymentKey":"pk-widget","amount":176000,"deliveryMethod":"PIN"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LISTING_NOT_AVAILABLE"));
+
+        assertThat(listingStatus(reserved)).isEqualTo("RESERVED");
+        verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+        verify(priceOfferService, never()).markPaid(anyLong());
     }
 
     @Test
@@ -556,6 +764,20 @@ class PurchaseApiTest {
         verify(cardPaymentGateway, times(1)).approve(
                 anyString(), anyString(), eq("bk-buyer"), anyString(), eq(charge));
         verify(cardPaymentGateway, never()).confirm(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("카드 확인과 선점 사이에 해지된 카드로는 선점하지 않는다")
+    void cardRevokedBeforeClaimIsRejected() {
+        long pm = insertPaymentMethod(BUYER, "REVOKED", "bk-buyer");
+
+        // 요청은 선점 앞에서 카드를 한 번 확인한다. 그 뒤에 해지된 상황이라 선점부터 부른다.
+        assertThatThrownBy(() -> purchaseClaimService.claimListing(listingId, BUYER,
+                new PurchaseClaimService.PurchaseInput(null, pm, UNIT_PRICE * 2, "PIN", UNIT_PRICE, null, "order-revoked"),
+                Instant.now()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo("PAYMENT_METHOD_INVALID"));
+        assertThat(listingStatus(listingId)).isEqualTo("AVAILABLE");
     }
 
     @Test
@@ -745,6 +967,24 @@ class PurchaseApiTest {
                 {"paymentKey":"pk-widget","amount":%d,"deliveryMethod":"%s",
                  "expectedUnitPrice":%d,"pointsUsed":%d}
                 """.formatted(amount, delivery, expectedUnitPrice, points == null ? 0 : points);
+    }
+
+    /** 회차를 1분 전에 시작한 것으로 옮긴다. 비활성 스케줄러는 테스트에서 돌지 않으므로 매물 상태는 그대로다. */
+    private void startSession() {
+        jdbcClient.sql("UPDATE performance_session SET starts_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE) WHERE id = :id")
+                .param("id", SESSION).update();
+    }
+
+    /** 매물 행 잠금을 기다리는 트랜잭션 수. 테스트 DB 계정이 root라 볼 수 있다. */
+    private int waitingOnListing() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'listing'
+                        """)
+                .query(Integer.class).single();
     }
 
     private String listingStatus(long id) {

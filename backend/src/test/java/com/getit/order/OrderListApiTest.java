@@ -250,7 +250,7 @@ class OrderListApiTest {
     private long insertOrder(long sellerId, long buyerId) {
         long listingId = insertListing(sellerId);
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                listingId, buyerId, null, 105_000, 2, 3_000, 0,
+                listingId, buyerId, null, 105_000, 2, 3_000, "SHIPPING", 0,
                 "order-list-" + listingId, null, null));
         // saveAndFlush가 자기 트랜잭션을 닫고 돌아오므로 엔티티는 detached다.
         // 여기서 succeed()를 불러도 반영되지 않아 SQL로 직접 옮긴다.

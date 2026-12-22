@@ -18,8 +18,10 @@ on:
   push:
     branches: [develop, master]
 
+# PR은 새 커밋이 오면 앞 실행을 멈춘다. push는 커밋마다 따로 돈다 — 범위를 직전 커밋 이후 변경으로 정하므로,
+# 코드 push의 실행을 뒤이은 문서 push가 멈추면 그 코드는 아무도 확인하지 않는다.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:

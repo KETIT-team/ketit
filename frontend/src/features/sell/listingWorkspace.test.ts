@@ -29,13 +29,13 @@ describe('real listing API contract', () => {
   })
   it('uses fixed verified account schema and follows card cursors past deferred cards', async () => {
     const fetcher = vi.fn(async (url: string) => {
-      if (url === '/api/users/me') return response({ id: 1, sellerStatus: 'ACTIVE' })
+      if (url === '/api/users/me') return response({ id: 1, sellerStatus: 'ACTIVE', sellSuspendedUntil: null })
       if (url === '/api/linked-accounts') return response({ verified: { verified: true }, pending: null })
       if (url.includes('cursor=next')) return response({ items: [{ status: 'ACTIVE', revocation: 'NONE' }], nextCursor: null })
       return response({ items: [{ status: 'ACTIVE', revocation: 'DEFERRED' }], nextCursor: 'next' })
     })
     vi.stubGlobal('fetch', fetcher)
-    expect(await realListingWorkspace.eligibility('token')).toEqual({ userId: 1, sellerStatus: 'ACTIVE', verifiedAccount: true, activeCard: true })
+    expect(await realListingWorkspace.eligibility('token')).toEqual({ userId: 1, sellerStatus: 'ACTIVE', sellSuspendedUntil: null, verifiedAccount: true, activeCard: true })
     expect(fetcher.mock.calls.some(([url]) => url.includes('cursor=next'))).toBe(true)
   })
   it('sends filters and DELETE version in query while hide version stays in JSON', async () => {

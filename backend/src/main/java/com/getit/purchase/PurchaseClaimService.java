@@ -1,5 +1,6 @@
 package com.getit.purchase;
 
+import com.getit.agent.AgentErrors;
 import com.getit.common.time.Utc;
 import com.getit.matching.DutchPricer;
 import com.getit.matching.ListingRow;
@@ -9,11 +10,13 @@ import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 
 import com.getit.contract.ListingUnavailableEvent;
+import com.getit.contract.PointService;
 import com.getit.contract.PriceOfferService;
 import java.time.Instant;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -38,6 +41,7 @@ public class PurchaseClaimService {
     private final MatchingRepository matchingRepository;
     private final PaymentRepository paymentRepository;
     private final PriceOfferService priceOfferService;
+    private final PointService pointService;
     private final JdbcClient jdbcClient;
     private final ApplicationEventPublisher events;
 
@@ -45,12 +49,14 @@ public class PurchaseClaimService {
             MatchingRepository matchingRepository,
             PaymentRepository paymentRepository,
             PriceOfferService priceOfferService,
+            PointService pointService,
             JdbcClient jdbcClient,
             ApplicationEventPublisher events) {
 
         this.matchingRepository = matchingRepository;
         this.paymentRepository = paymentRepository;
         this.priceOfferService = priceOfferService;
+        this.pointService = pointService;
         this.jdbcClient = jdbcClient;
         this.events = events;
     }
@@ -61,8 +67,11 @@ public class PurchaseClaimService {
      * <p>검증 순서에 뜻이 있다 — 매물 존재(404) → 판매자 본인(409) → 상태(409) → 거래방식(422)
      * → 가격(409) → 포인트(422). 상태 충돌을 값 검증보다 앞에 두는 이유는, 이미 팔린 매물에
      * "거래방식이 틀렸다"고 답하면 사용자가 고쳐서 다시 보내도 어차피 실패하기 때문이다.
+     *
+     * <p>{@code READ_COMMITTED}인 이유는 포인트다. 매물을 잠근 뒤의 첫 조회에서 스냅숏이 고정되면, 회원 행을
+     * 기다리는 사이 커밋된 다른 결제의 포인트가 보이지 않는다({@link #requireUsablePoints}).
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Claim claimListing(Long listingId, Long buyerId, PurchaseInput input, Instant now) {
         ListingRow listing = matchingRepository.lockListing(listingId)
                 .orElseThrow(PurchaseErrors::listingNotFound);
@@ -71,6 +80,7 @@ public class PurchaseClaimService {
             throw PurchaseErrors.selfPurchaseForbidden();
         }
         requireStatus(listingId, "AVAILABLE");
+        requireSessionNotStarted(listing);
         requireDeliveryOffered(listing, input.deliveryMethod());
 
         int unitPrice = DutchPricer.unitPriceOf(listing, now);
@@ -89,7 +99,7 @@ public class PurchaseClaimService {
      * <p>제안의 상태·소유·만료 판정은 {@link PriceOfferService}가 한다 — {@code price_offer}의
      * 소유자는 BE-3이고 여기서 그 규칙을 다시 쓰면 두 곳이 갈라진다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Claim claimPriceOffer(Long priceOfferId, Long buyerId, PurchaseInput input, Instant now) {
         PriceOfferService.PayableOffer offer = priceOfferService.requirePayable(priceOfferId, buyerId);
         ListingRow listing = matchingRepository.lockListing(offer.listingId())
@@ -97,12 +107,28 @@ public class PurchaseClaimService {
 
         requireStatus(offer.listingId(), "RESERVED");
         requireReservedFor(offer.listingId(), buyerId, now);
+        requireSessionNotStarted(listing);
         requireDeliveryOffered(listing, input.deliveryMethod());
 
         return claim(listing, buyerId, offer.unitPrice(), input, priceOfferId, "RESERVED");
     }
 
     // ---- 공통 -----------------------------------------------------------
+
+    /**
+     * 시작한 공연의 표는 팔지 않는다 — 자동구매 선점({@code MatchClaimService})과 같은 조건이다.
+     *
+     * <p>회차가 지난 매물을 숨기는 스케줄러({@code LIST-STATE-008})만 믿으면 두 틈이 남는다. 그 스케줄러는
+     * {@code AVAILABLE}만 숨기므로 회차 직전에 수락된 제안의 {@code RESERVED} 매물은 예약 창(10분)이 끝날 때까지
+     * 결제할 수 있고, {@code AVAILABLE}도 다음 주기까지는 살 수 있다. 그렇게 만든 주문은 자동확정 시한(시작
+     * +24시간)이 이미 지나 있거나 코앞이라 구매자의 분쟁 기간이 사라진다. 매물 잠금을 쥔 채 보므로 판정과
+     * 선점 사이에 틈이 없다.
+     */
+    private void requireSessionNotStarted(ListingRow listing) {
+        if (matchingRepository.findPerformanceIdOfUpcomingSession(listing.sessionId()).isEmpty()) {
+            throw PurchaseErrors.listingNotAvailable();
+        }
+    }
 
     private Claim claim(
             ListingRow listing,
@@ -113,6 +139,10 @@ public class PurchaseClaimService {
             String fromStatus) {
 
         requireUsableAsOrderId(input.idempotencyKey());
+        if (input.paymentMethodId() != null && !matchingRepository.lockUsablePaymentMethod(input.paymentMethodId())) {
+            // 요청 앞에서 확인한 뒤 해지됐다. 카드를 회원보다 먼저 잠가 해지·자동구매 선점과 순서를 맞춘다.
+            throw AgentErrors.paymentMethodInvalid();
+        }
 
         int shippingFee = MatchRules.shippingFeeFor(input.deliveryMethod());
         int totalAmount = unitPrice * listing.quantity() + shippingFee;
@@ -153,6 +183,7 @@ public class PurchaseClaimService {
                 unitPrice,
                 listing.quantity(),
                 shippingFee,
+                input.deliveryMethod(),
                 pointsUsed,
                 // provider_order_id는 채번하지 않고 클라이언트 멱등키를 그대로 쓴다(§4).
                 input.idempotencyKey(),
@@ -213,10 +244,14 @@ public class PurchaseClaimService {
     }
 
     /**
-     * {@code 0 <= pointsUsed <= min(totalAmount, user.point_balance)}({@code ESCROW-PT-005}).
+     * {@code 0 <= pointsUsed <= min(totalAmount, 쓸 수 있는 포인트)}({@code ESCROW-PT-005}).
      *
-     * <p>잔액은 잠금 안에서 읽지만 차감은 성공 확정 시점이다. 그 사이 다른 주문이 같은 포인트를
-     * 쓰면 확정 때 어긋날 수 있는데, 그 경합은 포인트 원장의 소유자(BE-1)가 차감 시점에 막는다.
+     * <p>차감은 성공 확정 시점이라, 진행 중인 결제가 쓰기로 한 포인트가 잔액에 그대로 남아 있다. 그것을 빼지 않으면
+     * 카드가 승인된 뒤에 포인트가 모자라 환불로 되돌리거나, 관리자가 성공으로 확정하지 못한다. 따로 적어 두는 대신
+     * 결제 행에서 센다 — 결제가 끝나면 저절로 풀리고, 풀기를 빠뜨려 포인트가 묶이는 일이 없다.
+     *
+     * <p><b>회원 행을 먼저 잠근다.</b> 매물이 다르면 매물 잠금이 두 요청을 세우지 못하므로, 같은 회원의 포인트
+     * 결제는 여기서 한 줄로 선다. 이 결제 행이 커밋된 뒤에야 다음 요청이 세므로 둘 다 통과하지 않는다.
      */
     private int requireUsablePoints(Long buyerId, Integer requested, int totalAmount) {
         int points = requested == null ? 0 : requested;
@@ -226,9 +261,11 @@ public class PurchaseClaimService {
         if (points < 0) {
             throw PurchaseErrors.pointsInsufficient(0);
         }
+        pointService.lockBalance(buyerId);
         int balance = jdbcClient.sql("SELECT point_balance FROM `user` WHERE id = :id")
                 .param("id", buyerId).query(Integer.class).single();
-        int max = Math.min(totalAmount, balance);
+        int usable = Math.max(0, balance - paymentRepository.sumPointsOfUnsettled(buyerId));
+        int max = Math.min(totalAmount, usable);
         if (points > max) {
             throw PurchaseErrors.pointsInsufficient(max);
         }

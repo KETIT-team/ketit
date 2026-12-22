@@ -48,9 +48,9 @@ SSAFY 교육용 금융망은 응답 유실 시 **결과를 알 수 없는 상태
 
 대가가 하나 더 있다. **문서 상점은 `GET /v1/payments/orders/{orderId}`를 지원하지 않는다** — 유효한 키로 불러도 `404 NOT_FOUND_MERCHANT`가 온다(2026-09-12 실측). 그래서 위젯 결제의 대사 2차 수단이 사실상 없다.
 
-그대로 두면 위험하다. 4xx는 §4.3 분류표상 `FAILED`인데, 이 404는 제공자가 우리 결제를 판정한 결과가 아니라 상점을 잘못 골랐다는 뜻이라 결제의 성패에 대해 아무것도 말하지 않는다. `FAILED`로 적으면 **실제로 승인된 결제가 "승인된 적 없음"으로 확정되고 매물이 풀린다.** 그래서 `NOT_FOUND_MERCHANT`와 `UNAUTHORIZED_KEY`는 4xx라도 `UNKNOWN`으로 분류한다 — 되돌릴 수 없는 쪽으로 기울지 않는다는 §4.3의 원칙 그대로다.
+그래서 이 404를 "승인된 적 없음"으로 읽지 않는다. 상점을 잘못 골랐다는 뜻일 뿐 결제의 성패에 대해 아무것도 말하지 않는다. 아래 "오류 코드 분류"가 실패로 인정하는 코드에 없으므로 `UNKNOWN`이 되고, 이런 결제는 관리자가 확인한다.
 
-같은 이유로 **거절 판정이 아닌 4xx**도 `UNKNOWN`이다(2026-11-25, 토스 오류 코드 문서 확인). `ALREADY_PROCESSING_REQUEST`(400 "이미 처리중인 요청입니다"), `ALREADY_PROCESSED_PAYMENT`(400), `DUPLICATED_ORDER_ID`(400), `PROVIDER_ERROR`(400 "일시적인 오류"), `CARD_PROCESSING_ERROR`(400 "카드사에서 오류"), `FORBIDDEN_CONSECUTIVE_REQUEST`(403 "반복적인 요청"), `ALREADY_CANCELED_PAYMENT`(400), 그리고 상태코드 409·429다. 첫째가 가장 위험하다 — 토스가 느린 구간에 대사가 같은 멱등키로 재전송하면 원 요청이 아직 도는 중이라 이 응답이 오는데, `FAILED`로 적으면 매물이 풀린 뒤 원 승인이 끝나 돈만 빠져나간다. 나머지 4xx를 §4.3의 허용 목록 방식("문서화된 거절 코드만 `FAILED`")으로 좁히는 일은 남아 있다.
+같은 이유로 **거절 판정이 아닌 4xx**도 `UNKNOWN`이다(2026-11-25, 토스 오류 코드 문서 확인). `ALREADY_PROCESSING_REQUEST`(400 "이미 처리중인 요청입니다"), `ALREADY_PROCESSED_PAYMENT`(400), `DUPLICATED_ORDER_ID`(400), `PROVIDER_ERROR`(400 "일시적인 오류"), `CARD_PROCESSING_ERROR`(400 "카드사에서 오류"), `FORBIDDEN_CONSECUTIVE_REQUEST`(403 "반복적인 요청"), `ALREADY_CANCELED_PAYMENT`(400), 그리고 상태코드 409·429다. 첫째가 가장 위험하다 — 토스가 느린 구간에 대사가 같은 멱등키로 재전송하면 원 요청이 아직 도는 중이라 이 응답이 오는데, `FAILED`로 적으면 매물이 풀린 뒤 원 승인이 끝나 돈만 빠져나간다. 이 코드들은 아래 "오류 코드 분류"의 실패 코드에 없으므로 따로 예외를 두지 않아도 `UNKNOWN`이 된다 — 구현은 §4.3의 허용 목록 방식("문서화된 거절 코드만 `FAILED`", `TossDeclineCodes`)이다.
 
 ### 테스트 카드번호
 
@@ -96,7 +96,7 @@ SSAFY 교육용 금융망은 응답 유실 시 **결과를 알 수 없는 상태
 
 - **서버는 카드 원문·CVC를 절대 받지 않는다** — SSAFY 시절엔 GETIT 서버가 `cardNo`+`cvc`를 직접 받아 그대로 전달했지만(§API 요청 본문), 토스페이먼츠는 카드 정보 입력 자체를 프론트 위젯이 처리하고 서버는 위젯이 발급한 결과 키만 받는다. **PATCH 대상은 이 프로젝트의 프론트엔드 결제 화면이며, 지금은 목데이터 단계라 당장 영향은 없다.**
 - `orderId`는 위젯 호출 **전에** 정해져 있어야 한다(토스 쪽이 만들어주지 않으며, `confirm`은 위젯이 쓴 값과 일치할 때만 승인한다). 서버가 나중에 채번할 수 없으므로 **프론트가 만든 `Idempotency-Key`를 그대로 `orderId`로 쓴다** — 위 "인증·공통 헤더" 절이 정한 "내부 멱등키를 토스 호출에 그대로 전달한다"의 연장이다. 제약은 6–64자, 영문·숫자·`-`·`_`이며 UUID v4가 이를 만족한다. 정본 서술은 `docs/api/trade-api.md` §4다.
-- 유실 복구는 자동구매와 동일하게 `Idempotency-Key` 재시도가 1차, `GET /v1/payments/orders/{orderId}` 조회가 보조 수단이다. SSAFY 시절의 "서버 측 조회 복구 수단이 없어 곧바로 `REVIEW_REQUIRED`" 규칙(구 `AP-PAY-005`~`007`)은 이 전환으로 대부분 불필요해진다.
+- 유실 복구는 `GET /v1/payments/orders/{orderId}` 조회로 한다. `paymentKey`는 승인 응답을 받은 뒤에만 저장하므로 응답을 잃으면 같은 요청을 다시 보낼 수 없다. SSAFY 시절의 "서버 측 조회 복구 수단이 없어 곧바로 `REVIEW_REQUIRED`" 규칙(구 `AP-PAY-005`~`007`)은 이 전환으로 대부분 불필요해진다.
 
 ## 결제 취소 (환불)
 
@@ -104,8 +104,28 @@ SSAFY 교육용 금융망은 응답 유실 시 **결과를 알 수 없는 상태
 
 - **카드 원문·CVC가 전혀 필요 없다** — `paymentKey` 하나로 끝난다. 자동구매(빌링 승인)·수동구매·제안가 결제 셋 다 승인 시점에 받은 `paymentKey`를 그대로 쓰므로 환불 경로가 하나로 통일된다.
 - 판매자 취소(`SELLER_CANCEL`)·분쟁 판정(`DISPUTE_BUYER_WON`)·승인 후 로컬 확정 실패 보상(`APPROVAL_COMPENSATION`) 세 경우 모두 이 API 하나로 처리한다. GETIT은 항상 전액 취소만 쓰므로(`cancelAmount` 생략) 부분취소의 결제수단별 제약(가상계좌 미입금 등)은 해당하지 않는다.
-- 카드사·결제수단에 따라 승인 후 일정 기간(예: 매입 마감)이 지나면 취소가 거절되는 정책이 있을 수 있다(원문에 구체 일수는 명시돼 있지 않음 — **원문 미확인, 구현 전 검증 필요**). 거절되면 명확한 에러코드로 응답하며, 그 경우의 처리(관리자 수동 개입 등)는 §추가 검증 필요 항목으로 남긴다.
+- 카드사·결제수단에 따라 승인 후 일정 기간(예: 매입 마감)이 지나면 취소가 거절되는 정책이 있을 수 있다(원문에 구체 일수는 명시돼 있지 않음 — **원문 미확인, 구현 전 검증 필요**). 거절되면 `refund`는 `REVIEW_REQUIRED`가 되고 관리자가 확정한다(`AP-ORDER-008`).
 - 유실 복구는 `Idempotency-Key` 재시도. 이 취소 요청 자체에도 새 `Idempotency-Key`를 실어 중복 취소를 막는다.
+
+## 오류 코드 분류 — 4xx를 전부 거절로 읽지 않는다
+
+`docs/api/trade-api.md` §4.3은 "문서화된 업무 거절 코드"만 `FAILED`로 본다. 그 목록이 여기다. 출처는 `https://docs.tosspayments.com/reference/error-codes`(2026-12-17 확인)이고, 구현은 `com.getit.billing.TossDeclineCodes`다.
+
+**상태코드만으로는 거절인지 알 수 없다.** 토스는 이미 승인된 결제(`400 ALREADY_PROCESSED_PAYMENT`)와 같은 요청이 처리 중인 경우(`409 IDEMPOTENT_REQUEST_PROCESSING`)도 4xx로 준다. 그래서 막을 코드가 아니라 믿을 코드를 적고, 목록에 없으면 `UNKNOWN`이다.
+
+| 호출 | `FAILED`로 인정하는 코드 |
+|---|---|
+| 승인·확정 — 카드 문제 | `INVALID_REJECT_CARD` `INVALID_CARD_EXPIRATION` `INVALID_STOPPED_CARD` `INVALID_CARD_LOST_OR_STOLEN` `INVALID_CARD_NUMBER` `NOT_SUPPORTED_CARD_TYPE` `NOT_REGISTERED_CARD_COMPANY` |
+| 승인·확정 — 카드사·은행 거절 | `REJECT_CARD_PAYMENT` `REJECT_CARD_COMPANY` `REJECT_ACCOUNT_PAYMENT` `REJECT_TOSSPAY_INVALID_ACCOUNT` `RESTRICTED_TRANSFER_ACCOUNT` `INVALID_ACCOUNT_INFO_RE_REGISTER` `INVALID_PASSWORD` `KYC_BLOCKED` `FDS_ERROR` `NOT_AVAILABLE_PAYMENT` `NOT_AVAILABLE_BANK` |
+| 승인·확정 — 한도 | `EXCEED_MAX_DAILY_PAYMENT_COUNT` `EXCEED_MAX_PAYMENT_AMOUNT` `EXCEED_MAX_MONTHLY_PAYMENT_AMOUNT` `EXCEED_MAX_ONE_DAY_AMOUNT` `EXCEED_MAX_ONE_DAY_WITHDRAW_AMOUNT` `EXCEED_MAX_ONE_TIME_WITHDRAW_AMOUNT` `EXCEED_MAX_AMOUNT` `EXCEED_MAX_AUTH_COUNT` `BELOW_MINIMUM_AMOUNT` |
+| 승인·확정 — 할부·포인트 | `EXCEED_MAX_CARD_INSTALLMENT_PLAN` `INVALID_CARD_INSTALLMENT_PLAN` `NOT_SUPPORTED_INSTALLMENT_PLAN_CARD_OR_MERCHANT` `NOT_SUPPORTED_MONTHLY_INSTALLMENT_PLAN` `NOT_ALLOWED_POINT_USE` |
+| 승인·확정 — 인증 없음·만료 | `NOT_FOUND_PAYMENT_SESSION` `INVALID_BILL_KEY_REQUEST` `NOT_MATCHES_CUSTOMER_KEY` |
+| 취소 | `NOT_CANCELABLE_PAYMENT` `NOT_CANCELABLE_AMOUNT` `NOT_CANCELABLE_PAYMENT_FOR_DORMANT_USER` `EXCEED_MAX_REFUND_DUE` `EXCEED_CANCEL_LIMIT` `REFUND_REJECTED` |
+| 주문 조회 | `NOT_FOUND_PAYMENT` |
+
+- `ALREADY_CANCELED_PAYMENT`·`ALREADY_REFUND_PAYMENT`는 취소 거절이 아니다. 돈이 이미 돌아갔다는 뜻이라 관리자가 확인한다.
+- 키나 설정이 틀린 응답(`UNAUTHORIZED_KEY`·`INVALID_API_KEY`·`NOT_FOUND_MERCHANT` 등)은 결제에 대한 판정이 아니므로 `UNKNOWN`이다.
+- 조회 결과의 `status`는 `DONE`이면 성공, `ABORTED`(승인 실패)·`EXPIRED`(인증 후 만료)면 실패다. `CANCELED`·`IN_PROGRESS` 등 나머지는 `UNKNOWN`이다.
 
 ## 빌링키 삭제 (결제수단 해지)
 

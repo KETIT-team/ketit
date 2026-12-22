@@ -58,9 +58,9 @@ class ListingValidationTest {
                 INSERT INTO performance
                   (id,kopis_id,title,venue_name,starts_on,ends_on,seat_grade_parsed,seat_grade_prices,created_at,updated_at)
                 VALUES
-                  (53001,'VALID53A','파싱성공','공연장','2026-09-01','2027-09-30',TRUE,
+                  (53001,'VALID53A','파싱성공','공연장','2026-09-01','2099-09-30',TRUE,
                    '{"VIP":132000}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
-                  (53002,'VALID53B','파싱실패','공연장','2026-09-01','2027-09-30',FALSE,
+                  (53002,'VALID53B','파싱실패','공연장','2026-09-01','2099-09-30',FALSE,
                    '{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """).update();
     }
@@ -81,7 +81,7 @@ class ListingValidationTest {
     @Test
     void reservedRejectsEntryNumbers() throws Exception {
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "entryNo":[11],"delivery":["PIN"],"type":"NORMAL","price":105000}
                 """, 422, "SEAT_FIELDS_NOT_ALLOWED");
@@ -92,27 +92,27 @@ class ListingValidationTest {
     void registrationBoundsAreEnforced() throws Exception {
         String seats21 = java.util.stream.IntStream.rangeClosed(1, 21).mapToObj(String::valueOf).collect(java.util.stream.Collectors.joining(","));
         expectRejectedField("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":21,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":21,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[%s],
                  "delivery":["PIN"],"type":"NORMAL","price":105000}
                 """.formatted(seats21), "quantity");
         expectRejectedField("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":100,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"NORMAL","price":105000}
                 """, "floor");
         expectRejectedField("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[0],
                  "delivery":["PIN"],"type":"NORMAL","price":105000}
                 """, "seatNumbers");
         expectRejectedField("""
-                {"performanceId":53002,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53002,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"STANDING","seatGrade":"STANDING A","entryNo":[-3],
                  "delivery":["ONSITE"],"type":"NORMAL","price":50000,"faceValue":60000}
                 """, "entryNo");
         expectRejectedField("""
-                {"performanceId":53002,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53002,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"STANDING","seatGrade":"STANDING A","entryNo":[1],
                  "delivery":["ONSITE"],"type":"NORMAL","price":50000,"faceValue":100000001}
                 """, "faceValue");
@@ -130,13 +130,13 @@ class ListingValidationTest {
     @Test
     void seatAndEntryNumberCountsMustMatchQuantity() throws Exception {
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":3,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":3,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5,7],
                  "delivery":["PIN"],"type":"NORMAL","price":105000}
                 """, 422, "SEAT_NUMBERS_COUNT_MISMATCH");
 
         expectRejected("""
-                {"performanceId":53002,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":2,
+                {"performanceId":53002,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":2,
                  "seatType":"STANDING","seatGrade":"STANDING A","entryNo":[11,12,13],
                  "delivery":["ONSITE"],"type":"NORMAL","price":50000,"faceValue":60000}
                 """, 422, "ENTRY_NUMBERS_COUNT_MISMATCH");
@@ -151,13 +151,13 @@ class ListingValidationTest {
     @Test
     void duplicateSeatNumbersRejectedButNonContiguousAllowed() throws Exception {
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":2,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":2,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5,5],
                  "sellerAttestedAdjacent":true,"delivery":["PIN"],"type":"NORMAL","price":105000}
                 """, 422, "SEAT_NUMBER_DUPLICATED");
 
         mvc.perform(request("""
-                        {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":2,
+                        {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":2,
                          "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5,7],
                          "sellerAttestedAdjacent":true,"delivery":["PIN"],"type":"NORMAL","price":105000}
                         """))
@@ -169,13 +169,13 @@ class ListingValidationTest {
     @Test
     void adjacencyRequiresReservedSeatWithTwoOrMore() throws Exception {
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "sellerAttestedAdjacent":true,"delivery":["PIN"],"type":"NORMAL","price":105000}
                 """, 422, "ADJACENCY_NOT_ALLOWED");
 
         expectRejected("""
-                {"performanceId":53002,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":2,
+                {"performanceId":53002,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":2,
                  "seatType":"STANDING","seatGrade":"STANDING A","entryNo":[11,12],
                  "sellerAttestedAdjacent":true,"delivery":["ONSITE"],"type":"NORMAL",
                  "price":50000,"faceValue":60000}
@@ -186,7 +186,7 @@ class ListingValidationTest {
     @Test
     void emptyDeliveryRejected() throws Exception {
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":[],"type":"NORMAL","price":105000}
                 """, 422, "DELIVERY_METHOD_REQUIRED");
@@ -196,7 +196,7 @@ class ListingValidationTest {
     @Test
     void faceValueRequiredOnUnparsedPerformance() throws Exception {
         expectRejected("""
-                {"performanceId":53002,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53002,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"STANDING","seatGrade":"STANDING A","entryNo":[11],
                  "delivery":["ONSITE"],"type":"NORMAL","price":50000}
                 """, 422, "FACE_VALUE_REQUIRED");
@@ -206,7 +206,7 @@ class ListingValidationTest {
     @Test
     void unknownSeatGradeOnParsedPerformanceRejected() throws Exception {
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"없는등급","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"NORMAL","price":50000}
                 """, 422, "VALIDATION_FAILED");
@@ -244,19 +244,19 @@ class ListingValidationTest {
     @Test
     void priceAndDutchFieldsAreMutuallyExclusive() throws Exception {
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"DUTCH","price":100000,
                  "dutch":{"startPrice":100000,"floorPrice":60000,"stepAmount":10000,
-                          "stepIntervalSec":600,"startedAt":"2027-09-01T15:00:00+09:00"}}
+                          "stepIntervalSec":600,"startedAt":"2099-09-01T15:00:00+09:00"}}
                 """, 422, "VALIDATION_FAILED");
 
         expectRejected("""
-                {"performanceId":53001,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":53001,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"NORMAL","price":105000,
                  "dutch":{"startPrice":100000,"floorPrice":60000,"stepAmount":10000,
-                          "stepIntervalSec":600,"startedAt":"2027-09-01T15:00:00+09:00"}}
+                          "stepIntervalSec":600,"startedAt":"2099-09-01T15:00:00+09:00"}}
                 """, 422, "VALIDATION_FAILED");
     }
 
@@ -264,7 +264,7 @@ class ListingValidationTest {
     @Test
     void unknownPerformanceIsNotFound() throws Exception {
         expectRejected("""
-                {"performanceId":999999,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":999999,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"NORMAL","price":105000}
                 """, 404, "PERFORMANCE_NOT_FOUND");
@@ -294,7 +294,7 @@ class ListingValidationTest {
     /** 스탠딩 등록 요청에 지정석 전용 필드 하나를 덧붙인다. */
     private static String standingWith(String extraField) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"STANDING","seatGrade":"STANDING A","entryNo":[11],"delivery":["ONSITE"],
                  "type":"NORMAL","price":50000,"faceValue":60000,%s}
                 """.formatted(UNPARSED, extraField);
@@ -302,7 +302,7 @@ class ListingValidationTest {
 
     private static String normalPrice(int price) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"NORMAL","price":%d}
                 """.formatted(PARSED, price);
@@ -310,11 +310,11 @@ class ListingValidationTest {
 
     private static String dutch(int startPrice, int floorPrice, int stepAmount, int stepIntervalSec) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"DUTCH",
                  "dutch":{"startPrice":%d,"floorPrice":%d,"stepAmount":%d,"stepIntervalSec":%d,
-                          "startedAt":"2027-09-01T15:00:00+09:00"}}
+                          "startedAt":"2099-09-01T15:00:00+09:00"}}
                 """.formatted(PARSED, startPrice, floorPrice, stepAmount, stepIntervalSec);
     }
 }

@@ -1,5 +1,6 @@
 package com.getit.listing;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -8,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.IntegrationTest;
+import com.getit.TestAdmins;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import java.util.UUID;
@@ -47,6 +49,8 @@ class ListingApiTest {
     @Autowired private JdbcClient jdbc;
     @Autowired private JwtTokenService tokens;
     @Autowired private ObjectMapper mapper;
+    @Autowired private SellerEligibilityReader eligibility;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private String sellerToken;
     private String buyerToken;
@@ -84,9 +88,9 @@ class ListingApiTest {
                 INSERT INTO performance
                   (id,kopis_id,title,venue_name,starts_on,ends_on,seat_grade_parsed,seat_grade_prices,created_at,updated_at)
                 VALUES
-                  (52001,'LIST52A','파싱성공 공연','공연장','2026-09-01','2027-09-30',TRUE,
+                  (52001,'LIST52A','파싱성공 공연','공연장','2026-09-01','2099-09-30',TRUE,
                    '{"VIP":132000,"R":99000}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
-                  (52002,'LIST52B','파싱실패 공연','공연장','2026-09-01','2027-09-30',FALSE,
+                  (52002,'LIST52B','파싱실패 공연','공연장','2026-09-01','2099-09-30',FALSE,
                    '{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """).update();
     }
@@ -122,7 +126,7 @@ class ListingApiTest {
                         .header("Authorization", "Bearer " + sellerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"performanceId":52002,"sessionStartsAt":"2027-09-12T19:30:00+09:00",
+                                {"performanceId":52002,"sessionStartsAt":"2099-09-12T19:30:00+09:00",
                                  "quantity":3,"seatType":"STANDING","seatGrade":"STANDING A",
                                  "entryNo":[11,12,13],"delivery":["ONSITE"],
                                  "type":"NORMAL","price":50000,"faceValue":60000}
@@ -214,7 +218,7 @@ class ListingApiTest {
                         .header("Authorization", "Bearer " + sellerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"performanceId":52001,"sessionStartsAt":"2027-09-12T19:30:00+09:00",
+                                {"performanceId":52001,"sessionStartsAt":"2099-09-12T19:30:00+09:00",
                                  "quantity":1,"seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12",
                                  "seatNumbers":[5],"delivery":["SHIPPING"],"type":"NORMAL","price":105000,
                                  "shippingFee":10000}
@@ -299,7 +303,7 @@ class ListingApiTest {
         mvc.perform(create()
                         .header("Authorization", "Bearer " + sellerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(reservedBodyAt("2030-01-05T19:30:00+09:00")))
+                        .content(reservedBodyAt("2100-01-05T19:30:00+09:00")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("SESSION_OUT_OF_PERIOD"));
 
@@ -405,6 +409,36 @@ class ListingApiTest {
                 .andExpect(jsonPath("$.code").value("PRICE_EXCEEDS_FACE_VALUE"));
     }
 
+    /**
+     * AC-OFFER-OFFER-015: 수정으로 받을 수 없게 된 PENDING 제안은 같은 트랜잭션에서 거절된다. 남겨 두면
+     * 판매자가 공개가보다 비싼 제안을 수락할 수 있고, 구매자는 한 매물에 PENDING 하나뿐이라 새 제안도 못 낸다.
+     */
+    @Test
+    void editRejectsOffersThatNoLongerFit() throws Exception {
+        long listingId = register(negotiableBody());
+        long above = pendingOffer(listingId, 90000);
+        long below = pendingOffer(listingId, 50000);
+
+        mvc.perform(patch("/api/listings/{id}", listingId)
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0,\"price\":80000}"))
+                .andExpect(status().isOk());
+
+        assertThat(offerStatus(above)).isEqualTo("REJECTED");
+        assertThat(offerStatus(below)).isEqualTo("PENDING");
+
+        mvc.perform(patch("/api/listings/{id}", listingId)
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":1,\"negotiable\":false}"))
+                .andExpect(status().isOk());
+
+        assertThat(offerStatus(below)).isEqualTo("REJECTED");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM notification WHERE user_id = :buyer AND type = 'OFFER_REJECTED'")
+                .param("buyer", BUYER).query(Integer.class).single()).isEqualTo(2);
+    }
+
     /** version 불일치는 409이고 타인 매물은 403이다(§1.3). */
     @Test
     void rejectsStaleVersionAndForeignListing() throws Exception {
@@ -421,6 +455,25 @@ class ListingApiTest {
                         .header("Authorization", "Bearer " + buyerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":0,\"price\":98000}"))
+                .andExpect(status().isForbidden());
+    }
+
+    /** 매물 쓰기의 액터는 그 매물의 판매자뿐이다(listing-api.md). 관리자 화면에도 매물을 고치는 경로는 없다. */
+    @Test
+    void adminCannotEditOrHideSomeoneElsesListing() throws Exception {
+        long listingId = register(reservedBody(1, "[5]", 105000, false, null));
+        TestAdmins.grant(jdbc, BUYER);
+        String adminToken = tokens.issueAccessToken(BUYER, Role.ADMIN);
+
+        mvc.perform(patch("/api/listings/{id}", listingId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0,\"price\":98000}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/listings/{id}/hide", listingId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0}"))
                 .andExpect(status().isForbidden());
     }
 
@@ -489,7 +542,7 @@ class ListingApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"version":0,"type":"DUTCH","dutch":{"startPrice":100000,"floorPrice":60000,
-                                 "stepAmount":10000,"stepIntervalSec":600,"startedAt":"2027-09-01T15:00:00+09:00"}}
+                                 "stepAmount":10000,"stepIntervalSec":600,"startedAt":"2099-09-01T15:00:00+09:00"}}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("DUTCH"))
@@ -625,6 +678,57 @@ class ListingApiTest {
     // ---- 픽스처 헬퍼 -------------------------------------------------------
 
     /** 등록 요청. 요청마다 새 멱등키를 싣는다 — 같은 키 재요청은 아래 멱등 테스트만 쓴다. */
+    // ---- 판매 정지(AP-ORDER-006·ACC-SANCT-003) ----------------------------------
+
+    @Test
+    void temporarilySuspendedSellerCannotRegisterAndLearnsWhenItEnds() throws Exception {
+        jdbc.sql("UPDATE `user` SET seller_status='TEMPORARILY_SUSPENDED', sell_suspended_until='2099-01-02 03:04:05' WHERE id=52001").update();
+
+        mvc.perform(create()
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reservedBody(2, "[5,7]", 105000, true, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SELLER_SUSPENDED"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty())
+                .andExpect(jsonPath("$.sellerStatus").value("TEMPORARILY_SUSPENDED"))
+                .andExpect(jsonPath("$.sellSuspendedUntil").value("2099-01-02T12:04:05+09:00"));
+
+        org.assertj.core.api.Assertions.assertThat(countListings()).isZero();
+    }
+
+    @Test
+    void permanentlySuspendedSellerGetsNoEndDate() throws Exception {
+        jdbc.sql("UPDATE `user` SET seller_status='PERMANENTLY_SUSPENDED' WHERE id=52001").update();
+
+        mvc.perform(create()
+                        .header("Authorization", "Bearer " + sellerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reservedBody(2, "[5,7]", 105000, true, null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.sellerStatus").value("PERMANENTLY_SUSPENDED"))
+                // 필드는 있고 값이 null이다. 빠지면 화면이 "모른다"와 "끝나지 않는다"를 구분하지 못한다.
+                .andExpect(jsonPath("$.sellSuspendedUntil").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$").value(org.hamcrest.Matchers.hasKey("sellSuspendedUntil")));
+    }
+
+    /**
+     * 등록과 제재가 겹치는 순간. 등록이 "정상"을 읽은 뒤 제재가 먼저 끝나 버리면, 제재가 내릴 때는
+     * 없던 매물이 나중에 커밋되어 정지된 판매자의 매물이 팔린다. 그래서 읽은 상태를 잡아 둔다.
+     */
+    @Test
+    void sellerStatusStaysPutUntilRegistrationCommits() {
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            eligibility.requireEligible(SELLER);
+
+            // 잠긴 행은 건너뛰라고 물어 "제재가 지금 이 행을 잡을 수 있는가"만 본다.
+            var lockable = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                    jdbc.sql("SELECT id FROM `user` WHERE id = 52001 FOR UPDATE SKIP LOCKED").query(Long.class).list());
+
+            org.assertj.core.api.Assertions.assertThat(lockable.join()).isEmpty();
+        });
+    }
+
     private static MockHttpServletRequestBuilder create() {
         return post("/api/listings").header("Idempotency-Key", UUID.randomUUID().toString());
     }
@@ -639,6 +743,18 @@ class ListingApiTest {
         return mapper.readTree(response).path("listingId").asLong();
     }
 
+    private long pendingOffer(long listingId, int price) {
+        jdbc.sql("""
+                INSERT INTO price_offer (listing_id, buyer_id, offered_price, status, created_at, updated_at)
+                VALUES (:listing, :buyer, :price, 'PENDING', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """).param("listing", listingId).param("buyer", BUYER).param("price", price).update();
+        return jdbc.sql("SELECT MAX(id) FROM price_offer").query(Long.class).single();
+    }
+
+    private String offerStatus(long offerId) {
+        return jdbc.sql("SELECT status FROM price_offer WHERE id = :id").param("id", offerId).query(String.class).single();
+    }
+
     private Integer countListings() {
         return jdbc.sql("SELECT COUNT(*) FROM listing WHERE seller_id IN (52001,52002,52003)").query(Integer.class).single();
     }
@@ -646,7 +762,7 @@ class ListingApiTest {
     private static String reservedBody(
             int quantity, String seatNumbers, int price, boolean adjacent, Integer faceValue) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00",
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00",
                  "quantity":%d,"seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12",
                  "seatNumbers":%s,"sellerAttestedAdjacent":%s,"delivery":["PIN","SHIPPING"],
                  "type":"NORMAL","price":%d%s}
@@ -659,7 +775,7 @@ class ListingApiTest {
 
     private static String zoneBody(String zone) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[%d],
                  "zone":"%s","delivery":["PIN"],"type":"NORMAL","price":105000}
                 """.formatted(PARSED, ++zoneSeat, zone);
@@ -676,7 +792,7 @@ class ListingApiTest {
 
     private static String negotiableBody() {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["PIN"],"type":"NORMAL","price":105000,"negotiable":true}
                 """.formatted(PARSED);
@@ -684,11 +800,11 @@ class ListingApiTest {
 
     private static String dutchBody(int startPrice, int floorPrice, int stepAmount, int stepIntervalSec) {
         return """
-                {"performanceId":%d,"sessionStartsAt":"2027-09-12T19:30:00+09:00","quantity":1,
+                {"performanceId":%d,"sessionStartsAt":"2099-09-12T19:30:00+09:00","quantity":1,
                  "seatType":"RESERVED","seatGrade":"VIP","floor":1,"rowNo":"12","seatNumbers":[5],
                  "delivery":["ONSITE"],"type":"DUTCH",
                  "dutch":{"startPrice":%d,"floorPrice":%d,"stepAmount":%d,"stepIntervalSec":%d,
-                          "startedAt":"2027-09-01T15:00:00+09:00"}}
+                          "startedAt":"2099-09-01T15:00:00+09:00"}}
                 """.formatted(PARSED, startPrice, floorPrice, stepAmount, stepIntervalSec);
     }
 }

@@ -10,10 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.getit.IntegrationTest;
 import com.getit.common.security.Role;
 import com.getit.common.security.JwtTokenService;
+import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -45,6 +48,7 @@ class PerformanceViewApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired JwtTokenService tokens;
+    @Autowired JdbcConnectionDetails connectionDetails;
 
     String authorization;
 
@@ -64,6 +68,31 @@ class PerformanceViewApiTest {
                 .param("p", WITH_LISTING).update();
         insertListing(58301, 58201, 40000);
         insertListing(58302, 58201, 52000);
+    }
+
+    @Test
+    @DisplayName("PERF-VIEW-001/002: JDBC 연결이 KST여도 조회와 회차를 같은 UTC 경계로 거른다")
+    void viewWindowsUseUtcAtTheJdbcBoundary() {
+        jdbc.sql("UPDATE performance_session SET starts_at = '2026-10-05 13:00:00' WHERE id = 58201").update();
+        jdbc.sql("""
+                INSERT INTO performance_view (user_id, performance_id, viewed_at)
+                VALUES (:recent, :performance, '2026-10-05 11:59:00'), (:old, :performance, '2026-10-05 10:59:00')
+                """).param("recent", USER).param("old", OTHER_USER).param("performance", WITH_LISTING).update();
+        var source = new DriverManagerDataSource(connectionDetails.getJdbcUrl()
+                .replace("serverTimezone=UTC", "serverTimezone=Asia%2FSeoul"),
+                connectionDetails.getUsername(), connectionDetails.getPassword());
+        var repository = new PerformanceViewRepository(JdbcClient.create(source));
+        Instant since = Instant.parse("2026-10-05T11:00:00Z");
+        Instant now = Instant.parse("2026-10-05T12:00:00Z");
+
+        assertThat(repository.viewedSince(USER, WITH_LISTING, since)).isTrue();
+        assertThat(repository.viewedSince(OTHER_USER, WITH_LISTING, since)).isFalse();
+        assertThat(repository.popular(since, now, 10, null)).singleElement().satisfies(row -> {
+            assertThat(row.performanceId()).isEqualTo(WITH_LISTING);
+            assertThat(row.viewerCount()).isEqualTo(1);
+        });
+        assertThat(repository.popularGenres(since, now))
+                .containsExactly(new PerformanceViewRepository.GenreCount("대중음악", 1));
     }
 
     @Test
@@ -275,6 +304,48 @@ class PerformanceViewApiTest {
     }
 
     @Test
+    @DisplayName("PERF-VIEW-002·005: 개수 제한은 거래 가능 여부와 장르를 거른 뒤에 건다")
+    void limitAppliesAfterEligibilityAndGenre() throws Exception {
+        long musical = performanceWithListing(MUSICAL, 'C', 58202, 58303, "뮤지컬");
+        long play = performanceWithListing(PLAY, 'D', 58203, 58304, "연극");
+        recordViewers(SOLD_OUT, 9);
+        recordViewers(play, 5);
+        recordViewers(musical, 3);
+
+        // 조회가 가장 많은 공연은 매물이 없다. 먼저 자르면 빈 목록이 나온다.
+        mvc.perform(get("/api/performances/popular").param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].performanceId").value(play));
+        mvc.perform(get("/api/performances/popular").param("limit", "1").param("genre", "뮤지컬"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].performanceId").value(musical));
+    }
+
+    @Test
+    @DisplayName("PERF-VIEW-002: 조회한 회원 수가 같으면 공연 번호순이고 매물 집계는 공연마다 따로다")
+    void tiesAreOrderedByIdWithTheirOwnListingSummary() throws Exception {
+        long dutch = performanceWithDutchListing(CARD_DUTCH_ONLY, 'F', 58206, 58307, "연극");
+        long musical = performanceWithListing(MUSICAL, 'C', 58202, 58303, "뮤지컬", 25000);
+        // 이미 시작한 회차의 매물은 순위에 오른 공연의 건수와 최저가에도 들어가지 않는다.
+        jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES (58208,:p,'2020-01-01 10:00:00',UTC_TIMESTAMP(6))")
+                .param("p", musical).update();
+        insertListing(58308, 58208, 1000);
+        recordViewers(dutch, 2);
+        recordViewers(musical, 2);
+        recordViewers(WITH_LISTING, 2);
+
+        mvc.perform(get("/api/performances/popular"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].performanceId").value(org.hamcrest.Matchers.contains(
+                        (int) WITH_LISTING, (int) musical, (int) dutch)))
+                .andExpect(jsonPath("$.items[*].listingCount").value(org.hamcrest.Matchers.contains(2, 1, 1)))
+                .andExpect(jsonPath("$.items[*].dutchListingCount").value(org.hamcrest.Matchers.contains(0, 0, 1)))
+                .andExpect(jsonPath("$.items[*].lowestUnitPrice").value(org.hamcrest.Matchers.contains(40000, 25000, 30000)));
+    }
+
+    @Test
     @DisplayName("PERF-VIEW-005: 없는 장르는 빈 목록이다")
     void unknownGenreIsEmpty() throws Exception {
         mvc.perform(get("/api/performances/popular").param("genre", "없는장르"))
@@ -335,7 +406,7 @@ class PerformanceViewApiTest {
     private void insertPerformance(long id, char suffix, String title, String genre) {
         jdbc.sql("""
                         INSERT INTO performance(id,kopis_id,title,genre,venue_name,starts_on,ends_on,created_at,updated_at)
-                        VALUES(:id,CONCAT('VIEW58',:suffix),:title,:genre,'공연장','2026-12-01','2026-12-31',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
+                        VALUES(:id,CONCAT('VIEW58',:suffix),:title,:genre,'공연장','2099-12-01','2099-12-31',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                         """).param("id", id).param("suffix", String.valueOf(suffix)).param("title", title)
                 .param("genre", genre).update();
     }

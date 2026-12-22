@@ -4,6 +4,7 @@ import { isNavActive } from './navActive'
 
 const adminItems = [
   { to: '/admin/disputes', label: '분쟁 심사', description: '신고 거래 확인과 판정' },
+  { to: '/admin/reviews', label: '대금 확인', description: '결제·정산·환불·페널티 확정' },
   { to: '/admin/performance-seat-zones', label: '공연 관리', description: '공연 구역과 좌석 정보' },
   { to: '/admin/performance-sync-runs', label: '적재 이력', description: '공연 데이터 적재 결과' },
 ]
@@ -35,7 +36,7 @@ export function AdminDesktopNavigation() {
 
 export function AdminMobileNavigation() {
   const { pathname } = useLocation()
-  return <nav aria-label="관리자 메뉴" className="fixed inset-x-0 bottom-0 z-50 grid h-[calc(4.5rem+env(safe-area-inset-bottom))] grid-cols-3 border-t border-line bg-surface/95 px-2 pt-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg md:hidden">
+  return <nav aria-label="관리자 메뉴" className="fixed inset-x-0 bottom-0 z-50 grid h-[calc(4.5rem+env(safe-area-inset-bottom))] grid-cols-4 border-t border-line bg-surface/95 px-2 pt-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg md:hidden">
     {adminItems.map((item) => {
       const active = isNavActive(item.to, pathname)
       return <Link key={item.to} to={item.to} aria-current={active ? 'page' : undefined} className={`flex min-w-0 flex-col items-center justify-center rounded-md text-xs font-extrabold ${active ? 'text-brand-green' : 'text-ink-secondary'}`}>

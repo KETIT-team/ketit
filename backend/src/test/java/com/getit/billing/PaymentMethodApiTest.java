@@ -1,6 +1,7 @@
 package com.getit.billing;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -9,16 +10,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.TestcontainersConfiguration;
+import com.getit.common.error.ApiException;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.contract.ProviderOutcome;
+import com.getit.listing.SellerEligibilityReader;
 import com.jayway.jsonpath.JsonPath;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -31,6 +41,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 결제수단 계약. 정본은 docs/api/trade-api.md §2와 {@code AP-REG-008}이다.
@@ -51,7 +63,7 @@ class PaymentMethodApiTest {
     private static final long PERFORMANCE = 4101L;
     private static final long SESSION = 4201L;
     private static final String CARD = """
-            "cardNumber":"1005760000008096","cardExpirationYear":"28",
+            "cardNumber":"1005760000008096","cardExpirationYear":"99",
             "cardExpirationMonth":"07","cardPassword":"12","customerIdentityNumber":"960101"
             """.replace("\n", "");
 
@@ -64,6 +76,8 @@ class PaymentMethodApiTest {
         static final AtomicReference<ProviderOutcome> OUTCOME =
                 new AtomicReference<>(ProviderOutcome.SUCCEEDED);
         static final AtomicReference<String> LAST_IDEMPOTENCY_KEY = new AtomicReference<>();
+        /** 발급 호출이 나가 있는 동안 한 번 일어날 일. */
+        static final AtomicReference<Runnable> DURING_ISSUE = new AtomicReference<>(() -> { });
         /** 제공자가 돌려주는 발급사 코드. 해외 카드사를 흉내 내려면 테스트가 바꾼다. */
         static final AtomicReference<String> ISSUER_CODE = new AtomicReference<>("41");
 
@@ -75,6 +89,7 @@ class PaymentMethodApiTest {
 
                 public IssuedBillingKey issue(String key, String customerKey, CardCredentials card) {
                     ISSUE_CALLS.incrementAndGet();
+                    DURING_ISSUE.getAndSet(() -> { }).run();
                     LAST_IDEMPOTENCY_KEY.set(key);
                     ProviderOutcome outcome = OUTCOME.get();
                     if (outcome != ProviderOutcome.SUCCEEDED) {
@@ -104,6 +119,18 @@ class PaymentMethodApiTest {
     @Autowired
     private JwtTokenService tokenService;
 
+    @Autowired
+    private PaymentMethodRepository paymentMethodRepository;
+
+    @Autowired
+    private PaymentMethodService paymentMethodService;
+
+    @Autowired
+    private SellerEligibilityReader sellerEligibility;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     private String ownerToken;
     private String otherToken;
 
@@ -114,6 +141,7 @@ class PaymentMethodApiTest {
         FakeGatewayConfig.DELETE_CALLS.set(0);
         FakeGatewayConfig.OUTCOME.set(ProviderOutcome.SUCCEEDED);
         FakeGatewayConfig.ISSUER_CODE.set("41");
+        FakeGatewayConfig.DURING_ISSUE.set(() -> { });
     }
 
     @BeforeEach
@@ -239,7 +267,7 @@ class PaymentMethodApiTest {
                         .header("Idempotency-Key", "key-bad-card")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"cardNumber":"1234","cardExpirationYear":"28",
+                                {"cardNumber":"1234","cardExpirationYear":"99",
                                  "cardExpirationMonth":"07","cardPassword":"12",
                                  "customerIdentityNumber":"960101","alias":"신한"}
                                 """))
@@ -260,7 +288,7 @@ class PaymentMethodApiTest {
                         .header("Idempotency-Key", "key-checksum")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"cardNumber":"1005760000008098","cardExpirationYear":"28",
+                                {"cardNumber":"1005760000008098","cardExpirationYear":"99",
                                  "cardExpirationMonth":"07","cardPassword":"12",
                                  "customerIdentityNumber":"960101","alias":"신한"}
                                 """))
@@ -279,7 +307,7 @@ class PaymentMethodApiTest {
                         .header("Idempotency-Key", "key-bad-month")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"cardNumber":"1005760000008096","cardExpirationYear":"28",
+                                {"cardNumber":"1005760000008096","cardExpirationYear":"99",
                                  "cardExpirationMonth":"13","cardPassword":"12",
                                  "customerIdentityNumber":"960101","alias":"신한"}
                                 """))
@@ -299,7 +327,7 @@ class PaymentMethodApiTest {
 
         mockMvc.perform(patchMethod(id, "key-replace-bad-patch", """
                         {"version":0,"cardNumber":"1005760000008096",\
-                        "cardExpirationYear":"28","cardExpirationMonth":"13",\
+                        "cardExpirationYear":"99","cardExpirationMonth":"13",\
                         "cardPassword":"12","customerIdentityNumber":"960101"}"""))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
@@ -532,6 +560,198 @@ class PaymentMethodApiTest {
     }
 
     @Test
+    @DisplayName("미뤄 둔 해지는 진행 중이던 결제가 끝나면 마무리된다 (AC-AP-REG-008)")
+    void deferredRevocationIsFinishedAfterPaymentSettles() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        long pending = insertAgent(id, "PAYMENT_PENDING");
+        mockMvc.perform(revoke(id, 0, "key-revoke")).andExpect(jsonPath("$.revocation").value("DEFERRED"));
+        // 테스트에서는 스케줄러 빈이 뜨지 않는다. 주기만 빼고 같은 것을 직접 부른다.
+        var revocationFinisher = new DeferredRevocationScheduler(paymentMethodRepository, paymentMethodService);
+
+        // 결제가 아직 진행 중이면 그대로 둔다.
+        revocationFinisher.finishDeferred();
+        assertThat(statusOf(id)).isEqualTo("ACTIVE");
+        assertThat(FakeGatewayConfig.DELETE_CALLS).hasValue(0);
+
+        jdbcClient.sql("UPDATE agent SET status = 'DONE' WHERE id = :id").param("id", pending).update();
+        revocationFinisher.finishDeferred();
+        revocationFinisher.finishDeferred();
+
+        assertThat(statusOf(id)).isEqualTo("REVOKED");
+        assertThat(FakeGatewayConfig.DELETE_CALLS).hasValue(1);
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM notification WHERE user_id = :id AND type = 'PAYMENT_METHOD_REVOKED'")
+                .param("id", OWNER).query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("교체하는 사이 해지된 카드에는 새 빌링키를 적지 않고 제공자에서 지운다")
+    void replacementOfACardRevokedMeanwhileIsRejected() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        FakeGatewayConfig.DURING_ISSUE.set(() -> jdbcClient
+                .sql("UPDATE payment_method SET status = 'REVOKED' WHERE id = :id").param("id", id).update());
+
+        mockMvc.perform(patchMethod(id, "key-replace", """
+                        {"version":0,"cardNumber":"1005760000008096","cardExpirationYear":"99","cardExpirationMonth":"12",
+                         "cardPassword":"12","customerIdentityNumber":"900101"}
+                        """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_REVOKED"));
+
+        assertThat(jdbcClient.sql("SELECT billing_key FROM payment_method WHERE id = :id").param("id", id)
+                .query(String.class).single()).isEqualTo("billing-1");
+        assertThat(FakeGatewayConfig.DELETE_CALLS).hasValue(1);
+    }
+
+    @Test
+    @DisplayName("남의 카드는 바꿀 수 없다 — 403이고 발급도 부르지 않는다 (ACC-AUTH-004)")
+    void cannotReplaceOthersCard() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+
+        for (String body : List.of("{\"version\":0," + CARD + "}", "{\"version\":0,\"alias\":\"내 것\"}")) {
+            mockMvc.perform(patch("/api/payment-methods/" + id)
+                            .header("Authorization", "Bearer " + otherToken)
+                            .header("Idempotency-Key", "key-other-" + body.length())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(FakeGatewayConfig.ISSUE_CALLS).hasValue(1);
+        assertThat(billingKeyOf(id)).isEqualTo("billing-1");
+    }
+
+    @Test
+    @DisplayName("교체하다 서버가 꺼지면 쓰던 카드가 그대로 남는다")
+    void crashDuringReplacementKeepsTheOldCard() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        FakeGatewayConfig.DURING_ISSUE.set(() -> { throw new Error("서버가 꺼졌다"); });
+
+        mockMvc.perform(patchMethod(id, "key-crash", "{\"version\":0," + CARD + "}"))
+                .andExpect(status().isInternalServerError());
+
+        assertThat(billingKeyOf(id)).isEqualTo("billing-1");
+        assertThat(statusOf(id)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("교체 카드를 발급받는 사이 결제가 시작되면 쓰던 카드를 그대로 둔다 (AP-PAY-002)")
+    void replacementDoesNotSwapTheKeyUnderAStartedPayment() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        // 자동구매가 옛 빌링키로 승인을 보냈다. 키가 바뀌면 응답을 잃은 승인을 다른 카드로 다시 보내게 된다.
+        FakeGatewayConfig.DURING_ISSUE.set(() -> insertRequestedPayment(id));
+
+        mockMvc.perform(patchMethod(id, "key-swap", "{\"version\":0," + CARD + "}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_IN_PROGRESS"));
+
+        assertThat(billingKeyOf(id)).isEqualTo("billing-1");
+        assertThat(FakeGatewayConfig.DELETE_CALLS).as("쓰지 않을 새 빌링키는 제공자에서 지운다").hasValue(1);
+    }
+
+    @Test
+    @DisplayName("카드 두 장을 동시에 해지해도 판매 중이면 한 장은 남는다 (ESCROW-PT-001)")
+    void concurrentRevocationsLeaveOneCardWhileSelling() throws Exception {
+        long first = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        long second = idOf(mockMvc.perform(register("key-2")).andReturn().getResponse().getContentAsString());
+        insertListing("AVAILABLE");
+
+        List<CompletableFuture<Integer>> racers = new TransactionTemplate(transactionManager).execute(tx -> {
+            // 둘 다 카드 앞에서 기다리게 한 뒤 함께 푼다.
+            jdbcClient.sql("SELECT id FROM payment_method WHERE id IN (:ids) FOR UPDATE")
+                    .param("ids", List.of(first, second)).query(Long.class).list();
+            var started = List.of(send(revoke(first, 0, "key-r1")), send(revoke(second, 0, "key-r2")));
+            await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnCard() == 2);
+            return started;
+        });
+
+        assertThat(List.of(racers.get(0).get(20, TimeUnit.SECONDS), racers.get(1).get(20, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(200, 409);
+    }
+
+    @Test
+    @DisplayName("카드를 해지하는 사이 매물을 올리면 둘 중 하나만 된다 (ESCROW-PT-001)")
+    void listingEligibilityWaitsForRevocation() throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+
+        CompletableFuture<Boolean> eligible = new TransactionTemplate(transactionManager).execute(tx -> {
+            jdbcClient.sql("SELECT id FROM payment_method WHERE id = :id FOR UPDATE")
+                    .param("id", id).query(Long.class).single();
+            jdbcClient.sql("UPDATE payment_method SET status = 'REVOKED' WHERE id = :id").param("id", id).update();
+            var started = CompletableFuture.supplyAsync(() -> {
+                try {
+                    sellerEligibility.requireActivePaymentMethod(OWNER);
+                    return true;
+                } catch (ApiException e) {
+                    return false;
+                }
+            });
+            await().atMost(Duration.ofSeconds(10)).until(() -> waitingOnCard() == 1);
+            return started;
+        });
+
+        assertThat(eligible.get(20, TimeUnit.SECONDS)).isFalse();
+    }
+
+    private CompletableFuture<Integer> send(MockHttpServletRequestBuilder request) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return mockMvc.perform(request).andReturn().getResponse().getStatus();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private int waitingOnCard() {
+        return jdbcClient.sql("""
+                        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+                        FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'payment_method'
+                        """).query(Integer.class).single();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AVAILABLE", "RESERVED", "PAYMENT_PENDING"})
+    @DisplayName("팔고 있는 매물이 있으면 마지막 카드를 해지할 수 없다 — 취소 페널티를 청구할 카드다 (ESCROW-PT-001)")
+    void lastCardIsKeptWhileSelling(String listingStatus) throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        insertListing(listingStatus);
+
+        mockMvc.perform(revoke(id, 0, "key-revoke"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_REQUIRED_FOR_SALE"));
+        assertThat(statusOf(id)).isEqualTo("ACTIVE");
+
+        // 다른 카드가 있으면 그 카드로 청구할 수 있다.
+        mockMvc.perform(register("key-2")).andExpect(status().isCreated());
+        mockMvc.perform(revoke(id, 0, "key-revoke-2")).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PAID,409", "TICKET_SENT,409", "DISPUTED,409", "CONFIRMED,200", "REFUNDED,200"})
+    @DisplayName("끝나지 않은 판매 주문이 있으면 마지막 카드를 해지할 수 없고, 끝났으면 할 수 있다 (ESCROW-PT-001)")
+    void lastCardIsKeptUntilSoldOrdersEnd(String orderStatus, int expected) throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        insertOrder(insertListing("SOLD"), orderStatus);
+
+        mockMvc.perform(revoke(id, 0, "key-revoke")).andExpect(status().is(expected));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"REQUESTED,409", "UNKNOWN,409", "SUCCEEDED,200", "FAILED,200"})
+    @DisplayName("아직 청구하지 못한 페널티가 있으면 마지막 카드를 해지할 수 없다 (ESCROW-PT-002)")
+    void lastCardIsKeptUntilPenaltyIsCharged(String penaltyStatus, int expected) throws Exception {
+        long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
+        long orderId = insertOrder(insertListing("SOLD"), "CANCELLED");
+        jdbcClient.sql("""
+                INSERT INTO cancellation_penalty (order_id, seller_id, amount, status, created_at, updated_at)
+                VALUES (:order, :seller, 10000, :status, NOW(6), NOW(6))
+                """).param("order", orderId).param("seller", OWNER).param("status", penaltyStatus).update();
+
+        mockMvc.perform(revoke(id, 0, "key-revoke")).andExpect(status().is(expected));
+    }
+
+    @Test
     @DisplayName("지연 중에는 수정도 재해지도 409다 (§2)")
     void deferredMethodIsFrozen() throws Exception {
         long id = idOf(mockMvc.perform(register("key-1")).andReturn().getResponse().getContentAsString());
@@ -586,6 +806,41 @@ class PaymentMethodApiTest {
                 .header("Idempotency-Key", idempotencyKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(registerBody());
+    }
+
+    private MockHttpServletRequestBuilder revoke(long id, int version, String key) {
+        return delete("/api/payment-methods/" + id + "?version=" + version)
+                .header("Authorization", "Bearer " + ownerToken)
+                .header("Idempotency-Key", key);
+    }
+
+    /** 카드 주인이 판매자인 매물. */
+    private long insertListing(String status) {
+        jdbcClient.sql("""
+                INSERT INTO listing
+                    (seller_id, session_id, type, quantity, seat_type, seat_grade, floor, zone, row_no, seat_numbers,
+                     seller_attested_adjacent, delivery, price, face_value, status, created_at, updated_at)
+                VALUES (:seller, :session, 'FIXED', 1, 'RESERVED', 'VIP', 1, 'A', '12', '[5]',
+                        TRUE, '["PIN"]', 100000, 100000, :status, NOW(6), NOW(6))
+                """).param("seller", OWNER).param("session", SESSION).param("status", status).update();
+        return jdbcClient.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
+    }
+
+    private long insertOrder(long listingId, String status) {
+        jdbcClient.sql("""
+                INSERT INTO payment
+                    (listing_id, buyer_id, unit_price, quantity, shipping_fee, total_amount,
+                     provider_order_id, status, created_at, updated_at)
+                VALUES (:listing, :buyer, 100000, 1, 0, 100000, CONCAT('billing-test-', UUID()), 'SUCCEEDED', NOW(6), NOW(6))
+                """).param("listing", listingId).param("buyer", OTHER).update();
+        jdbcClient.sql("""
+                INSERT INTO `order`
+                    (payment_id, listing_id, buyer_id, price, quantity, shipping_fee,
+                     total_amount, delivery_method, status, created_at, updated_at)
+                VALUES ((SELECT MAX(id) FROM payment), :listing, :buyer, 100000, 1, 0, 100000,
+                        'PIN', :status, NOW(6), NOW(6))
+                """).param("listing", listingId).param("buyer", OTHER).param("status", status).update();
+        return jdbcClient.sql("SELECT MAX(id) FROM `order`").query(Long.class).single();
     }
 
     private MockHttpServletRequestBuilder patchMethod(long id, String key, String body) {

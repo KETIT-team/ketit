@@ -33,20 +33,29 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u from User u where u.id = :id")
     Optional<User> findByIdForUpdate(@Param("id") Long id);
 
+    /**
+     * 지금 커밋돼 있는 비밀번호 해시. 로그인이 세션을 만들기 직전에 다시 본다({@code ACC-AUTH-008}).
+     *
+     * <p>공유 잠금으로 읽는다. 재설정이 같은 행을 바꾸는 중이면 그 커밋을 기다렸다가 새 해시를 받고, 로그인이 먼저면
+     * 재설정이 로그인의 커밋을 기다렸다가 방금 만든 세션까지 폐기한다.
+     */
+    @Query(value = "SELECT password_hash FROM `user` WHERE id = :id FOR SHARE", nativeQuery = true)
+    Optional<String> currentPasswordHash(@Param("id") Long id);
+
     boolean existsByEmail(String email);
 
     /**
      * 그 번호를 이미 인증한 <b>다른</b> 계정이 있는지({@code ACC-PHONE-003}).
      *
-     * <p>DB 유니크 제약이 아니라 애플리케이션이 강제한다 — 유일성이 {@code phone_verified_at}이
-     * non-null인 행에만 적용되기 때문이다(ERD §3.1).
+     * <p>빠른 거절일 뿐이고 최종 판정은 유니크 인덱스 {@code ux_user_phone_verified}가 한다. 인증된
+     * 행에만 걸리는 함수 인덱스라 미인증 번호는 여러 계정에 같아도 된다(ERD §3.1).
      */
     boolean existsByPhoneNumberAndPhoneVerifiedAtIsNotNullAndIdNot(String phoneNumber, Long id);
 
     /**
      * 그 번호를 인증한 회원이 있는가. 가입은 아직 회원이 없어 {@code IdNot} 변형을 쓸 수 없다.
      *
-     * <p>유일성은 DB 유니크 제약이 아니라 애플리케이션이 강제한다({@code ACC-PHONE-003}).
+     * <p>이것도 빠른 거절이다. 최종 판정은 {@code ux_user_phone_verified}가 한다({@code ACC-PHONE-003}).
      */
     boolean existsByPhoneNumberAndPhoneVerifiedAtIsNotNull(String phoneNumber);
 
@@ -86,6 +95,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
             @Param("maxVibe") int maxVibe);
 
     boolean existsByNickname(String nickname);
+
+    /** 그 닉네임을 쓰는 <b>다른</b> 회원이 있는지. 콜레이션이 대소문자를 구분하지 않아 자기 행을 빼고 본다. */
+    boolean existsByNicknameAndIdNot(String nickname, Long id);
 
     /** 사진 조회 경로의 역방향 조회({@code ACC-PROF-006}). 키에서 파일 경로를 바로 만들지 않고 회원을 먼저 찾는다. */
     Optional<User> findByProfileImageKey(String profileImageKey);

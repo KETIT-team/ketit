@@ -13,6 +13,7 @@ import com.getit.common.security.JwtProperties;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
 import com.getit.common.time.Kst;
+import com.getit.contract.PushDeviceRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -52,6 +53,8 @@ public class AuthService {
     private final JwtProperties jwtProperties;
     private final TransactionTemplate transactionTemplate;
     private final AutoLinkedAccountProvisioner autoLinkedAccountProvisioner;
+    private final LoginAttemptLimit loginAttempts;
+    private final PushDeviceRegistry pushDevices;
 
     /**
      * 존재하지 않는 이메일로 로그인했을 때 비교할 더미 해시.
@@ -74,7 +77,9 @@ public class AuthService {
             JwtTokenService tokenService,
             JwtProperties jwtProperties,
             PlatformTransactionManager transactionManager,
-            AutoLinkedAccountProvisioner autoLinkedAccountProvisioner) {
+            AutoLinkedAccountProvisioner autoLinkedAccountProvisioner,
+            LoginAttemptLimit loginAttempts,
+            PushDeviceRegistry pushDevices) {
         this.userRepository = userRepository;
         this.sessionRepository = sessionRepository;
         this.verificationRepository = verificationRepository;
@@ -83,6 +88,8 @@ public class AuthService {
         this.jwtProperties = jwtProperties;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.autoLinkedAccountProvisioner = autoLinkedAccountProvisioner;
+        this.loginAttempts = loginAttempts;
+        this.pushDevices = pushDevices;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -150,9 +157,7 @@ public class AuthService {
             // 계약상 409여야 하는 응답이 500으로 나간다.
             userRepository.saveAndFlush(user);
         } catch (DataIntegrityViolationException e) {
-            throw isNicknameConflict(e)
-                    ? AuthErrors.nicknameDuplicate()
-                    : AuthErrors.emailDuplicate();
+            throw signupConflict(e);
         }
         ticket.consume(now);
         return MyProfileResponse.ofNewUser(user);
@@ -215,7 +220,8 @@ public class AuthService {
             // 남의 티켓 id를 내민 것이다. 위 트랜잭션이 커밋한 증가는 그대로 남는다.
             throw ApiException.of(ErrorCode.FORBIDDEN);
         }
-        transactionTemplate.executeWithoutResult(status -> applyPasswordReset(request));
+        String email = transactionTemplate.execute(status -> applyPasswordReset(request));
+        loginAttempts.forget(email);
     }
 
     /**
@@ -241,7 +247,8 @@ public class AuthService {
      */
     private boolean burnCheckUnlessCodeMatches(
             Long verificationId, String code, VerificationPurpose purpose) {
-        PhoneVerification ticket = verificationRepository.findById(verificationId)
+        // 배타 잠금 — 확인 경로와 같은 카운터라 같은 이유로 잠근다(PhoneVerificationService.beginCheck).
+        PhoneVerification ticket = verificationRepository.findByIdForUpdate(verificationId)
                 .orElseThrow(PhoneErrors::verificationNotFound);
         if (ticket.getPurpose() != purpose) {
             throw PhoneErrors.verificationNotFound();
@@ -257,7 +264,7 @@ public class AuthService {
     }
 
     /** 두 번째 트랜잭션. 코드는 이미 맞았고, 여기서 티켓의 나머지 상태와 계정을 본다. */
-    private void applyPasswordReset(PasswordResetRequest request) {
+    private String applyPasswordReset(PasswordResetRequest request) {
         Instant now = Kst.now();
         PhoneVerification ticket = requireVerifiedTicket(
                 request.phoneVerificationId(), request.code(),
@@ -266,12 +273,19 @@ public class AuthService {
                 .findByPhoneNumberAndPhoneVerifiedAtIsNotNull(ticket.getPhoneNumber())
                 .orElseThrow(AuthErrors::accountNotFound);
 
-        user.changePassword(passwordEncoder.encode(request.newPassword()));
+        user.changePassword(passwordEncoder.encode(request.newPassword()), now);
         ticket.consume(now);
+        // 옛 비밀번호로 시작한 번호 교체도 버린다. 번호는 비밀번호를 되찾는 유일한 수단이라 재설정 뒤에 넘어가면
+        // 주인이 다시 재설정할 수도 없다.
+        verificationRepository.discardPendingChanges(user.getId(), now);
+        // 세션과 같은 이유로 기기 구독도 지운다. 구독은 세션 없이도 알림을 보내므로 남기면 계정을
+        // 빼앗았던 브라우저에 채팅·주문 알림이 계속 뜬다. 회원의 기기는 다음 로그인 때 화면이 다시 등록한다.
+        pushDevices.forgetAll(user.getId());
         // 폐기가 마지막이다. revokeAllLive가 영속성 컨텍스트를 비우므로(clearAutomatically)
         // 뒤에 오는 엔터티 변경은 detach된 인스턴스에 찍혀 조용히 사라진다. 앞의 두 변경은
         // 이 호출의 flushAutomatically가 먼저 내보낸다.
         sessionRepository.revokeAllLive(user.getId(), now);
+        return user.getEmail();
     }
 
     /**
@@ -279,10 +293,19 @@ public class AuthService {
      *
      * <p>같은 자격증명으로 두 번 로그인하면 세션 두 건이 각자의 만료까지 함께 유효하다 —
      * 다중 기기 로그인은 허용이며 세션 목록 조회 경로는 만들지 않는다({@code ACC-AUTH-006}).
+     *
+     * <p>비밀번호를 대조하기 전에 시도 횟수를 센다({@code ACC-AUTH-009}). 가입된 계정은 요청에 적힌 글자가
+     * 아니라 <b>저장된 이메일</b>로 센다 — MySQL은 대소문자와 악센트를 구분하지 않아서, 적힌 대로 세면 표기만
+     * 바꿔 같은 계정을 계속 시도할 수 있다.
+     *
+     * @param address 요청을 보낸 주소
      */
     @Transactional
-    public TokenResponse login(LoginRequest request) {
+    public TokenResponse login(LoginRequest request, String address) {
         Optional<User> found = userRepository.findByEmail(request.email());
+        String email = found.map(User::getEmail).orElse(request.email());
+        Instant now = Kst.now();
+        loginAttempts.acquire(address, email, now);
         if (found.isEmpty()) {
             passwordEncoder.matches(request.password(), dummyHash);
             throw AuthErrors.authenticationFailed();
@@ -291,6 +314,12 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw AuthErrors.authenticationFailed();
         }
+        // 대조하는 사이 비밀번호가 재설정됐으면 여기서 멈춘다. 그대로 두면 재설정이 세션을 모두 폐기한 뒤에
+        // 옛 비밀번호로 만든 세션이 하나 남는다(ACC-AUTH-008).
+        if (!userRepository.currentPasswordHash(user.getId()).filter(user.passwordHash()::equals).isPresent()) {
+            throw AuthErrors.authenticationFailed();
+        }
+        loginAttempts.succeeded(address, email, now);
         return issue(user.getId(), user.getRole());
     }
 
@@ -361,14 +390,20 @@ public class AuthService {
     }
 
     /**
-     * 깨진 제약이 닉네임 쪽인지. 아니면 이메일 쪽으로 본다.
+     * 깨진 제약에 맞는 409. 닉네임도 번호도 아니면 이메일 쪽으로 본다.
      *
-     * <p>제약 이름({@code ux_user_nickname})으로 판정한다. 유니크 제약이 이메일·닉네임 둘뿐이라
-     * 이 판정으로 충분하고, 이름이 바뀌면 중복 가입 테스트가 먼저 깨진다.
+     * <p>제약 이름으로 판정한다. 유니크 제약이 이메일·닉네임·인증된 번호 셋뿐이라 이 판정으로
+     * 충분하고, 이름이 바뀌면 중복 가입 테스트가 먼저 깨진다.
      */
-    private static boolean isNicknameConflict(DataIntegrityViolationException e) {
-        String message = e.getMostSpecificCause().getMessage();
-        return message != null && message.contains("ux_user_nickname");
+    private static ApiException signupConflict(DataIntegrityViolationException e) {
+        String message = String.valueOf(e.getMostSpecificCause().getMessage());
+        if (message.contains("ux_user_nickname")) {
+            return AuthErrors.nicknameDuplicate();
+        }
+        if (message.contains("ux_user_phone_verified")) {
+            return PhoneErrors.phoneNumberTaken();
+        }
+        return AuthErrors.emailDuplicate();
     }
 
     /**

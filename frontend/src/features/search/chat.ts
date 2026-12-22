@@ -1,6 +1,7 @@
 import { catalogApi, type SearchChip, type SearchFilters, type SearchRefinement } from '../../api/catalog'
 import { GENRE_PRIORITY } from '../../api/usePerformanceGenres'
 import type { ListingSearchItem } from '../../api/useListingSearch'
+import { floorLabel } from '../common/floorLabel'
 
 /** 화면에 쌓이는 한 턴. 사람이 말한 것과 봇이 답한 것을 같은 배열에 둔다. */
 export type Turn =
@@ -316,7 +317,7 @@ export function chipsOf(filters: SearchFilters): SearchChip[] {
   }
   if (filters.time) add('time', filters.time, { MORNING: '오전', AFTERNOON: '오후', EVENING: '저녁' }[filters.time])
   filters.seatGrades?.forEach((grade) => add('seatGrades', grade, `등급 ${grade}`))
-  filters.floors?.forEach((floor) => add('floors', floor, `${floor}층`))
+  filters.floors?.forEach((floor) => add('floors', floor, floorLabel(floor)))
   filters.zones?.forEach((zone) => add('zones', zone, `${zone} 구역`))
   if (filters.quantity) add('quantity', filters.quantity, `${filters.quantity}매`)
   if (filters.adjacentOnly) add('adjacentOnly', true, '연석만 보기')

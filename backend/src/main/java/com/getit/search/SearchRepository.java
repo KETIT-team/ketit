@@ -11,9 +11,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.core.type.TypeReference;
@@ -48,6 +51,9 @@ public class SearchRepository {
     private static final String TIME_SLOT = "CASE WHEN HOUR(" + LOCAL_START + ") < 12 THEN 'MORNING' "
             + "WHEN HOUR(" + LOCAL_START + ") < 18 THEN 'AFTERNOON' ELSE 'EVENING' END";
     private static final String PRICE = ListingSql.UNIT_PRICE;
+    private static final Pattern SESSION_ALIAS = Pattern.compile("\\bs\\.");
+    private static final Pattern PERFORMANCE_ALIAS = Pattern.compile("\\bp\\.");
+    private static final Pattern DUTCH_ALIAS = Pattern.compile("\\bd\\.");
 
     private final JdbcClient jdbc;
     private final ObjectMapper mapper;
@@ -148,12 +154,32 @@ public class SearchRepository {
         return result;
     }
 
-    Map<Facet, List<Bucket>> aggregate(SearchFilters filters, Instant now) {
-        Map<Facet, List<Bucket>> result = new LinkedHashMap<>();
+    /** SRCH-OPT-002: 드롭다운에 보여 줄 모든 축의 옵션과 건수. */
+    Map<Facet, List<Bucket>> aggregateAll(SearchFilters filters, Instant now) {
+        return aggregate(filters, now, facet -> facet != Facet.FLOOR || !filters.standingOnly());
+    }
+
+    /**
+     * SRCH-OPT-005: 고른 값이 있는 축만 센다. 목록 조회는 그 값이 아직 있는지만 확인하므로,
+     * 고르지 않은 축은 세어도 쓰지 않는다.
+     */
+    Map<Facet, List<Bucket>> aggregateSelected(SearchFilters f, Instant now) {
+        return aggregate(f, now, facet -> switch (facet) {
+            case DATETIME -> f.dateFrom() != null || f.dateTo() != null || f.time() != null;
+            case SEAT -> !f.seatTypes().isEmpty() || !f.seatGrades().isEmpty();
+            case FLOOR -> !f.floors().isEmpty() && !f.standingOnly();
+            case ZONE -> !f.zones().isEmpty();
+            case QUANTITY -> f.quantity() != null;
+            case DELIVERY -> !f.deliveryMethods().isEmpty();
+            case GENRE -> !f.genres().isEmpty();
+        });
+    }
+
+    /** 세지 않은 축도 빈 목록으로 담는다. */
+    private Map<Facet, List<Bucket>> aggregate(SearchFilters filters, Instant now, Predicate<Facet> needed) {
+        Map<Facet, List<Bucket>> result = new EnumMap<>(Facet.class);
         for (Facet facet : Facet.values()) {
-            if (facet != Facet.FLOOR || !filters.standingOnly()) {
-                result.put(facet, aggregate(filters, facet, now));
-            }
+            result.put(facet, needed.test(facet) ? aggregate(filters, facet, now) : List.of());
         }
         return result;
     }
@@ -176,14 +202,30 @@ public class SearchRepository {
         };
         String join = facet == Facet.DELIVERY
                 ? " JOIN JSON_TABLE(l.delivery, '$[*]' COLUMNS (value VARCHAR(20) PATH '$')) delivery_option " : "";
-        String sql = "SELECT " + value + " AS value, " + qualifier + " AS qualifier, COUNT(DISTINCT l.id) AS count "
-                + FROM + join + c.sql() + " AND " + value + " IS NOT NULL GROUP BY value, qualifier ORDER BY value, qualifier";
+        // 매물 하나가 여러 줄이 되는 축은 JSON 배열을 펼치는 거래방식뿐이다. 나머지는 줄 수가 곧 매물 수다.
+        String count = facet == Facet.DELIVERY ? "COUNT(DISTINCT l.id)" : "COUNT(*)";
+        String sql = "SELECT " + value + " AS value, " + qualifier + " AS qualifier, " + count + " AS count "
+                + from(value + qualifier + c.sql()) + join + c.sql()
+                + " AND " + value + " IS NOT NULL GROUP BY value, qualifier ORDER BY value, qualifier";
         return jdbc.sql(sql).params(c.params()).query((rs, rowNum) -> new Bucket(
                 switch (facet) {
                     case DATETIME -> rs.getObject("value", LocalDate.class);
                     case FLOOR, QUANTITY -> rs.getInt("value");
                     default -> rs.getString("value");
                 }, rs.getString("qualifier"), rs.getLong("count"))).list();
+    }
+
+    /**
+     * 식이 쓰는 별칭의 표만 붙인 FROM 절. 회차·공연은 매물마다 반드시 하나고 더치 정보는 많아야
+     * 하나라, 붙이지 않아도 줄 수가 같다. 빠뜨리면 MySQL이 모르는 컬럼이라며 바로 실패한다.
+     */
+    private static String from(String expressions) {
+        boolean performance = PERFORMANCE_ALIAS.matcher(expressions).find();
+        return " FROM listing l"
+                + (performance || SESSION_ALIAS.matcher(expressions).find()
+                        ? " JOIN performance_session s ON s.id = l.session_id" : "")
+                + (performance ? " JOIN performance p ON p.id = s.performance_id" : "")
+                + (DUTCH_ALIAS.matcher(expressions).find() ? " LEFT JOIN listing_dutch d ON d.listing_id = l.id" : "");
     }
 
     private Conditions conditions(SearchFilters f, Facet excluded, Instant now) {
@@ -247,7 +289,7 @@ public class SearchRepository {
         if (f.viewerAge() != null) {
             // SRCH-FLT-013: 관람연령을 모르는 공연(NULL)은 남긴다 — 확인된 제한만 건다.
             predicates.add("(p.min_age_months IS NULL OR p.min_age_months <= :viewerAgeMonths)");
-            params.put("viewerAgeMonths", f.viewerAge() * 12);
+            params.put("viewerAgeMonths", f.viewerAge() * 12L);
         }
         if (f.keyword() != null) {
             // SRCH-FLT-009: 공연명·공연장명·출연진·매물 설명.

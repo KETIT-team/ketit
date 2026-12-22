@@ -113,7 +113,7 @@ public class PerformanceLastcallService {
 
     private LocalDate parseDate(String raw, String field) {
         try {
-            return LocalDate.parse(raw);
+            return CatalogDates.parse(raw);
         } catch (DateTimeParseException e) {
             throw ApiException.validation(List.of(new FieldErrorItem(
                     field, "FORMAT", "날짜는 YYYY-MM-DD 형식으로 입력해 주세요.")));

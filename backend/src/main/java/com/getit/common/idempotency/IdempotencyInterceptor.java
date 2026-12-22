@@ -11,9 +11,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.util.ContentCachingResponseWrapper;
@@ -90,6 +92,11 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
             return;
         }
 
+        if (rolledBackByContention(request)) {
+            idempotencyService.abandon(recordId);
+            return;
+        }
+
         Object wrapper = request.getAttribute(IdempotencyCachingFilter.RESPONSE_WRAPPER_ATTRIBUTE);
         if (!(wrapper instanceof ContentCachingResponseWrapper cached)) {
             // 응답을 읽을 수 없으면 저장하지 않는다. 재요청이 핸들러를 다시 타는 편이 안전하다.
@@ -103,6 +110,16 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
     }
 
     // ---- 내부 -----------------------------------------------------------
+
+    /**
+     * DB 교착·잠금 대기 초과로 끝난 요청인가. 응답은 409지만 요청이 틀린 것이 아니라 <b>처리되지 않은 것</b>이다.
+     *
+     * <p>저장하면 같은 키의 재시도가 계속 그 409만 받는다. 화면은 같은 내용을 같은 키로 다시 보내므로(client.ts
+     * {@code commandKey}) 분쟁 판정이 메모를 고치기 전까지 풀리지 않았다. 5xx처럼 지우고 다시 처리한다.
+     */
+    private static boolean rolledBackByContention(HttpServletRequest request) {
+        return request.getAttribute(DispatcherServlet.EXCEPTION_ATTRIBUTE) instanceof PessimisticLockingFailureException;
+    }
 
     private static Idempotent annotationOf(Object handler) {
         if (handler instanceof HandlerMethod handlerMethod) {

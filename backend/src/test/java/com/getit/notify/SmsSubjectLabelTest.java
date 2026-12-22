@@ -13,6 +13,7 @@ class SmsSubjectLabelTest {
         assertThat(SmsSubjectLabel.prefix("DISPUTE_OPENED", 2L)).contains("[분쟁 #2] ");
         assertThat(SmsSubjectLabel.prefix("AUTO_PURCHASE_COMPENSATED", 3L)).contains("[자동구매 #3] ");
         assertThat(SmsSubjectLabel.prefix("PURCHASE_ABANDONED", 4L)).contains("[매물 #4] ");
+        assertThat(SmsSubjectLabel.prefix("PURCHASE_COMPENSATED", 5L)).contains("[매물 #5] ");
         assertThat(SmsSubjectLabel.prefix("LINKED_ACCOUNT_VERIFIED", 5L)).isEmpty();
     }
 

@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -16,10 +17,15 @@ import com.getit.order.OrderStatus;
 import com.getit.payment.Payment;
 import com.getit.payment.PaymentRepository;
 import com.getit.refund.RefundRepository;
+import com.getit.refund.RefundStatus;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,6 +40,7 @@ import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequ
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 조기 구매확정으로 만들어진 정산과 그 뒤의 분쟁 판정({@code ESCROW-STATE-006}·{@code -007}).
@@ -68,6 +75,8 @@ class SettlementAfterDisputeTest {
     @Autowired private PaymentRepository paymentRepository;
     @Autowired private RefundRepository refundRepository;
     @Autowired private SettlementRepository settlementRepository;
+    @Autowired private TransactionTemplate transactions;
+    @Autowired private SettlementTransactions settlementTransactions;
 
     @MockitoBean private SellerSanctionService sellerSanctionService;
     @MockitoBean private com.getit.account.SmsSender smsSender;
@@ -101,12 +110,13 @@ class SettlementAfterDisputeTest {
 
         listingId = insertListing();
         Payment payment = paymentRepository.saveAndFlush(Payment.forHuman(
-                listingId, BUYER, null, 105_000, 2, 3_000, 0, "review-dispute", null, null));
+                listingId, BUYER, null, 105_000, 2, 3_000, "SHIPPING", 0, "review-dispute", null, null));
         orderId = orderRepository.saveAndFlush(Order.paid(
                 payment.getId(), listingId, BUYER, null,
                 105_000, 2, 3_000, TOTAL, "SHIPPING")).getId();
 
         buyerToken = tokenService.issueAccessToken(BUYER, Role.USER);
+        TestAdmins.grant(jdbcClient, ADMIN);
         adminToken = tokenService.issueAccessToken(ADMIN, Role.ADMIN);
     }
 
@@ -191,6 +201,98 @@ class SettlementAfterDisputeTest {
         assertThat(settlementRepository.findTransferable(
                         sessionStartsAt.plus(25, ChronoUnit.HOURS), 50))
                 .extracting(Settlement::getId).contains(settlement.getId());
+    }
+
+    @Test
+    @DisplayName("분쟁이 열린 주문의 정산은 이체 선점이 0이다 — 스캔이 분쟁 전에 집었어도 이체가 나가지 않는다 (ESCROW-STATE-006)")
+    void transferClaimRefusesDisputedOrder() throws Exception {
+        confirmEarly();
+        Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
+        openDispute();
+
+        // 스캔이 분쟁 전에 이 정산을 집었다고 치고 바로 선점·발행 준비로 들어간다.
+        assertThat(settlementTransactions.prepareAndStart(settlement.getId())).isNull();
+        // 호출자의 잠금 없이 선점 문장만 불려도 분쟁 중인 주문은 가져가지 않는다.
+        Integer claimed = transactions.execute(tx -> settlementRepository.claimForTransfer(
+                settlement.getId(), settlement.getLinkedAccountId(), Instant.now()));
+
+        assertThat(claimed).isZero();
+        assertThat(settlementRepository.findById(settlement.getId()).orElseThrow().getProviderRequestStartedAt())
+                .isNull();
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM financial_operation WHERE owner_type = 'SETTLEMENT'")
+                .query(Long.class).single()).isZero();
+    }
+
+    @Test
+    @DisplayName("이체 선점이 커밋되기를 기다렸다가 판단한다 — 선점과 겹친 분쟁 접수는 409 SETTLEMENT_ALREADY_TRANSFERRED")
+    void disputeWaitsForInFlightTransferClaim() throws Exception {
+        confirmEarly();
+        Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
+        CountDownLatch claimed = new CountDownLatch(1);
+        CompletableFuture<Void> transfer = CompletableFuture.runAsync(() -> transactions.executeWithoutResult(tx -> {
+            jdbcClient.sql("UPDATE settlement SET provider_request_started_at = UTC_TIMESTAMP(6) WHERE id = :id")
+                    .param("id", settlement.getId()).update();
+            claimed.countDown();
+            sleep(Duration.ofMillis(800));
+        }));
+        assertThat(claimed.await(10, TimeUnit.SECONDS)).isTrue();
+
+        int orderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
+        mockMvc.perform(disputeRequest(orderVersion))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SETTLEMENT_ALREADY_TRANSFERRED"));
+        transfer.get(10, TimeUnit.SECONDS);
+
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM dispute").query(Long.class).single()).isZero();
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("이체가 이미 나간 정산에 BUYER_WON이 내려지면 환불을 자동으로 보내지 않고 관리자 확인으로 넘긴다")
+    void buyerWonAfterTransferHoldsRefundForReview() throws Exception {
+        confirmEarly();
+        Settlement settlement = settlementRepository.findByOrderId(orderId).orElseThrow();
+        long disputeId = openDispute();
+        // 예전 경합으로 이미 남은 조합 — 분쟁이 열린 채 이체가 나갔다.
+        jdbcClient.sql("UPDATE settlement SET provider_request_started_at = UTC_TIMESTAMP(6) WHERE id = :id")
+                .param("id", settlement.getId()).update();
+
+        resolve(disputeId, "BUYER_WON");
+
+        assertThat(refundRepository.findByOrderId(orderId).orElseThrow().getStatus())
+                .isEqualTo(RefundStatus.REVIEW_REQUIRED);
+        assertThat(settlementRepository.findById(settlement.getId()).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.REVIEW_REQUIRED);
+    }
+
+    private void confirmEarly() throws Exception {
+        markTicketSent();
+        mockMvc.perform(post("/api/orders/" + orderId + "/confirm")
+                        .header("Authorization", "Bearer " + buyerToken)
+                        .header("Idempotency-Key", "early-confirm-" + orderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":1}"))
+                .andExpect(status().isOk());
+    }
+
+    private MockMultipartHttpServletRequestBuilder disputeRequest(int orderVersion) {
+        MockMultipartHttpServletRequestBuilder open = multipart("/api/orders/" + orderId + "/disputes");
+        open.file(new MockMultipartFile("payload", "payload.json", MediaType.APPLICATION_JSON_VALUE,
+                ("{\"version\":" + orderVersion
+                        + ",\"reason\":\"TICKET_NOT_DELIVERED\",\"description\":\"티켓을 못 받았습니다.\"}")
+                        .getBytes(StandardCharsets.UTF_8)));
+        open.file(new MockMultipartFile("evidence", "seat.jpg", "image/jpeg", jpeg()));
+        open.header("Authorization", "Bearer " + buyerToken);
+        return open;
+    }
+
+    private static void sleep(Duration duration) {
+        try {
+            Thread.sleep(duration);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private long openDispute() throws Exception {

@@ -1,9 +1,11 @@
 package com.getit.order;
 
+import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 public interface OrderRepository extends JpaRepository<Order, Long> {
@@ -14,6 +16,13 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
      * 대신하지는 않는다</b> — 경합에서 최종 판정은 유니크 제약이 한다.
      */
     Optional<Order> findByPaymentId(Long paymentId);
+
+    /**
+     * 주문 행을 잠그고 읽는다. 분쟁 접수가 쓴다 — 정산 이체 선점({@code SettlementTransactions.prepareAndStart})도
+     * 같은 행을 먼저 잠그므로, 둘이 겹치면 한쪽이 커밋한 결과를 다른 쪽이 보고 판단한다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Order> findWithLockById(Long id);
 
     /** 에이전트당 주문 하나({@code ux_order_agent}). 자동구매 응답의 {@code orderId}가 이 값이다. */
     Optional<Order> findByAgentId(Long agentId);

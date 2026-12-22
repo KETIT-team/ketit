@@ -91,11 +91,11 @@ void onListingAvailable(Long listingId) {
 
 ```sql
 UPDATE agent
-SET status = 'PAYMENT_PENDING'
-WHERE id = :id AND status = 'ACTIVE';
+SET status = 'PAYMENT_PENDING', version = version + 1
+WHERE id = :id AND status = 'ACTIVE' AND version = :readVersion;
 ```
 
-영향받은 행이 1개인 트랜잭션만 결제를 계속합니다. 0개면 다른 매칭이 이미 선점했거나 에이전트가 비활성 상태이므로 해당 후보를 건너뜁니다. 선점 트랜잭션에서 매물과 결제 요청도 함께 `PAYMENT_PENDING`으로 저장한 뒤 외부 금융망을 호출합니다. 결제 성공 시 `DONE`, 명확한 실패 시 `PAYMENT_FAILED`로 바꿉니다.
+영향받은 행이 1개인 트랜잭션만 결제를 계속합니다. 0개면 다른 매칭이 이미 선점했거나, 에이전트가 비활성 상태이거나, 조건을 읽은 뒤 사용자가 수정한 것이므로 해당 후보를 건너뜁니다. 선점 트랜잭션에서 매물과 결제 요청도 함께 `PAYMENT_PENDING`으로 저장한 뒤 외부 금융망을 호출합니다. 결제 성공 시 `DONE`, 명확한 실패 시 `PAYMENT_FAILED`로 바꿉니다.
 
 ### 2.5 우선순위 규칙
 

@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.getit.IntegrationTest;
+import com.getit.TestAdmins;
 import com.getit.common.time.Utc;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -51,6 +52,7 @@ class NotificationApiTest {
         insertUser(OTHER, "other" + DOMAIN, "제삼자");
         ownerToken = tokenService.issueAccessToken(OWNER, Role.USER);
         otherToken = tokenService.issueAccessToken(OTHER, Role.USER);
+        TestAdmins.grant(jdbcClient, OTHER);
         adminToken = tokenService.issueAccessToken(OTHER, Role.ADMIN);
     }
 

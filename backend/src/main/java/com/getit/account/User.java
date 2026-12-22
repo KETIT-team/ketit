@@ -13,6 +13,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
+import org.hibernate.annotations.DynamicUpdate;
 
 /**
  * 회원. 스키마 정본은 docs/erd/getit-erd.md §3.1이다.
@@ -28,10 +29,14 @@ import java.time.Instant;
  * <p>{@code version}은 닉네임 변경이 사용자 변경 경로이기 때문에 있다({@code ACC-PROF-002}).
  * 제재 판정과 정지 만료 스케줄러는 이 토큰을 요구하지도 증가시키지도 않는다.
  *
- * <p>{@code ssafy_user_key}는 아직 매핑하지 않는다 — 최초 계좌 연결 작업이 소유하며, DB
- * 기본값이 있어 이 엔터티의 INSERT를 막지 않는다.
+ * <p>{@code ssafy_user_key}는 최초 계좌 연결 때 채운다. 가입할 때는 비어 있다.
+ *
+ * <p><b>바뀐 컬럼만 쓴다({@code @DynamicUpdate}).</b> 포인트 잔액·판매 정지·평점·사진 삭제는 SQL로 바꾸고
+ * {@code version}을 올리지 않는다. 기본값대로 모든 컬럼을 쓰면 닉네임을 저장하는 사이 커밋된 값을 읽어 둔
+ * 옛값이 덮고, {@code version}이 그대로라 낙관적 잠금도 잡지 못한다 — 쓴 포인트가 되살아나고 정지가 풀린다.
  */
 @Entity
+@DynamicUpdate
 @Table(name = "`user`")
 public class User extends BaseTimeEntity {
 
@@ -45,6 +50,10 @@ public class User extends BaseTimeEntity {
     /** 비노출. 응답 DTO로 새어 나가지 않도록 게터를 두지 않고 {@link #matches} 안에서만 읽는다. */
     @Column(name = "password_hash", nullable = false, length = 100)
     private String passwordHash;
+
+    /** 비밀번호를 재설정한 시각. 한 번도 재설정하지 않았으면 NULL이다({@code ACC-AUTH-008}). */
+    @Column(name = "password_changed_at")
+    private Instant passwordChangedAt;
 
     @Column(nullable = false, length = 30)
     private String nickname;
@@ -146,8 +155,9 @@ public class User extends BaseTimeEntity {
      * <p>{@code ACC-AUTH-002}는 그대로다. 저장되는 것은 솔트를 포함한 단방향 해시뿐이고
      * 원문도 해시도 어떤 응답·로그에도 나가지 않는다.
      */
-    public void changePassword(String newPasswordHash) {
+    public void changePassword(String newPasswordHash, Instant at) {
         this.passwordHash = newPasswordHash;
+        this.passwordChangedAt = at;
     }
 
     /**

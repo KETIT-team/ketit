@@ -4,8 +4,10 @@ import com.getit.common.error.ApiException;
 import com.getit.common.error.FieldErrorItem;
 import com.getit.performance.dto.SeatZoneResponse;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,15 +55,18 @@ public class PerformanceSeatZoneService {
         }
         if (!errors.isEmpty()) throw ApiException.validation(errors);
 
-        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        List<String> zones = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
         for (String raw : rawZones) {
             String name = raw == null ? "" : raw.trim();
             if (name.isEmpty()) errors.add(new FieldErrorItem("zones", "BLANK", "빈 구역명은 등록할 수 없어요."));
             else if (name.length() > MAX_NAME_LENGTH) errors.add(new FieldErrorItem("zones", "TOO_LONG", "구역명은 30자까지 입력할 수 있어요."));
             else if (name.contains(",")) errors.add(new FieldErrorItem("zones", "COMMA", "구역명에는 쉼표를 쓸 수 없어요."));
-            else if (!unique.add(name)) errors.add(new FieldErrorItem("zones", "DUPLICATE", "같은 구역명을 중복 등록할 수 없어요."));
+            // 유니크 인덱스가 대소문자를 구분하지 않는다. 여기서도 그렇게 보지 않으면 저장할 때 409가 난다.
+            else if (!seen.add(name.toLowerCase(Locale.ROOT))) errors.add(new FieldErrorItem("zones", "DUPLICATE", "같은 구역명을 중복 등록할 수 없어요."));
+            else zones.add(name);
         }
         if (!errors.isEmpty()) throw ApiException.validation(errors);
-        return List.copyOf(unique);
+        return List.copyOf(zones);
     }
 }

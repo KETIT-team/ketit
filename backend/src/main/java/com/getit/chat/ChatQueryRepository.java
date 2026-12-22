@@ -7,6 +7,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -89,16 +90,16 @@ class ChatQueryRepository {
     List<RoomRow> rooms(long userId, String role, boolean hidden, ChatCursorCodec.Position cursor, int count) {
         // 숨김은 참여자별이다. 내 쪽 컬럼만 보므로 상대 목록은 영향을 받지 않는다(OFFER-CHAT-011).
         String hiddenPredicate = hidden ? "IS NOT NULL" : "IS NULL";
-        String asBuyer = "(r.buyer_id = :userId AND r.buyer_hidden_at " + hiddenPredicate + ")";
-        String asSeller = "(l.seller_id = :userId AND r.seller_hidden_at " + hiddenPredicate + ")";
-        String scope = switch (role == null ? "" : role) {
-            case "BUYER" -> asBuyer;
-            case "SELLER" -> asSeller;
-            default -> "(" + asBuyer + " OR " + asSeller + ")";
+        String asBuyer = "r.buyer_id = :userId AND r.buyer_hidden_at " + hiddenPredicate;
+        String asSeller = "l.seller_id = :userId AND r.seller_hidden_at " + hiddenPredicate;
+        // 산 방과 판 방을 따로 찾아 합친다. 두 조건은 서로 다른 표에 있어 OR로 묶으면 인덱스를 못 쓰고
+        // 방 전체를 읽는다. 자기 매물은 살 수 없으므로(lockOrderListing) 한 방이 양쪽에 나오지 않는다.
+        List<String> scopes = switch (role == null ? "" : role) {
+            case "BUYER" -> List.of(asBuyer);
+            case "SELLER" -> List.of(asSeller);
+            default -> List.of(asBuyer, asSeller);
         };
-        String sql = """
-                SELECT page.* FROM (
-                """ + CONTEXT.replace("SELECT r.id,", """
+        String select = CONTEXT.replace("SELECT r.id,", """
                 SELECT lm.id AS message_id, lm.type AS message_type, lm.text AS message_text,
                        lm.created_at AS message_time,
                        COALESCE(lm.created_at, r.created_at) AS sort_time,
@@ -112,7 +113,9 @@ class ChatQueryRepository {
                 LEFT JOIN chat_message lm ON lm.id = (
                     SELECT m.id FROM chat_message m WHERE m.room_id = r.id
                     ORDER BY m.created_at DESC, m.id DESC LIMIT 1)
-                WHERE """ + " " + scope + ") page ";
+                WHERE """ + " ";
+        String sql = "SELECT page.* FROM (" + scopes.stream().map(scope -> "(" + select + scope + ")")
+                .collect(Collectors.joining(" UNION ALL ")) + ") page ";
         if (cursor != null) {
             sql += " WHERE (sort_time, sort_id, id) < (:time, :lastId, :roomId)";
         }

@@ -69,4 +69,18 @@ public interface ListingStateService {
      * @throws com.getit.common.error.ApiException 위 순서의 409 중 하나
      */
     void reactivate(Long listingId, int expectedVersion);
+
+    /**
+     * 판매자가 정지될 때 그 판매자의 판매 중 매물을 모두 내린다({@code AVAILABLE → SUSPENDED_BY_POLICY},
+     * {@code AP-ORDER-006}).
+     *
+     * <p>예약·결제 중·판매 완료 매물은 그대로 둔다. 예약과 결제가 깨져 돌아오는 매물은 각 복귀 경로의 가드가
+     * 막는다({@code LIST-STATE-007}). 내려간 매물에 걸린 {@code PENDING} 가격제안은 같은 트랜잭션에서
+     * 거절된다({@code OFFER-OFFER-013}).
+     *
+     * <p>호출자가 <b>판매자 행을 먼저 잠근 상태</b>에서 부른다. 잠금 순서는 판매자 → 매물이다.
+     *
+     * @param sellerId 정지되는 판매자
+     */
+    void suspendOnSale(Long sellerId);
 }

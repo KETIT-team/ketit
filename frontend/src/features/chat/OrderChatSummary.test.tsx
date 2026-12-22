@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { tradeApi, type Order } from '../../api/commerce'
+import { ApiError } from '../../api/client'
 import { catalogApi } from '../../api/catalog'
 import OrderChatSummary from './OrderChatSummary'
 import { BackBarParentContext } from '../../AppShell/backBarParent'
@@ -101,6 +102,34 @@ it('구매확정 전에 되돌릴 수 없는 정산 동작을 확인한다', asy
   expect(tradeApi.confirmOrder).toHaveBeenCalledWith('access-token', 9107, 3)
 })
 
+it('처리에 실패하면 오류를 열린 시트 안에 보이고 그 자리에서 다시 누르게 한다', async () => {
+  // 전에는 시트가 열린 채 오류가 시트 뒤 화면에 그려져, 누른 사람에게는 아무 반응이 없었다.
+  vi.mocked(tradeApi.confirmOrder).mockRejectedValueOnce(new ApiError(503, 'SERVICE_UNAVAILABLE', '잠시 후 다시 시도해주세요.'))
+  const user = userEvent.setup()
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('button', { name: '구매확정' }))
+  const dialog = screen.getByRole('dialog', { name: '구매를 확정할까요?' })
+  await user.click(within(dialog).getByRole('button', { name: '구매확정' }))
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('잠시 후 다시 시도해주세요.')
+  await user.click(within(dialog).getByRole('button', { name: '구매확정' }))
+  expect(tradeApi.confirmOrder).toHaveBeenCalledTimes(2)
+})
+
+it('주문 상태가 그새 바뀌어 409면 시트를 닫고 다시 불러온 화면에 오류를 보인다', async () => {
+  vi.mocked(tradeApi.confirmOrder).mockRejectedValueOnce(new ApiError(409, 'VERSION_CONFLICT', '다른 곳에서 주문이 바뀌었어요.'))
+  const user = userEvent.setup()
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('button', { name: '구매확정' }))
+  await user.click(within(screen.getByRole('dialog', { name: '구매를 확정할까요?' })).getByRole('button', { name: '구매확정' }))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('다른 곳에서 정보가 변경되었습니다')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(tradeApi.order).toHaveBeenCalledTimes(2)
+})
+
 const sellerPaid = { ...order, status: 'PAID', buyerId: 7, sellerId: 8, totalAmount: 213000, allowedActions: ['MARK_TICKET_SENT', 'CANCEL'], autoConfirmAt: '2026-11-27T20:30:00+09:00' } as unknown as Order
 
 it('판매 취소는 사유를 적은 뒤 페널티와 되돌릴 수 없음을 한 번 더 묻는다', async () => {
@@ -185,4 +214,35 @@ it.each([
     </BackBarParentContext.Provider>,
   )
   await vi.waitFor(() => expect(setParent).toHaveBeenLastCalledWith(parent))
+})
+
+it('결제 화면과 같은 좌석 줄을 보인다 — 좌석 번호까지', async () => {
+  // 결제 화면은 `4열 9, 10번`인데 주문 화면은 `4열`에서 끊겨, 산 자리가 맞는지 대조할 수 없었다.
+  vi.mocked(tradeApi.order).mockResolvedValue({
+    ...order,
+    quantity: 2,
+    listing: { ...order.listing, seatType: 'RESERVED', seatGrade: 'R석', floor: 1, zone: 'A', rowNo: '4', seatNumbers: [9, 10] },
+  } as Order)
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  expect(await screen.findByText('R석 1층 A구역 4열 9, 10번')).toBeInTheDocument()
+})
+
+it('스탠딩 주문은 좌석 대신 입장번호를 보인다', async () => {
+  vi.mocked(tradeApi.order).mockResolvedValue({
+    ...order,
+    quantity: 2,
+    listing: { ...order.listing, seatType: 'STANDING', seatGrade: '스탠딩', floor: null, zone: null, rowNo: null, seatNumbers: [], entryNo: [12, 13] },
+  } as unknown as Order)
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  expect(await screen.findByText('스탠딩 · 입장번호 12, 13')).toBeInTheDocument()
+})
+
+it('주문을 불러오지 못하면 채팅이 아니라 주문 정보를 말한다', async () => {
+  vi.mocked(tradeApi.order).mockRejectedValue(new ApiError(500, 'INTERNAL_ERROR', '서버 오류'))
+  render(<MemoryRouter><OrderChatSummary orderId={9107} /></MemoryRouter>)
+
+  expect(await screen.findByText('주문 정보를 불러오지 못했어요.')).toBeInTheDocument()
+  expect(screen.queryByText('채팅 요청을 처리하지 못했어요.')).not.toBeInTheDocument()
 })

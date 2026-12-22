@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.getit.TestAdmins;
 import com.getit.TestcontainersConfiguration;
 import com.getit.common.error.ApiException;
 import com.getit.common.security.*;
@@ -36,6 +37,7 @@ import tools.jackson.databind.*;
 // "다른 전송이 진행 중이라 버퍼에 남았다"(Another send already in progress)가 이 클래스 로그에 찍힌다.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"getit.scheduling.enabled=false",
+                "app.chat.heartbeat=PT0.5S",
                 "logging.level.org.springframework.web.socket.messaging.StompSubProtocolHandler=DEBUG",
                 "logging.level.org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator=TRACE"})
 @AutoConfigureMockMvc
@@ -89,6 +91,7 @@ class ChatApiTest {
         buyer = tokens.issueAccessToken(BUYER, Role.USER);
         seller = tokens.issueAccessToken(SELLER, Role.USER);
         outsider = tokens.issueAccessToken(OUTSIDER, Role.USER);
+        TestAdmins.grant(jdbc, OUTSIDER);
         admin = tokens.issueAccessToken(OUTSIDER, Role.ADMIN);
     }
 
@@ -145,6 +148,57 @@ class ChatApiTest {
         assertThat(chatNotifications()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT body FROM notification WHERE type='CHAT_MESSAGE_RECEIVED'")
                 .query(String.class).single()).isEqualTo("나간 뒤");
+    }
+
+    /**
+     * 휴대폰이 터널에 들어가면 끊겼다는 신호도 오지 않는다. 알아채지 못하면 그 사람은 계속 "보고 있다"로 남고
+     * 새 메시지 푸시가 나가지 않는다({@code OFFER-CHAT-012}).
+     */
+    @Test
+    void silentlyLostConnectionStopsCountingAsWatching() throws Exception {
+        try (var socket = new RawStompClient(port)) {
+            socket.connect(seller, 500);
+            socket.await("CONNECTED");
+            socket.send("SUBSCRIBE\nid:lost\ndestination:/sub/chat-rooms/" + roomId + "\n\n");
+            awaitViewing(true);
+
+            socket.freeze();
+            awaitViewing(false);
+
+            send(buyer, "{\"type\":\"TEXT\",\"text\":\"끊긴 뒤\"}").andExpect(status().isCreated());
+            assertThat(chatNotifications()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void quietButAliveConnectionKeepsWatching() throws Exception {
+        try (var socket = new RawStompClient(port)) {
+            socket.connect(seller, 500);
+            assertThat(socket.await("CONNECTED")).contains("heart-beat:500,500");
+            socket.send("SUBSCRIBE\nid:alive\ndestination:/sub/chat-rooms/" + roomId + "\n\n");
+            awaitViewing(true);
+
+            // 확인 신호 세 번 치(1.5초)보다 오래 신호만 보낸다.
+            for (int i = 0; i < 12; i++) {
+                Thread.sleep(250);
+                socket.sendHeartbeat();
+            }
+
+            assertThat(presence.isViewing(roomId, SELLER)).isTrue();
+            assertThat(socket.closed).isNotDone();
+        }
+    }
+
+    /** 화면은 이 문구로 "권한 없음"과 "확인 신호가 늦어 끊김"을 구분해 뒤의 것만 다시 연결한다(offer-chat-api.md §5.1). */
+    @Test
+    void heartbeatTimeoutTellsClientWhyItClosed() throws Exception {
+        try (var socket = new RawStompClient(port)) {
+            socket.connect(seller, 500);
+            socket.await("CONNECTED");
+
+            assertThat(socket.await("ERROR")).contains("message:Session closed.");
+            socket.closed.get(10, TimeUnit.SECONDS);
+        }
     }
 
     /**
@@ -284,7 +338,7 @@ class ChatApiTest {
         long listing = listing("NORMAL", BUYER);
         jdbc.sql("UPDATE listing SET status='PAYMENT_PENDING' WHERE id=:id").param("id",listing).update();
         var payment = payments.saveAndFlush(Payment.forHuman(
-                listing,BUYER,null,90000,2,3000,0,"finalize-"+UUID.randomUUID(),null,null));
+                listing,BUYER,null,90000,2,3000,"SHIPPING",0,"finalize-"+UUID.randomUUID(),null,null));
         Long finalized = finalizer.finalizeSuccess(payment.getId(),"chat-payment-key",java.time.Instant.now());
         assertThat(finalizer.finalizeSuccess(payment.getId(),"chat-payment-key",java.time.Instant.now())).isEqualTo(finalized);
         assertThat(jdbc.sql("SELECT COUNT(*) FROM chat_room WHERE order_id=:id").param("id",finalized)
@@ -488,6 +542,61 @@ class ChatApiTest {
         sendText("최근");
         mvc.perform(get("/api/chat-rooms").header("Authorization",bearer(buyer)))
                 .andExpect(jsonPath("$.items[0].roomId").value(roomId));
+    }
+
+    /** OFFER-CHAT-011: 산 방과 판 방이 한 목록에 최신순으로 섞이고, 숨김과 커서도 두 쪽에 똑같이 걸린다. */
+    @Test
+    void roomsBoughtAndSoldShareOneOrderedList() throws Exception {
+        long soldFirst = roomSoldByBuyer();
+        long soldSecond = roomSoldByBuyer();
+        // 시각이 모두 같으면 방 번호 역순이다. 산 방(roomId)이 판 방들보다 먼저 만들어졌다.
+        jdbc.sql("UPDATE chat_room SET created_at='2026-09-03 00:00:00.000000'").update();
+        assertThat(roomIds(buyer, Map.of())).containsExactly(soldSecond, soldFirst, roomId);
+        assertThat(roomIds(buyer, Map.of("role", "BUYER"))).containsExactly(roomId);
+        assertThat(roomIds(buyer, Map.of("role", "SELLER"))).containsExactly(soldSecond, soldFirst);
+        // 상대가 판 방, 상대가 산 방은 각자의 목록에만 있다.
+        assertThat(roomIds(seller, Map.of())).containsExactly(roomId);
+        assertThat(roomIds(outsider, Map.of())).containsExactly(soldSecond, soldFirst);
+
+        // 한 건씩 넘겨도 두 쪽을 오가며 빠지거나 겹치지 않는다.
+        jdbc.sql("UPDATE chat_room SET created_at='2026-09-04 00:00:00.000000' WHERE id=:id").param("id", soldFirst).update();
+        jdbc.sql("UPDATE chat_room SET created_at='2026-09-05 00:00:00.000000' WHERE id=:id").param("id", roomId).update();
+        List<Long> walked = new ArrayList<>();
+        String cursor = null;
+        do {
+            var request = get("/api/chat-rooms").param("limit", "1").header("Authorization", bearer(buyer));
+            if (cursor != null) { request.param("cursor", cursor); }
+            JsonNode page = json.readTree(mvc.perform(request).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString());
+            page.get("items").forEach(item -> walked.add(item.get("roomId").asLong()));
+            cursor = page.get("hasNext").asBoolean() ? page.get("nextCursor").asText() : null;
+        } while (cursor != null && walked.size() < 10);
+        assertThat(walked).containsExactly(roomId, soldFirst, soldSecond);
+
+        // 숨김은 내 쪽 표시만 본다. 상대가 숨긴 방은 내 목록에 그대로 있다.
+        jdbc.sql("UPDATE chat_room SET seller_hidden_at=NOW(6) WHERE id IN (:a,:b)")
+                .param("a", soldFirst).param("b", roomId).update();
+        assertThat(roomIds(buyer, Map.of())).containsExactly(roomId, soldSecond);
+        assertThat(roomIds(buyer, Map.of("hidden", "true"))).containsExactly(soldFirst);
+        assertThat(roomIds(seller, Map.of("hidden", "true"))).containsExactly(roomId);
+    }
+
+    /** 구매자가 판매자로 나선 방. 산 사람은 outsider다. */
+    private long roomSoldByBuyer() {
+        long listing = listing("NORMAL", OUTSIDER);
+        jdbc.sql("UPDATE listing SET seller_id=:seller WHERE id=:id").param("seller", BUYER).param("id", listing).update();
+        var payment = payments.saveAndFlush(Payment.forHuman(listing,OUTSIDER,null,90000,2,3000,"SHIPPING",0,"chat-"+UUID.randomUUID(),null,null));
+        long order = orders.saveAndFlush(Order.paid(payment.getId(),listing,OUTSIDER,null,90000,2,3000,183000,"SHIPPING")).getId();
+        return tx().execute(status -> opening.openForOrder(order, listing, OUTSIDER));
+    }
+
+    private List<Long> roomIds(String token, Map<String, String> params) throws Exception {
+        var request = get("/api/chat-rooms").header("Authorization", bearer(token));
+        params.forEach(request::param);
+        List<Long> ids = new ArrayList<>();
+        json.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("items").forEach(item -> ids.add(item.get("roomId").asLong()));
+        return ids;
     }
 
     @ParameterizedTest
@@ -706,7 +815,7 @@ class ChatApiTest {
         return jdbc.sql("SELECT MAX(id) FROM listing").query(Long.class).single();
     }
     long order(long listing) {
-        var payment=payments.saveAndFlush(Payment.forHuman(listing,BUYER,null,90000,2,3000,0,"chat-"+UUID.randomUUID(),null,null));
+        var payment=payments.saveAndFlush(Payment.forHuman(listing,BUYER,null,90000,2,3000,"SHIPPING",0,"chat-"+UUID.randomUUID(),null,null));
         return orders.saveAndFlush(Order.paid(payment.getId(),listing,BUYER,null,90000,2,3000,183000,"SHIPPING")).getId();
     }
     TransactionTemplate tx() { return new TransactionTemplate(transactions); }

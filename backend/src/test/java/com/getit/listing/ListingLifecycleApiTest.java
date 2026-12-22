@@ -33,6 +33,7 @@ class ListingLifecycleApiTest {
         jdbc.sql("INSERT INTO `user`(id,email,password_hash,nickname,created_at,updated_at) VALUES(53501,'lifecycle1@example.test','x','판매자',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),(53502,'lifecycle2@example.test','x','구매자',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))").update();
         jdbc.sql("INSERT INTO performance(id,kopis_id,title,venue_name,starts_on,ends_on,seat_grade_parsed,seat_grade_prices,created_at,updated_at) VALUES(53501,'LIFE53501','공연','공연장','2026-01-01','2099-12-31',FALSE,'{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))").update();
         jdbc.sql("INSERT INTO performance_session(id,performance_id,starts_at,created_at) VALUES(53501,53501,'2099-09-20 10:00:00',UTC_TIMESTAMP(6))").update();
+        jdbc.sql("INSERT INTO payment_method(user_id,billing_key,issuer_code,masked_number,alias,status,created_at,updated_at) VALUES(53501,'bk-life','41','100576******8098','카드','ACTIVE',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))").update();
         for(long id=53501;id<=53503;id++) jdbc.sql("INSERT INTO listing(id,seller_id,session_id,type,quantity,seat_type,seat_grade,floor,row_no,seat_numbers,delivery,price,face_value,created_at,updated_at) VALUES(:id,53501,53501,'NORMAL',1,'RESERVED','VIP',1,'A','[1]','[\"PIN\"]',10000,10000,'2026-09-01 00:00:00',UTC_TIMESTAMP(6))").param("id",id).update();
     }
 
@@ -49,6 +50,15 @@ class ListingLifecycleApiTest {
         mvc.perform(action(53501,"hide",1)).andExpect(status().isConflict());
         mvc.perform(action(53501,"reactivate",1)).andExpect(status().isOk()).andExpect(jsonPath("$.deletedAt").isEmpty()).andExpect(jsonPath("$.version").value(2));
         mvc.perform(get("/api/listings/53501")).andExpect(status().isOk());
+    }
+
+    /** 숨긴 사이 카드를 모두 해지했으면 되살리지 않는다. 등록할 때와 같은 조건이다(LIST-REG-007·ESCROW-PT-001). */
+    @Test void reactivationNeedsAnActiveCard() throws Exception {
+        mvc.perform(action(53501,"hide",0)).andExpect(status().isOk());
+        jdbc.sql("UPDATE payment_method SET status='REVOKED' WHERE user_id=53501").update();
+
+        mvc.perform(action(53501,"reactivate",1)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_NOT_REGISTERED"));
     }
 
     /**
@@ -101,6 +111,8 @@ class ListingLifecycleApiTest {
 
     @Test void checksOwnershipVersionStateAndUnknownFields() throws Exception {
         mvc.perform(post("/api/listings/53501/hide").header("Authorization",other).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/listings/53501/reactivate").header("Authorization",other).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}")).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/listings/53501").header("Authorization",other).param("version","0")).andExpect(status().isForbidden());
         // 정의되지 않은 쿼리 파라미터는 본문 필드와 같은 규칙으로 400이다(§1.2 (a)).
         mvc.perform(action(53501,"hide",0).param("force","true")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
         mvc.perform(action(53501,"reactivate",0).param("cursor","x")).andExpect(status().isBadRequest());
@@ -113,8 +125,10 @@ class ListingLifecycleApiTest {
 
     @Test void reactivationChecksSellerAndSessionWithoutChangingState() throws Exception {
         mvc.perform(action(53501,"hide",0)).andExpect(status().isOk());
-        jdbc.sql("UPDATE `user` SET seller_status='TEMPORARILY_SUSPENDED' WHERE id=53501").update();
-        mvc.perform(action(53501,"reactivate",1)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SELLER_SUSPENDED"));
+        jdbc.sql("UPDATE `user` SET seller_status='TEMPORARILY_SUSPENDED', sell_suspended_until='2099-01-02 03:04:05' WHERE id=53501").update();
+        mvc.perform(action(53501,"reactivate",1)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SELLER_SUSPENDED"))
+                .andExpect(jsonPath("$.sellerStatus").value("TEMPORARILY_SUSPENDED"))
+                .andExpect(jsonPath("$.sellSuspendedUntil").value("2099-01-02T12:04:05+09:00"));
         jdbc.sql("UPDATE `user` SET seller_status='ACTIVE' WHERE id=53501").update();
         jdbc.sql("UPDATE performance_session SET starts_at='2020-01-01 00:00:00' WHERE id=53501").update();
         mvc.perform(action(53501,"reactivate",1)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SESSION_ALREADY_STARTED"));

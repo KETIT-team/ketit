@@ -15,6 +15,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -81,19 +83,44 @@ class SsafyBankTransferGatewayTest {
     }
 
     @Test
-    @DisplayName("5xx는 UNKNOWN이다 — 재이체 금지이고 retryable도 아니다")
+    @DisplayName("200이어도 결과 코드가 없으면 UNKNOWN이다 — 보냈는지 모르는 돈을 보냈다고 적지 않는다")
+    void successWithoutResponseCodeIsUnknown() {
+        server.expect(requestTo(TRANSFER_URL)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        TransferResult result = gateway.transfer("tx-2", "001", SELLER_ACCOUNT, 48_000, "SETL-78");
+
+        assertThat(result.outcome()).isEqualTo(ProviderOutcome.UNKNOWN);
+    }
+
+    @Test
+    @DisplayName("5xx는 UNKNOWN이다 — 재이체 금지이고 실패 코드도 없다")
     void serverErrorIsUnknown() {
         server.expect(requestTo(TRANSFER_URL)).andRespond(withServerError());
 
         TransferResult result = gateway.transfer("tx-2", "001", SELLER_ACCOUNT, 48_000, "SETL-78");
 
         assertThat(result.outcome()).isEqualTo(ProviderOutcome.UNKNOWN);
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.failureCode()).isNull();
         assertThat(result.providerTransactionId()).isNull();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"Q1000", "H1007", "Z9999"})
+    @DisplayName("실행 전 거절이라고 믿을 수 없는 코드는 실패가 아니라 UNKNOWN이다 — 실패로 적으면 재이체가 열린다")
+    void untrustedRejectionIsUnknown(String code) {
+        server.expect(requestTo(TRANSFER_URL))
+                .andRespond(withBadRequest()
+                        .body("{\"Header\":{\"responseCode\":\"" + code + "\"}}")
+                        .contentType(MediaType.APPLICATION_JSON));
+
+        TransferResult result = gateway.transfer("tx-5", "001", SELLER_ACCOUNT, 48_000, "SETL-81");
+
+        assertThat(result.outcome()).isEqualTo(ProviderOutcome.UNKNOWN);
+        assertThat(result.failureCode()).isNull();
+    }
+
     @Test
-    @DisplayName("잔액 부족(A1014)은 재시도 가능한 실패다")
+    @DisplayName("잔액 부족(A1014)은 실행 전 거절이라 실패이고 코드를 남긴다")
     void insufficientBalanceIsRetryable() {
         server.expect(requestTo(TRANSFER_URL))
                 .andRespond(withBadRequest()
@@ -103,19 +130,21 @@ class SsafyBankTransferGatewayTest {
         TransferResult result = gateway.transfer("tx-3", "001", SELLER_ACCOUNT, 48_000, "SETL-79");
 
         assertThat(result.outcome()).isEqualTo(ProviderOutcome.FAILED);
-        assertThat(result.retryable()).isTrue();
+        assertThat(result.failureCode()).isEqualTo("A1014");
     }
 
     @Test
-    @DisplayName("계좌번호 오류(A1003)는 판매자가 고쳐야 하므로 재시도하지 않는다")
+    @DisplayName("계좌번호 오류(A1003)도 실행 전 거절이다 — 판매자가 고칠 실패라 코드로 구분한다")
     void accountErrorIsNotRetryable() {
         server.expect(requestTo(TRANSFER_URL))
                 .andRespond(withBadRequest()
                         .body("{\"Header\":{\"responseCode\":\"A1003\"}}")
                         .contentType(MediaType.APPLICATION_JSON));
 
-        assertThat(gateway.transfer("tx-4", "001", "0000000000000", 48_000, "SETL-80").retryable())
-                .isFalse();
+        TransferResult result = gateway.transfer("tx-4", "001", "0000000000000", 48_000, "SETL-80");
+
+        assertThat(result.outcome()).isEqualTo(ProviderOutcome.FAILED);
+        assertThat(result.failureCode()).isEqualTo("A1003");
     }
 
     // ---- 대사 조회 -------------------------------------------------------
@@ -142,15 +171,15 @@ class SsafyBankTransferGatewayTest {
     }
 
     @Test
-    @DisplayName("조회는 됐는데 원거래가 없으면 이체가 나가지 않은 것이다 — FAILED")
-    void lookupNotFoundIsFailed() {
+    @DisplayName("조회한 기간에 원거래가 없어도 이체 실패로 단정하지 않는다 — UNKNOWN")
+    void lookupNotFoundIsUnknown() {
         server.expect(requestTo(HISTORY_URL))
                 .andRespond(withSuccess("""
                         {"Header":{"responseCode":"H0000"},"REC":{"totalCount":"0","list":[]}}
                         """, MediaType.APPLICATION_JSON));
 
         assertThat(gateway.lookupHistory("001", SELLER_ACCOUNT, "SETL-77").outcome())
-                .isEqualTo(ProviderOutcome.FAILED);
+                .isEqualTo(ProviderOutcome.UNKNOWN);
     }
 
     @Test

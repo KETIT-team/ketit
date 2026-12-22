@@ -17,7 +17,7 @@ public class PerformanceSyncScheduler {
     }
 
     @Scheduled(cron = "${getit.kopis.cron:0 0 4 * * *}", zone = "Asia/Seoul")
-    public void synchronizeWeekly() {
+    public void synchronizeDaily() {
         syncService.synchronize(LocalDate.now(Kst.ZONE));
     }
 }

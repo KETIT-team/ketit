@@ -1,7 +1,10 @@
 package com.getit.common.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -9,7 +12,13 @@ import com.getit.IntegrationTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.IntPredicate;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
  * 인증 경계. 어떤 경로가 토큰 없이 열려 있고 어떤 경로가 닫혀 있는지 고정한다.
@@ -27,6 +36,13 @@ class PublicReadAccessTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping handlerMapping;
+
+    @Autowired
+    private JwtTokenService tokenService;
+
     @Test
     @DisplayName("Swagger UI와 OpenAPI 문서는 토큰 없이 열려 있다")
     void swaggerIsPublic() throws Exception {
@@ -35,6 +51,16 @@ class PublicReadAccessTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.info.title").value("GETIT API"))
                 .andExpect(jsonPath("$.paths['/api/performances']").exists());
+    }
+
+    /** 같은 도메인의 Jenkins(8080)가 아직 http다. 이 헤더가 나가면 다녀간 브라우저는 1년 동안 거기 들어가지 못한다. */
+    @Test
+    @DisplayName("https 응답에 Strict-Transport-Security를 싣지 않는다")
+    void doesNotForceHttpsOnTheWholeHost() throws Exception {
+        mockMvc.perform(get("/api/search/filter-options").secure(true))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Strict-Transport-Security"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"));
     }
 
     @Test
@@ -113,5 +139,66 @@ class PublicReadAccessTest {
     @DisplayName("관리자 경로는 미인증이면 401이다")
     void adminPathsRejectAnonymous() throws Exception {
         mockMvc.perform(get("/api/admin/disputes")).andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * 토큰 없이 열린 경로의 전부. 새 컨트롤러가 실수로 열리면 여기서 걸린다 — 일부러 여는 것이라면 이 목록에 적는다.
+     */
+    private static final Set<String> OPEN_WITHOUT_TOKEN = Set.of(
+            "POST /api/auth/signup", "POST /api/auth/login", "POST /api/auth/refresh", "POST /api/auth/logout",
+            "POST /api/auth/password-reset", "POST /api/phone-verifications",
+            "POST /api/phone-verifications/{phoneVerificationId}/check",
+            "GET /api/home/dutch-listings", "GET /api/home/recent-listings", "GET /api/listings/{listingId}",
+            "GET /api/performances", "GET /api/performances/genres", "GET /api/performances/lastcall",
+            "GET /api/performances/lastcall/calendar", "GET /api/performances/popular",
+            "GET /api/performances/popular/genres", "GET /api/performances/{performanceId}",
+            "GET /api/performances/{performanceId}/listings", "GET /api/performances/{performanceId}/seat-grades",
+            "GET /api/performances/{performanceId}/seat-options", "GET /api/performances/{performanceId}/seat-zones",
+            "GET /api/performances/{performanceId}/sessions", "GET /api/poster-images",
+            "GET /api/push/vapid-public-key", "GET /api/search/filter-options", "GET /api/search/listings",
+            "GET /api/user-images/{key}", "GET /api/users/{userId}", "GET /api/users/{userId}/reviews");
+
+    @Test
+    @DisplayName("컨트롤러의 모든 경로 가운데 토큰 없이 열린 것은 정해 둔 목록뿐이다 (ACC-AUTH-004)")
+    void everyOtherEndpointRequiresAToken() throws Exception {
+        assertThat(endpointsAnswering(null, status -> status != 401)).isEqualTo(OPEN_WITHOUT_TOKEN);
+    }
+
+    @Test
+    @DisplayName("관리자 경로는 모두 일반 회원에게 403이다 (ACC-AUTH-004)")
+    void everyAdminEndpointRejectsMembers() throws Exception {
+        String member = tokenService.issueAccessToken(1L, Role.USER);
+
+        Set<String> forbidden = endpointsAnswering(member, status -> status == 403);
+
+        assertThat(endpoints()).filteredOn(endpoint -> endpoint.contains(" /api/admin/"))
+                .hasSizeGreaterThan(10).allMatch(forbidden::contains);
+    }
+
+    /** 본문 없이 불러 그 응답 코드가 조건에 맞는 경로. 인증은 본문보다 먼저 보므로 본문이 없어도 갈린다. */
+    private Set<String> endpointsAnswering(String token, IntPredicate condition) throws Exception {
+        Set<String> matched = new TreeSet<>();
+        for (String endpoint : endpoints()) {
+            String[] parts = endpoint.split(" ");
+            var request = request(HttpMethod.valueOf(parts[0]), parts[1].replaceAll("\\{[^}]+}", "1"));
+            if (token != null) {
+                request.header("Authorization", "Bearer " + token);
+            }
+            if (condition.test(mockMvc.perform(request).andReturn().getResponse().getStatus())) {
+                matched.add(endpoint);
+            }
+        }
+        return matched;
+    }
+
+    private Set<String> endpoints() {
+        Set<String> all = new TreeSet<>();
+        handlerMapping.getHandlerMethods().forEach((info, handler) -> {
+            if (handler.getBeanType().getPackageName().startsWith("com.getit")) {
+                info.getMethodsCondition().getMethods().forEach(method ->
+                        info.getPatternValues().forEach(pattern -> all.add(method.name() + " " + pattern)));
+            }
+        });
+        return all;
     }
 }

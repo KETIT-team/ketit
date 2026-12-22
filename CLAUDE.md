@@ -12,7 +12,7 @@
 docs/         설계 산출물
 backend/      Spring Boot 백엔드(Java 21). 지침은 backend/CLAUDE.md
 frontend/     React 프론트엔드. 지침은 frontend/CLAUDE.md
-deploy/       배포 compose(mysql·rabbitmq·backend 등)·nginx·Jenkins 기동. 실제 값(.env·.env.dev)과 web/은 추적하지 않는다. 서버가 내려가 지금은 쓰지 않는다
+deploy/       배포 compose(mysql·rabbitmq·backend 등)·nginx·Jenkins 기동·백업. 실제 값(.env·.env.dev)과 web/·backup-data/는 추적하지 않는다. 서버가 내려가 지금은 쓰지 않는다
 .github/      GitHub Actions CI(아래 "브랜치·커밋·PR")
 Jenkinsfile   옛 배포 파이프라인. 서버가 내려가 지금은 돌지 않는다
 getit.html    최초 시안. **프론트의 현재 기준은 frontend/design/prototype_04_lastcall.html이다**
@@ -23,7 +23,7 @@ tmp/          로컬 임시 작업 산출물. Git 추적 제외 — 검색·grep
 
 **`tmp/`는 `.gitignore`로 추적에서 제외한다.** 임시 이미지와 도구의 `node_modules`가 커밋되어 검색 결과를 오염시킨 전례가 있다. 소스 검색은 `git ls-files` 기반으로 찾거나 이 경로를 제외하고, 임시 산출물을 다시 커밋하지 않는다.
 
-**소스 트리 안의 `README.md`는 그 패키지·기능의 지침이다.** 건드리기 전에 읽는다 — `backend/src/main/java/com/getit/{search,offer,listing/ocr}/README.md`, `frontend/src/features/{admin-disputes,chat,home-dutch,offers,points,profile,reviews}/README.md`, `frontend/src/payments/README.md`, `frontend/src/features/common/{MOBILE_UI,FileAttachment}.md`.
+**소스 트리 안의 `README.md`는 그 패키지·기능의 지침이다.** 건드리기 전에 읽는다 — `backend/src/main/java/com/getit/{search,offer,listing/ocr}/README.md`, `frontend/src/features/{admin-disputes,admin-review,chat,home-dutch,offers,points,profile,reviews}/README.md`, `frontend/src/payments/README.md`, `frontend/src/features/common/{MOBILE_UI,FileAttachment}.md`.
 
 ## 영역별 지침
 
@@ -31,7 +31,7 @@ tmp/          로컬 임시 작업 산출물. Git 추적 제외 — 검색·grep
 
 | 경로 | 다루는 것 |
 |---|---|
-| `backend/CLAUDE.md` | 실행 명령, 패키지 구조, 트랜잭션 규약, 테스트 실행 방법(배포 서버에서 돈다) |
+| `backend/CLAUDE.md` | 실행 명령, 패키지 구조, 트랜잭션 규약, 테스트 실행 방법(로컬 Docker) |
 | `frontend/CLAUDE.md` | 실행 명령, 화면 구조, 공유 컴포넌트, 디자인 규칙 |
 
 AI 전용 디렉터리는 없고 앞으로도 만들 계획이 없다. 모델 호출은 백엔드 도메인 패키지 안에 들어 있다 — 검색 챗봇은 `com.getit.search.OpenAiSearchClient`, 티켓 OCR은 `com.getit.listing.ocr.OpenAiTicketReader`이고, 둘 다 SSAFY GMS 프록시를 거친 OpenAI Responses API를 쓴다(키 형식 `S15P22B105-<uuid>`, 기본 모델 `gpt-5.4-mini`). 키가 없으면 챗봇은 원문 전체를 검색어로 쓰는 대체 경로로 물러난다. 설정의 정본은 `backend/.env.example`이다.
@@ -51,7 +51,7 @@ AI 전용 디렉터리는 없고 앞으로도 만들 계획이 없다. 모델 �
 | `docs/sequences/` | 트랜잭션 경계 — 무엇이 TX 안이고 무엇이 밖인가 |
 | `docs/integrations/` | 외부 제공자 계약. 카드결제·환불은 토스페이먼츠, 계좌 이체·1원 인증은 SSAFY 금융망 |
 | `docs/conventions/` | 브랜치·REST·Spring 규칙의 정본 |
-| `docs/verification/` | 외부 API 사전 검증 실측 기록(지금은 KOPIS). 응답 필드·건수 근거 |
+| `docs/verification/` | 확인한 기록. 외부 API 실측(KOPIS)과 돈·로그인 점검표(`money-and-login-checks.md` — 이 기능을 바꾸면 그 행도 고친다) |
 | `docs/presentation/` | 발표 자료 |
 
 세 축이 어긋나면 **요구사항이 이긴다.** 단 컬럼 이름은 ERD가, 메서드·경로·필드명·오류코드는 API 명세가 정본이므로, 요구사항을 근거로 컬럼명이나 경로를 바꾸지는 않는다.
@@ -110,11 +110,14 @@ grep -rnE 'TB[D]|TO[D]O|미정|추후 결정' docs/
 
 # 명세와 구현 대조. "코드에만 있음"이 비어 있어야 한다
 python3 backend/tools/api-diff.py
+
+# 돈·로그인 점검표에 적은 테스트가 실제로 있는지
+python3 backend/tools/check-test-names.py
 ```
 
 표 셀 안의 `|`는 `\|`로 이스케이프한다 — 안 하면 GFM이 열을 쪼개 뒷열이 사라진다.
 
-`api-diff.py`는 `docs/api/*.md`의 `### METHOD /api/...`와 컨트롤러 매핑을 맞춘다(경로 변수 이름은 무시). **"문서에만 있음"은 아직 구현하지 않은 것이라 정상이고, "명세 없음"이 계약이 갈라진 지점이다 — 거기가 0이어야 한다.** 2026-09-26 기준 일치 117 · 미구현 0 · 명세 없음 0.
+`api-diff.py`는 `docs/api/*.md`의 `### METHOD /api/...`와 컨트롤러 매핑을 맞춘다(경로 변수 이름은 무시). **"문서에만 있음"은 아직 구현하지 않은 것이라 정상이고, "명세 없음"이 계약이 갈라진 지점이다 — 거기가 0이어야 한다.** 2026-12-22 기준 일치 122 · 미구현 0 · 명세 없음 0.
 
 ## 브랜치·커밋·PR
 
@@ -132,6 +135,8 @@ PR 제목  <타입>(<범위>): <한국어 설명> [S15P21B105-<번호>]
 **CI는 GitHub Actions(`.github/workflows/ci.yml`)다.** develop·master로 가는 PR과 두 브랜치 push에서 돈다. **두 단계다.** PR은 바뀐 것과 관련된 테스트만 돈다 — 프론트는 `vitest related`, 백엔드는 바뀐 패키지와 그것을 직접 쓰는 패키지(`-PtestPackages`)이고, 느린 테스트(`@Tag("slow")`)는 뺀다. develop·master push는 전체를 돈다 — 프론트 테스트 3분할·빌드(node 22)와 백엔드 테스트 묶음 3개(`-PtestGroup`, temurin 21, Testcontainers)를 잡 여러 개로 동시에. PR이 놓친 회귀는 병합 직후 push 실행이 잡는다. 무엇을 돌릴지는 `backend/tools/ci-scope.py`가 정한다(`docs/`·`*.md`와 테스트가 읽지 않는 파일(`Jenkinsfile`·`deploy/`·`backend/.env.example` 등, 목록은 `IGNORED`)만 바꾸면 아무것도 안 돌고, 그 밖에 `frontend/`·`backend/` 밖의 파일이나 백엔드 `common`·`contract`·리소스·빌드 파일을 바꾸면 그쪽 전체를 돈다). **PR 없이 push만 한 작업 브랜치는 돌지 않는다** — 브랜치를 여러 개 동시에 올려도 실행 시간을 쓰지 않게 하려는 것이다. 재시도는 두지 않는다 — 플래키를 재시도로 덮으면 진짜 회귀도 같이 덮인다.
 
 **배포는 지금 없다.** 배포 서버(`j15b105.p.ssafy.io`)가 내려가 있다. `Jenkinsfile`·`deploy/`·`deploy/jenkins/`는 그 서버에서 쓰던 절차로 남겨 둔다 — develop은 개발 환경(`:8443`, `compose -p getit-dev`)에 자동 배포하고, master는 사람이 승인한 뒤 운영(`compose -p deploy`)에 냈다. 서버를 다시 세운다면 **`-p`를 빼거나 운영 프로젝트 이름(`deploy`)을 바꾸지 않는다** — compose가 빈 볼륨을 새로 만들어 운영 데이터가 사라진 것처럼 보인 전례가 있다.
+
+**서버를 다시 세우면 배포는 백업부터 한다.** `Jenkinsfile`은 컨테이너를 바꾸기 직전에 DB와 업로드 파일을 백업하고, 실패하면 배포하지 않는다. 매일 새벽 백업도 따로 돈다. 되돌리는 순서는 `deploy/backup/README.md`가 정본이다 — **DB를 되돌려도 은행·카드사 기록은 그대로라, 스케줄러를 끈 채 켜고 나간 돈부터 맞춘다.**
 
 **그래도 테스트 결과는 PR 본문에 직접 적는다.** CI가 도는 것과 리뷰어가 무엇이 검증됐는지 아는 것은 다르다. 적혀 있지 않은 PR은 승인하지 않는다.
 
