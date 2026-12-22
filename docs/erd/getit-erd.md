@@ -779,7 +779,7 @@ erDiagram
 | `institution_tx_id` | `VARCHAR(20)` | NOT NULL | — | `ux_settlement_institution` | 비노출 | 이체 호출의 기관거래고유번호(20자리) |
 | `provider_transaction_id` | `VARCHAR(32)` | NULL | — | — | 비노출 | 이체 응답이 반환한 입금 레그 `transactionUniqueNo`(Long)를 문자열로 저장 |
 | `provider_request_started_at` | `DATETIME(6)` | NULL | — | — | 비노출 | 이체 직전 마커 커밋 시각. non-null이면 그 작업에 두 번째 이체를 발행하지 않는다 |
-| `failure_code` | `VARCHAR(10)` | NULL | — | — | 비노출 | 마지막 이체 실패의 제공자 거절 코드. 누가 재시도를 촉발하는지 가른다(§5.5) — 상대 계좌측(`A1003`)은 판매자의 계좌 재인증, 그 밖은 정산 복구 서비스의 백오프. 다시 보낼 때 지우지 않는다. 분쟁 환불로 닫거나 관리자가 실패로 확정한 정산은 NULL |
+| `failure_code` | `VARCHAR(10)` | NULL | — | — | 비노출 | 마지막 이체 실패의 제공자 거절 코드. 누가 재시도를 촉발하는지 가른다(§5.5) — 상대 계좌측(`A1003`)은 판매자의 계좌 교체, 그 밖은 정산 복구 서비스의 백오프. 다시 보낼 때 지우지 않는다. 분쟁 환불로 닫거나 관리자가 실패로 확정한 정산은 NULL |
 | `status` | `VARCHAR(30)` | NOT NULL, DEFAULT `'REQUESTED'` | — | `ix_settlement_recovery (status, updated_at)` | 본인 | `REQUESTED`·`UNKNOWN`·`SUCCEEDED`·`FAILED`·`REVIEW_REQUIRED` |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | — | 본인 | 구매확정·자동확정 트랜잭션 시각 |
 | `updated_at` | `DATETIME(6)` | NOT NULL | — | `ix_settlement_recovery` | 비노출 | 갱신 시각 |
@@ -1467,7 +1467,7 @@ DB 제약으로 표현하지 않고 애플리케이션에서 검증하는 규칙
 | `UNKNOWN` | `SUCCEEDED` | 정산 복구 서비스 | 플랫폼 계좌 거래 내역 기간 조회에서 `provider_request_id` 요약으로 원거래를 찾음 |
 | `UNKNOWN` | `REVIEW_REQUIRED` | 정산 복구 서비스 | 내역에서 찾지 못했거나 조회 실패. 내역에 없다는 것은 보내지 않았다는 증거가 아니므로 `FAILED`로 적지 않는다. 이체 재발행 0회 |
 | `REVIEW_REQUIRED` | `SUCCEEDED`, `FAILED` | 관리자 | 거래 내역 근거로 확정 |
-| `FAILED` | `REQUESTED` | 판매자(계좌 수정 후 재시도) | **상대 계좌측 원인**에만 해당. 실패 뒤에 판매자가 계좌를 다시 인증하면(`linked_account.verified_at` > 실패 시각) 정산 복구 스캔이 다시 연다. 다음 이체는 새 `PREPARED` `financial_operation`(부모 = 실패한 원 작업)과 새 기관거래고유번호로 발행 표시를 다시 적고, 지금 인증된 계좌로 보낸다. **원래의 실패 작업은 재전송하지 않는다** |
+| `FAILED` | `REQUESTED` | 판매자(계좌 수정 후 재시도) | **상대 계좌측 원인**에만 해당. 거절된 계좌가 아닌 다른 계좌가 인증돼 있거나(`linked_account.id` ≠ `settlement.linked_account_id`) 실패 뒤에 다시 인증했으면(`linked_account.verified_at` > 실패 시각) 정산 복구 스캔이 다시 연다. 다음 이체는 새 `PREPARED` `financial_operation`(부모 = 실패한 원 작업)과 새 기관거래고유번호로 발행 표시를 다시 적고, 지금 인증된 계좌로 보낸다. **원래의 실패 작업은 재전송하지 않는다** |
 | `FAILED` | `REQUESTED` | 정산·환불 복구 서비스 | **플랫폼측 원인**(`A1014`·`A1016`·`A1017`)의 자동 재시도. `ix_settlement_recovery`로 `FAILED`를 스캔하고 지수 백오프를 둔 뒤, 위와 같은 규칙(새 `PREPARED` `ACCOUNT_TRANSFER`, 부모 = 실패한 원 작업, 새 기관거래고유번호)으로만 재시도한다. 상대방 개입이 필요 없는 실패에 재시도 주체가 없으면 정산이 영구히 멈추기 때문이다. 백오프는 실패 시각(`updated_at`)부터 5·10·20·40분이다. **자동 재시도는 최대 5회다.** 관리자가 실패로 확정한 정산(`failure_code` NULL)도 이 경로로 한 번 더 보낸다 |
 | `REQUESTED` | `FAILED` | 관리자(`BUYER_WON`) | 조기 확정 뒤 분쟁이 환불로 끝났고 이체를 아직 발행하지 않았다. 새 상태를 만들지 않고 "이체 없이 끝남"을 `FAILED`로 적는다 |
 | `REQUESTED` | `REVIEW_REQUIRED` | 관리자(`BUYER_WON`) | 이체를 이미 발행한 정산에 환불 판정이 내려졌다. 접수와 이체 사이의 경합으로만 생긴다(아래 "이체 발행 선점") |

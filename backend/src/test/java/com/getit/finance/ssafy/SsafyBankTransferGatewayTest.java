@@ -83,6 +83,16 @@ class SsafyBankTransferGatewayTest {
     }
 
     @Test
+    @DisplayName("200이어도 결과 코드가 없으면 UNKNOWN이다 — 보냈는지 모르는 돈을 보냈다고 적지 않는다")
+    void successWithoutResponseCodeIsUnknown() {
+        server.expect(requestTo(TRANSFER_URL)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        TransferResult result = gateway.transfer("tx-2", "001", SELLER_ACCOUNT, 48_000, "SETL-78");
+
+        assertThat(result.outcome()).isEqualTo(ProviderOutcome.UNKNOWN);
+    }
+
+    @Test
     @DisplayName("5xx는 UNKNOWN이다 — 재이체 금지이고 실패 코드도 없다")
     void serverErrorIsUnknown() {
         server.expect(requestTo(TRANSFER_URL)).andRespond(withServerError());

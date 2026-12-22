@@ -1,6 +1,7 @@
 package com.getit.settlement;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -435,6 +436,85 @@ class SettlementExecutionTest {
                 anyString(), eq("088"), eq("9999000011112222"), eq(TOTAL), anyString());
         assertThat(settlementRepository.findById(settlement.getId()).orElseThrow().getStatus())
                 .isEqualTo(SettlementStatus.SUCCEEDED);
+    }
+
+    @Test
+    @DisplayName("이체가 나가 있는 사이 바꾼 계좌로도 다시 보낸다 — 옛 계좌의 거절이 계좌 교체보다 늦게 적혀도")
+    void retriesWhenAccountWasReplacedDuringTheTransfer() {
+        Settlement settlement = settlementRepository.findByOrderId(confirmedOrderPastWindow()).orElseThrow();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willAnswer(call -> {
+                    // 은행이 옛 계좌를 거절하기 직전에 판매자가 새 계좌를 인증했다.
+                    replaceAccount("9999000011112222");
+                    return BankTransferGateway.TransferResult.failed("A1003");
+                })
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-new-account"));
+
+        executor.execute(settlement.getId());
+
+        assertThat(settlementRepository.findRetryable(Instant.now(), SettlementPolicy.SELLER_FIXABLE_CODES, 50))
+                .extracting(Settlement::getId).contains(settlement.getId());
+        assertThat(executor.retryIfDue(settlement.getId(), Instant.now())).isTrue();
+        executor.execute(settlement.getId());
+
+        verify(bankTransferGateway).transfer(
+                anyString(), eq("088"), eq("9999000011112222"), eq(TOTAL), anyString());
+        assertThat(settlementRepository.findById(settlement.getId()).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+    }
+
+    @Test
+    @DisplayName("이체 직후 서버가 꺼지고 계좌까지 바뀌어도, 보냈던 계좌의 내역을 보고 다시 보내지 않는다")
+    void interruptedTransferIsLookedUpAtTheOldAccountAfterReplacement() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow()).orElseThrow().getId();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willThrow(new Error("서버가 꺼졌다"));
+        assertThatThrownBy(() -> executor.execute(settlementId)).isInstanceOf(Error.class);
+        replaceAccount("9999000011112222");
+        given(bankTransferGateway.lookupHistory(anyString(), eq("1234567890123456"), anyString()))
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-found"));
+        SettlementScheduler scheduler = new SettlementScheduler(settlementRepository, executor);
+
+        anHourPasses();
+        scheduler.transferDue();
+        scheduler.reconcileStartedUnsettled();
+        anHourPasses();
+        scheduler.reconcileUnknown();
+
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+        verify(bankTransferGateway, times(1))
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    @DisplayName("내역을 조회하고 적기 전에 서버가 꺼지면 다시 조회할 뿐 다시 보내지 않는다")
+    void crashAfterLookupIsLookedUpAgain() {
+        long settlementId = settlementRepository.findByOrderId(confirmedOrderPastWindow()).orElseThrow().getId();
+        given(bankTransferGateway.transfer(anyString(), anyString(), anyString(), anyInt(), anyString()))
+                .willThrow(new IllegalStateException("timeout"));
+        executor.execute(settlementId);
+        given(bankTransferGateway.lookupHistory(anyString(), anyString(), anyString()))
+                .willThrow(new Error("서버가 꺼졌다"))
+                .willReturn(BankTransferGateway.TransferResult.succeeded("tx-found"));
+        assertThatThrownBy(() -> executor.reconcile(settlementId)).isInstanceOf(Error.class);
+        SettlementScheduler scheduler = new SettlementScheduler(settlementRepository, executor);
+
+        anHourPasses();
+        scheduler.transferDue();
+        scheduler.reconcileUnknown();
+
+        assertThat(settlementRepository.findById(settlementId).orElseThrow().getStatus())
+                .isEqualTo(SettlementStatus.SUCCEEDED);
+        verify(bankTransferGateway, times(1))
+                .transfer(anyString(), anyString(), anyString(), anyInt(), anyString());
+    }
+
+    private void anHourPasses() {
+        jdbcClient.sql("""
+                UPDATE settlement SET provider_request_started_at = provider_request_started_at - INTERVAL 1 HOUR,
+                                      updated_at = updated_at - INTERVAL 1 HOUR
+                """).update();
     }
 
     @Test

@@ -107,7 +107,8 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
      * 분쟁 환불로 닫은 정산도 {@code FAILED}라서 이 조건이 없으면 환불한 거래에 정산이 다시 나간다.
      *
      * <ul>
-     *   <li>판매자가 고칠 실패(받는 계좌 오류)는 실패 뒤에 판매자가 계좌를 다시 인증했을 때만.</li>
+     *   <li>판매자가 고칠 실패(받는 계좌 오류)는 거절된 계좌가 아닌 다른 계좌가 인증돼 있거나, 실패 뒤에 다시 인증했을
+     *       때만. 시각만 비교하면 이체가 나가 있는 사이 계좌를 바꾼 건을 놓친다 — 거절이 교체보다 늦게 적힌다.</li>
      *   <li>그 밖의 실패는 {@code platformDueBefore} 이전에 실패한 것. 호출자가 첫 백오프
      *       ({@link SettlementPolicy#RETRY_BACKOFF_BASE})만큼 앞선 시각을 넘긴다. 시도 횟수에 따른
      *       정확한 간격은 {@code SettlementTransactions.reopenIfDue}가 본다.</li>
@@ -124,7 +125,8 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
               AND (
                     (s.failure_code IN (:sellerFixable)
                      AND EXISTS (SELECT 1 FROM linked_account la
-                                 WHERE la.user_id = s.seller_id AND la.verified_at > s.updated_at))
+                                 WHERE la.user_id = s.seller_id AND la.verified_at IS NOT NULL
+                                   AND (la.id <> s.linked_account_id OR la.verified_at > s.updated_at)))
                  OR ((s.failure_code IS NULL OR s.failure_code NOT IN (:sellerFixable))
                      AND s.updated_at <= :platformDueBefore))
             ORDER BY s.updated_at ASC, s.id ASC

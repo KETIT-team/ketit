@@ -29,7 +29,7 @@ public final class SettlementPolicy {
 
     /**
      * 판매자가 고쳐야 하는 실패 — 받는 계좌번호 오류다. 복구 서비스가 시간으로 다시 보내지 않고
-     * 판매자가 계좌를 다시 인증하면 다시 보낸다(AP-ORDER-004 "상대 계좌측 원인").
+     * 판매자가 다른 계좌를 인증하면 다시 보낸다(AP-ORDER-004 "상대 계좌측 원인").
      */
     public static final Set<String> SELLER_FIXABLE_CODES = Set.of("A1003");
 

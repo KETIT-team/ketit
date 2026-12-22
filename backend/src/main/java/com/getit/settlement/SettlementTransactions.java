@@ -173,7 +173,7 @@ public class SettlementTransactions {
         if (SettlementPolicy.isSellerFixable(failureCode)) {
             notificationService.notify(settlement.getSellerId(), "SETTLEMENT_FAILED", settlement.getOrderId(),
                     "정산금을 보내지 못했습니다",
-                    "등록하신 계좌로 입금되지 않았습니다. 정산 계좌를 다시 연결해 주시면 다시 보내 드립니다.",
+                    "등록하신 계좌로 입금되지 않았습니다. 다른 계좌를 연결해 주시면 다시 보내 드립니다.",
                     "/my/accounts");
             return;
         }
@@ -268,7 +268,7 @@ public class SettlementTransactions {
         }
         Instant failedAt = settlement.getUpdatedAt();
         boolean due = SettlementPolicy.isSellerFixable(settlement.getFailureCode())
-                ? sellerVerifiedAccountAfter(settlement.getSellerId(), failedAt)
+                ? sellerFixedAccount(settlement.getSellerId(), settlement.getLinkedAccountId(), failedAt)
                 : !failedAt.plus(SettlementPolicy.retryBackoff(countTransfers(settlementId))).isAfter(now);
         if (!due) {
             return false;
@@ -343,13 +343,15 @@ public class SettlementTransactions {
                 .count();
     }
 
-    /** 실패 뒤에 판매자가 계좌를 (다시) 인증했는가. 같은 계좌를 다시 인증한 것도 고친 것으로 본다. */
-    private boolean sellerVerifiedAccountAfter(Long sellerId, Instant failedAt) {
+    /** 거절된 계좌가 아닌 다른 계좌가 인증돼 있거나, 실패 뒤에 다시 인증했는가. 조건은 {@code findRetryable}과 같다. */
+    private boolean sellerFixedAccount(Long sellerId, Long rejectedAccountId, Instant failedAt) {
         return jdbcClient.sql("""
                         SELECT COUNT(*) FROM linked_account
-                        WHERE user_id = :seller AND verified_at > :failedAt
+                        WHERE user_id = :seller AND verified_at IS NOT NULL
+                          AND (id <> :rejected OR verified_at > :failedAt)
                         """)
                 .param("seller", sellerId)
+                .param("rejected", rejectedAccountId)
                 .param("failedAt", failedAt)
                 .query(Long.class)
                 .single() > 0;
