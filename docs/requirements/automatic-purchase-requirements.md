@@ -352,7 +352,7 @@ seller_status        = ACTIVE, TEMPORARILY_SUSPENDED, PERMANENTLY_SUSPENDED
 
 ### 9.1 구현 제약
 
-- 6주 SSAFY 팀 데모 규모이며 스택은 Spring Boot, JPA, MySQL, React다. Redis, Kafka, 별도 배치 서버, GETIT 지갑은 도입하지 않는다.
+- 스택은 Spring Boot, JPA, MySQL, RabbitMQ(알림 발송), React다. 새 미들웨어는 [결정 0001](../decisions/0001-production-premise.md)의 "고르는 기준"으로 정한다. 회원이 돈을 충전해 두는 지갑은 두지 않는다.
 - 자동구매는 SSAFY 금융망 정기결제 등록과 즉시 결제를 사용한다. 카드번호 전체와 CVC는 저장하지 않는다.
 - 외부 금융망 호출은 DB 트랜잭션 밖에서 수행하고 요청마다 새 기관거래고유번호를 채번한다.
 - 에이전트는 데이터 한 줄이며 스레드·스케줄러·큐를 에이전트마다 두지 않는다. 실행 주체는 서버 코드 한 군데다.
