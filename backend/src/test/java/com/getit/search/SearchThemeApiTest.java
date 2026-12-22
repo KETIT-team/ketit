@@ -311,6 +311,24 @@ class SearchThemeApiTest {
         }
     }
 
+    /** 색인이 비어 있으면 "맞는 공연이 없다"가 아니라 판정하지 못한 것이다(SRCH-BOT-024). 임베딩 모델을 바꾼 직후가 그렇다. */
+    @Test
+    void emptyIndexIsUnavailableNotMissing() throws Exception {
+        jdbc.sql("UPDATE performance SET synopsis_embedding_model = 'old-model' WHERE id BETWEEN 58001 AND 58099").update();
+        themes.invalidate();
+        ReflectionTestUtils.setField(themes, "judgeAll", 1);
+        try {
+            slots("애절한 사랑", List.of());
+            when(embeddings.embed(anyString(), any())).thenReturn(new float[] {1, 0, 0});
+
+            chat("애절한 사랑").andExpect(status().isOk())
+                    .andExpect(jsonPath("$.unresolvedValues[0].reason").value("UNAVAILABLE"))
+                    .andExpect(jsonPath("$.totalCount").value(greaterThan(0)));
+        } finally {
+            ReflectionTestUtils.setField(themes, "judgeAll", 40);
+        }
+    }
+
     /** AC-SRCH-BOT-024 ③: 맞는 공연이 없으면 없는 주제다 — 결과를 비우고 장르 대안을 준다. */
     @Test
     void themeWithNoMatchIsAMissingSubject() throws Exception {

@@ -289,7 +289,7 @@ public class SearchRepository {
         if (f.viewerAge() != null) {
             // SRCH-FLT-013: 관람연령을 모르는 공연(NULL)은 남긴다 — 확인된 제한만 건다.
             predicates.add("(p.min_age_months IS NULL OR p.min_age_months <= :viewerAgeMonths)");
-            params.put("viewerAgeMonths", f.viewerAge() * 12);
+            params.put("viewerAgeMonths", f.viewerAge() * 12L);
         }
         if (f.keyword() != null) {
             // SRCH-FLT-009: 공연명·공연장명·출연진·매물 설명.
