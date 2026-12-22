@@ -23,7 +23,7 @@ tmp/          로컬 임시 작업 산출물. Git 추적 제외 — 검색·grep
 
 **`tmp/`는 `.gitignore`로 추적에서 제외한다.** 임시 이미지와 도구의 `node_modules`가 커밋되어 검색 결과를 오염시킨 전례가 있다. 소스 검색은 `git ls-files` 기반으로 찾거나 이 경로를 제외하고, 임시 산출물을 다시 커밋하지 않는다.
 
-**소스 트리 안의 `README.md`는 그 패키지·기능의 지침이다.** 건드리기 전에 읽는다 — `backend/src/main/java/com/getit/{search,offer,listing/ocr}/README.md`, `frontend/src/features/{admin-disputes,chat,home-dutch,offers,points,profile,reviews}/README.md`, `frontend/src/payments/README.md`, `frontend/src/features/common/{MOBILE_UI,FileAttachment}.md`.
+**소스 트리 안의 `README.md`는 그 패키지·기능의 지침이다.** 건드리기 전에 읽는다 — `backend/src/main/java/com/getit/{search,offer,listing/ocr}/README.md`, `frontend/src/features/{admin-disputes,admin-review,chat,home-dutch,offers,points,profile,reviews}/README.md`, `frontend/src/payments/README.md`, `frontend/src/features/common/{MOBILE_UI,FileAttachment}.md`.
 
 ## 영역별 지침
 

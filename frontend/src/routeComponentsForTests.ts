@@ -1,6 +1,7 @@
 // 기존 화면 테스트는 라우트 렌더 직후 DOM을 동기 조회한다. 운영은 App.tsx의 dynamic import로
 // 코드를 나누되, Vitest에서만 이 정적 레지스트리를 사용해 테스트의 동기 계약을 유지한다.
 export { default as AdminDisputesRoute, AdminGate } from './features/admin-disputes/Pages'
+export { default as AdminReviewsRoute } from './features/admin-review/Page'
 export { default as AdminDisputePreview } from './features/admin-disputes/PreviewPage'
 export { default as ChatSearchPage } from './pages/ChatSearchPage'
 export { default as AgentChatPage } from './pages/AgentChatPage'

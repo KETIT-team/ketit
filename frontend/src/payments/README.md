@@ -69,7 +69,7 @@
 - 확정: `POST /api/admin/{settlements,refunds,penalties}/{id}/reconcile`은 그 `version`, `outcome`, `note`와 `Idempotency-Key`를 받는다. 실패로 확정한 환불은 `POST /api/admin/refunds/{refundId}/retry`로 다시 연다.
 - 정산만 SSAFY 경계라 내부 참조인 `operationRef`를 준다. 환불과 페널티는 토스 경계라 없다. 기관거래고유번호·제공자 거래 ID·내부 비밀값은 노출하지 않는다.
 
-정본 소유자가 조회 경로와 응답 필드를 확정하기 전에는 관리자 정산·환불 큐를 구현하지 않는다.
+네 종류의 화면은 `/admin/reviews` 하나다(`src/features/admin-review/README.md`).
 
 ## 6. 실연동 체크리스트
 

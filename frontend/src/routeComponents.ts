@@ -4,6 +4,7 @@ import { lazy } from 'react'
 // 관리자·채팅·결제·MY 화면이 초기 청크에 들어가 모바일 첫 실행을 늦춘다.
 export const AdminDisputesRoute = lazy(() => import('./features/admin-disputes/Pages'))
 export const AdminGate = lazy(() => import('./features/admin-disputes/Pages').then((module) => ({ default: module.AdminGate })))
+export const AdminReviewsRoute = lazy(() => import('./features/admin-review/Page'))
 export const AdminDisputePreview = lazy(() => import('./features/admin-disputes/PreviewPage'))
 export const ChatSearchPage = lazy(() => import('./pages/ChatSearchPage'))
 export const AgentChatPage = lazy(() => import('./pages/AgentChatPage'))

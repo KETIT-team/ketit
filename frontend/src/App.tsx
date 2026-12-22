@@ -13,7 +13,7 @@ import {
   RecentListingsPage, SearchPage, ApiSearchPage, ApiSellCreatePage,
   MyListingsPage, TicketDetailPage, ApiTicketDetailPage, PerformanceDetailRoute,
   PerformanceSyncRunsPage, TradePage, AuthPage, PasswordResetPage, MyHomePage,
-  AdminSeatZonesPage,
+  AdminSeatZonesPage, AdminReviewsRoute,
   PointsPage, MyViolationsPage, PublicProfilePage, NotificationSettingsPage,
   NotificationsPage, SettlementAccountPage, NotFoundPage, PaymentMethodsPage,
   ProfileEditPage, PurchaseHistoryPage, ApiRecentViewedPage, RecentViewedPage,
@@ -50,6 +50,7 @@ export default function App() {
         <Route element={<AppShell />}>
         <Route path="/admin/disputes" element={<AdminDisputesRoute />} />
         <Route path="/admin/disputes/:disputeId" element={<AdminDisputesRoute />} />
+        <Route path="/admin/reviews" element={<AdminReviewsRoute />} />
         {!USE_REAL_API && <Route path="/design/admin-disputes" element={<AdminDisputePreview />} />}
         {!USE_REAL_API && <Route path="/design/admin-disputes/:disputeId" element={<AdminDisputePreview />} />}
         <Route path="/" element={<MarketEntry />} />

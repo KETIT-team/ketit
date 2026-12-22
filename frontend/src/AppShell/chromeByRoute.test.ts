@@ -100,6 +100,7 @@ describe('chromeByRoute', () => {
     ['/disputes/5', '/my/disputes'],
     ['/admin/disputes/5', '/admin/disputes'],
     ['/admin/disputes', '/'],
+    ['/admin/reviews', '/'],
     ['/lastcall', '/'],
   ])('sends the back button of %s up to %s', (path, parent) => {
     expect(parentFor(path)).toBe(parent)
