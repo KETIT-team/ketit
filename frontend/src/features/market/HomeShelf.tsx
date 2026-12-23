@@ -9,7 +9,7 @@ import Carousel from '../common/Carousel'
  * 이미 준다. 가로로 넘겨 보는 목록의 정본은 그쪽이다.
  *
  * 선반 카드에는 절취선(`TicketTear`)을 넣지 않는다. `Carousel`의 트랙 간격은 `gap-2`(8px)인데
- * `frontend/CLAUDE.md`는 노치 16px < 카드 간격 24px을 요구한다 — 간격을 24px로 올리지 않는 한
+ * `frontend/CLAUDE.md`는 노치 지름 16px보다 넓은 카드 간격을 요구한다 — 간격을 그만큼 올리지 않는 한
  * 절취선 카드는 이웃 노치와 붙어 모래시계로 보인다.
  */
 export default function HomeShelf({ title, to, label, subheader, body, children }: {

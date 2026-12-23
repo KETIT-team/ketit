@@ -119,7 +119,7 @@ export default function MyHomePage() {
       </div>
     </section>
     {/* 데스크톱에서도 한 단이다. 768px 옆의 여백은 남는 자리가 아니라 `chromeByRoute`가
-        정한 읽기 단 폭이고(frontend/CLAUDE.md), 메뉴는 위에서 아래로 훑는 목록이라
+        정한 읽기 단 폭이고(src/AppShell/README.md), 메뉴는 위에서 아래로 훑는 목록이라
         두 단으로 쪼개면 눈이 내려갔다 다시 올라와야 한다. `DealCard`가 2열인 것은
         그쪽이 카드 목록이기 때문이지 폭이 남아서가 아니다. */}
     <nav aria-label="마이페이지 메뉴">

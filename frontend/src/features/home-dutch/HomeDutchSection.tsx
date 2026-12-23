@@ -83,7 +83,7 @@ export default function HomeDutchSection({ load, preview = false, detailPath = (
   }, [load])
 
   // 빈 목록은 구획째 그리지 않는다 — 홈에 "없음"을 네 번 적으면 서비스가 비어 보인다
-  // (design-spec §7, frontend/CLAUDE.md). 로딩·오류는 그대로 보인다: 오류는 숨기지 않는다는
+  // (design-spec §7, features/market/README.md). 로딩·오류는 그대로 보인다: 오류는 숨기지 않는다는
   // 규칙이 따로 있다(S15P21B105-200 최종 리뷰 I1). 빈 목록을 받은 뒤의 재조회도 구획을 다시
   // 세우지 않는다 — `loaded`가 참인 동안에는 로딩 문구가 뜨지 않는다.
   if (loaded && error == null && items.length === 0) return null
