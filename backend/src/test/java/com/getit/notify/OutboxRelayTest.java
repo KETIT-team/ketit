@@ -5,7 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.time.Utc;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,15 +20,10 @@ import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.core.RabbitOperations;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 
 /** 릴레이 한 번의 동작(설계 §6.1). 릴레이를 직접 만들어 쓰므로 스케줄링은 끈다. */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class OutboxRelayTest {
 
     private static final long USER = 6402L;

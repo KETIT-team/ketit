@@ -3,13 +3,11 @@ package com.getit.contract;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 
 /**
  * 접점 스텁이 제 역할을 하는지 본다.
@@ -19,8 +17,7 @@ import org.springframework.context.annotation.Import;
  * 미구현이 통합 테스트를 통과해 데모 당일에 발견된다). 앞의 것은 이 클래스의 컨텍스트가 뜨는 것으로
  * 확인된다 — 주입할 접점이 하나라도 없으면 테스트가 돌기 전에 기동이 실패한다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class ContractStubTest {
 
     @Autowired

@@ -6,7 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.account.dto.IssueChannel;
 import com.getit.common.security.JwtTokenService;
 import com.getit.common.security.Role;
@@ -26,12 +26,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -45,10 +41,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 안 된다. {@code getit.octomo.api-key}가 비어 있어 {@code OctomoConfig}는 꺼져 있고,
  * 컨텍스트에 남는 {@link OctomoClient}는 이 스텁 하나뿐이다.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, StubOctomoConfig.class})
-@TestPropertySource(properties = "getit.scheduling.enabled=false")
+@IntegrationTest
 class PhoneVerificationApiTest {
 
     /** 이 테스트만 쓰는 번호 대역. */

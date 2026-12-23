@@ -3,7 +3,7 @@ package com.getit.notify;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 
-import com.getit.TestcontainersConfiguration;
+import com.getit.IntegrationTest;
 import com.getit.common.time.Utc;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -14,10 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,14 +24,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 경우다 — 채팅 트랜잭션이 깨지지 않고, 최신 내용이 새 줄로 남아야 한다. 반대 순서(릴레이가 읽은 뒤
  * 갱신)는 {@code OutboxRelayTest#keepsRowRefreshedWhilePublishing}이 본다.
  */
-@SpringBootTest(properties = "getit.scheduling.enabled=false")
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class NotificationPublisherRefreshRaceTest {
 
     private static final long USER = 6901L;
     private static final String ROOM = "CHAT_ROOM:12";
 
-    @MockitoSpyBean NotificationDeliveryRepository deliveries;
+    @Autowired NotificationDeliveryRepository deliveries;
 
     @Autowired NotificationPublisher publisher;
     @Autowired JdbcClient jdbcClient;
